@@ -1,4 +1,14 @@
-from __future__ import annotations
+import os
+import sys
+import django
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+# نام پکیج تنظیمات جنگوی خود را جایگزین کنید (مثلاً crypto_telegram_bot.settings)
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+django.setup()
 
 import json
 import os
@@ -10,11 +20,12 @@ from typing import Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from bot_app.services.mt5_service import start_mt5_connection, stop_mt5_connection
 from nds_core import (
     NDSAnalyzer,
     NDSSignal,
+    dispatch_signal_via_notification_service,
     fetch_mt5_rates,
-    send_telegram_signal,
 )
 
 try:
@@ -34,9 +45,12 @@ class BacktestTrade:
     exit_time: pd.Timestamp
     entry_price: float
     stop_loss: float
+    active_stop_loss: float
     take_profit_1: float
     take_profit_2: float
     exit_price: float
+    tp1_hit: bool
+    be_moved: bool
     outcome: str
     pnl_points: float
     r_multiple: float
@@ -54,10 +68,23 @@ class BacktestTrade:
     nsi_score: float
     tp1_source: str
     nodes: Dict[str, tuple]
+    htf_nodes: Dict[str, tuple]
 
 
-def simulate_trade_outcome(df_ltf: pd.DataFrame, signal: NDSSignal, trade_id: int) -> BacktestTrade:
-    """شبیه‌سازی مسیر معامله پس از نقطه ورود برای محاسبه سود/زیان واقعی، R-Multiple و وضعیت خروج."""
+def simulate_trade_outcome(
+    df_ltf: pd.DataFrame,
+    signal: NDSSignal,
+    trade_id: int,
+    tp1_close_fraction: float = 0.50,
+    move_sl_to_be_on_tp1: bool = False,
+    be_lock_r: float = 0.0,
+) -> BacktestTrade:
+    """
+    شبیه‌ساز مدیریت معامله:
+    - خروج ۵۰٪ در TP1 (بدون بریک‌ایون پیش‌فرض)
+    - TP2 زیر اصلاح نود ۱
+    - خروج نهایی در حین معامله چه تارگت شده باشد چه نه با تشکیل نود 1-2-3 مخالف
+    """
     entry_idx = df_ltf.index.get_indexer([signal.timestamp], method="nearest")[0]
     future_df = df_ltf.iloc[entry_idx + 1 :]
 
@@ -65,53 +92,129 @@ def simulate_trade_outcome(df_ltf: pd.DataFrame, signal: NDSSignal, trade_id: in
     if risk_dist <= 1e-12:
         risk_dist = 1e-6
 
+    tp1_frac = float(np.clip(tp1_close_fraction, 0.1, 0.9))
+    rem_frac = 1.0 - tp1_frac
+
+    current_sl = float(signal.stop_loss)
+    tp1_hit = False
+    be_moved = False
+    realized_r = 0.0
+    realized_points = 0.0
+
     exit_time = signal.timestamp
-    exit_price = signal.entry_price
+    exit_price = float(signal.entry_price)
     outcome = "OPEN_END"
 
-    for ts, row in future_df.iterrows():
+    for step_offset, (ts, row) in enumerate(future_df.iterrows(), start=1):
         high = float(row["high"])
         low = float(row["low"])
+        close_px = float(row["close"])
+
+        # بررسی تشکیل نود 1-2-3 مخالف در حین معامله برای خروج نهایی (چه TP1 خورده باشد چه نه)
+        node123_triggered = False
+        if step_offset >= 6:
+            hist_slice = df_ltf.iloc[max(0, entry_idx - 20) : entry_idx + step_offset + 1]
+            s_highs, s_lows = NDSAnalyzer.find_swings(hist_slice, left=2, right=2)
+            if signal.direction == "SELL" and len(s_lows) >= 3:
+                l1, l2, l3 = s_lows[-3], s_lows[-2], s_lows[-1]
+                # تشکیل 1-2-3 صعودی (کف‌های بالاتر) پس از ورود SELL -> سیگنال خروج نهایی
+                if l1[0] < l2[0] < l3[0] and l3[1] > l2[1] > l1[1]:
+                    node123_triggered = True
+            elif signal.direction == "BUY" and len(s_highs) >= 3:
+                h1, h2, h3 = s_highs[-3], s_highs[-2], s_highs[-1]
+                # تشکیل 1-2-3 نزولی (سقف‌های پایین‌تر) پس از ورود BUY -> سیگنال خروج نهایی
+                if h1[0] < h2[0] < h3[0] and h3[1] < h2[1] < h1[1]:
+                    node123_triggered = True
 
         if signal.direction == "BUY":
-            if low <= signal.stop_loss:
+            if low <= current_sl:
+                rem_w = rem_frac if tp1_hit else 1.0
+                realized_points += (current_sl - signal.entry_price) * rem_w
+                realized_r += ((current_sl - signal.entry_price) / risk_dist) * rem_w
                 exit_time = ts
-                exit_price = signal.stop_loss
-                outcome = "SL_LOSS"
+                exit_price = current_sl
+                outcome = "TP1_PARTIAL_SL_EXIT" if tp1_hit else "SL_LOSS"
                 break
+
+            if not tp1_hit and high >= signal.take_profit_1:
+                tp1_hit = True
+                realized_points += (signal.take_profit_1 - signal.entry_price) * tp1_frac
+                realized_r += ((signal.take_profit_1 - signal.entry_price) / risk_dist) * tp1_frac
+                if move_sl_to_be_on_tp1:
+                    current_sl = max(current_sl, signal.entry_price + be_lock_r * risk_dist)
+                    be_moved = True
+
             if high >= signal.take_profit_2:
+                if not tp1_hit:
+                    tp1_hit = True
+                    realized_points += (signal.take_profit_1 - signal.entry_price) * tp1_frac
+                    realized_r += ((signal.take_profit_1 - signal.entry_price) / risk_dist) * tp1_frac
+                realized_points += (signal.take_profit_2 - signal.entry_price) * rem_frac
+                realized_r += ((signal.take_profit_2 - signal.entry_price) / risk_dist) * rem_frac
                 exit_time = ts
                 exit_price = signal.take_profit_2
-                outcome = "TP2_WIN"
+                outcome = "TP2_FULL_WIN"
                 break
-            if high >= signal.take_profit_1:
+
+            if node123_triggered:
+                rem_w = rem_frac if tp1_hit else 1.0
+                realized_points += (close_px - signal.entry_price) * rem_w
+                realized_r += ((close_px - signal.entry_price) / risk_dist) * rem_w
                 exit_time = ts
-                exit_price = signal.take_profit_1
-                outcome = "TP1_WIN"
+                exit_price = close_px
+                outcome = "NODE_123_FINAL_EXIT"
                 break
-        else:
-            if high >= signal.stop_loss:
+
+        else:  # SELL
+            if high >= current_sl:
+                rem_w = rem_frac if tp1_hit else 1.0
+                realized_points += (signal.entry_price - current_sl) * rem_w
+                realized_r += ((signal.entry_price - current_sl) / risk_dist) * rem_w
                 exit_time = ts
-                exit_price = signal.stop_loss
-                outcome = "SL_LOSS"
+                exit_price = current_sl
+                outcome = "TP1_PARTIAL_SL_EXIT" if tp1_hit else "SL_LOSS"
                 break
+
+            if not tp1_hit and low <= signal.take_profit_1:
+                tp1_hit = True
+                realized_points += (signal.entry_price - signal.take_profit_1) * tp1_frac
+                realized_r += ((signal.entry_price - signal.take_profit_1) / risk_dist) * tp1_frac
+                if move_sl_to_be_on_tp1:
+                    current_sl = min(current_sl, signal.entry_price - be_lock_r * risk_dist)
+                    be_moved = True
+
             if low <= signal.take_profit_2:
+                if not tp1_hit:
+                    tp1_hit = True
+                    realized_points += (signal.entry_price - signal.take_profit_1) * tp1_frac
+                    realized_r += ((signal.entry_price - signal.take_profit_1) / risk_dist) * tp1_frac
+                realized_points += (signal.entry_price - signal.take_profit_2) * rem_frac
+                realized_r += ((signal.entry_price - signal.take_profit_2) / risk_dist) * rem_frac
                 exit_time = ts
                 exit_price = signal.take_profit_2
-                outcome = "TP2_WIN"
+                outcome = "TP2_FULL_WIN"
                 break
-            if low <= signal.take_profit_1:
+
+            if node123_triggered:
+                rem_w = rem_frac if tp1_hit else 1.0
+                realized_points += (signal.entry_price - close_px) * rem_w
+                realized_r += ((signal.entry_price - close_px) / risk_dist) * rem_w
                 exit_time = ts
-                exit_price = signal.take_profit_1
-                outcome = "TP1_WIN"
+                exit_price = close_px
+                outcome = "NODE_123_FINAL_EXIT"
                 break
 
     if outcome == "OPEN_END" and len(future_df) > 0:
         exit_time = future_df.index[-1]
         exit_price = float(future_df["close"].iloc[-1])
-
-    pnl_points = (exit_price - signal.entry_price) if signal.direction == "BUY" else (signal.entry_price - exit_price)
-    r_multiple = pnl_points / risk_dist
+        open_rem = rem_frac if tp1_hit else 1.0
+        rem_pnl = (
+            (exit_price - signal.entry_price) * open_rem
+            if signal.direction == "BUY"
+            else (signal.entry_price - exit_price) * open_rem
+        )
+        realized_points += rem_pnl
+        realized_r += rem_pnl / risk_dist
 
     return BacktestTrade(
         trade_id=trade_id,
@@ -123,12 +226,15 @@ def simulate_trade_outcome(df_ltf: pd.DataFrame, signal: NDSSignal, trade_id: in
         exit_time=exit_time,
         entry_price=signal.entry_price,
         stop_loss=signal.stop_loss,
+        active_stop_loss=round(current_sl, 5),
         take_profit_1=signal.take_profit_1,
         take_profit_2=signal.take_profit_2,
         exit_price=round(float(exit_price), 5),
+        tp1_hit=tp1_hit,
+        be_moved=be_moved,
         outcome=outcome,
-        pnl_points=round(float(pnl_points), 5),
-        r_multiple=round(float(r_multiple), 2),
+        pnl_points=round(float(realized_points), 5),
+        r_multiple=round(float(realized_r), 2),
         hurst=signal.hurst,
         fractal_dimension=signal.fractal_dimension,
         symmetry_deviation=signal.symmetry_deviation,
@@ -143,11 +249,12 @@ def simulate_trade_outcome(df_ltf: pd.DataFrame, signal: NDSSignal, trade_id: in
         nsi_score=signal.nsi_score,
         tp1_source=signal.tp1_source,
         nodes=signal.nodes,
+        htf_nodes=signal.htf_nodes,
     )
 
 
 def compute_backtest_metrics(trades: List[BacktestTrade]) -> Dict[str, float]:
-    """محاسبه شاخص‌های حرفه‌ای بک‌تست شامل Win Rate، Profit Factor، Expectancy و Max Drawdown."""
+    """محاسبه شاخص‌های حرفه‌ای بک‌تست."""
     if not trades:
         return {
             "total_trades": 0,
@@ -173,7 +280,11 @@ def compute_backtest_metrics(trades: List[BacktestTrade]) -> Dict[str, float]:
     gross_loss = abs(sum(t.pnl_points for t in losses))
 
     win_rate = (len(wins) / len(eval_list)) * 100.0 if eval_list else 0.0
-    profit_factor = (gross_profit / gross_loss) if gross_loss > 1e-12 else (float("inf") if gross_profit > 0 else 0.0)
+    profit_factor = (
+        (gross_profit / gross_loss)
+        if gross_loss > 1e-12
+        else (float("inf") if gross_profit > 0 else 0.0)
+    )
 
     r_values = np.array([t.r_multiple for t in eval_list], dtype=float)
     expectancy_r = float(np.mean(r_values)) if len(r_values) > 0 else 0.0
@@ -204,34 +315,25 @@ def compute_backtest_metrics(trades: List[BacktestTrade]) -> Dict[str, float]:
 
 
 def print_backtest_report(trades: List[BacktestTrade], metrics: Dict[str, float]) -> None:
-    """چاپ تمام تریدهای انجام‌شده همراه با Win Rate و شاخص‌های حرفه‌ای بک‌تست."""
-    print("" + "=" * 115)
+    print("\n" + "=" * 115)
     print("لیست تمام تریدهای انجام‌شده در بک‌تست NDS:")
     print("=" * 115)
-    for t in trades:
-        print(
-            f"#{t.trade_id:02d} | {t.symbol} | {t.htf}->{t.ltf} | {t.direction:4s} | "
-            f"{t.hook_type} | {t.flag_transition} | {t.cycle_phase} | LowVol@F={t.low_volume_spike_at_f} | "
-            f"Entry: {t.entry_price} @ {t.entry_time} | Exit: {t.exit_price} @ {t.exit_time} | "
-            f"SL: {t.stop_loss} | TP1({t.tp1_source}): {t.take_profit_1} | TP2: {t.take_profit_2} | "
-            f"Status: {t.outcome} | PnL: {t.pnl_points:+.5f} | R: {t.r_multiple:+.2f}R | "
-            f"H={t.hurst} | D={t.fractal_dimension} | NSI={t.nsi_score} | LML={t.lml_tail_risk} | "
-            f"KalmanL={t.kalman_leg_length} | RF_L={t.rf_corrected_leg_length}"
-        )
-
-    print("" + "-" * 115)
-    print("شاخص‌های حرفه‌ای بک‌تست:")
+    # for t in trades:
+    #     print(
+    #         f"#{t.trade_id:02d} | {t.symbol} | {t.htf}->{t.ltf} | {t.direction:4s} | "
+    #         f"{t.hook_type} | {t.flag_transition} | {t.cycle_phase} | "
+    #         f"Entry: {t.entry_price} @ {t.entry_time} | Exit: {t.exit_price} @ {t.exit_time} | "
+    #         f"SL: {t.stop_loss} | TP1({t.tp1_source}): {t.take_profit_1} | TP2: {t.take_profit_2} | "
+    #         f"Status: {t.outcome} | PnL: {t.pnl_points:+.5f} | R: {t.r_multiple:+.2f}R"
+    #     )
     print("-" * 115)
-    print(f"• تعداد کل تریدها (بسته‌شده/ارزیابی‌شده): {metrics['total_trades']}")
-    print(f"• تعداد تریدهای برنده / بازنده: {metrics['wins']} برد / {metrics['losses']} باخت")
-    print(f"• Win Rate: {metrics['win_rate_pct']}%")
-    print(f"• Profit Factor: {metrics['profit_factor']}")
-    print(f"• Expectancy (میانگین سود انتظاری به ازای هر ترید): {metrics['expectancy_r']:+.2f}R")
-    print(f"• خالص سود/زیان (بر حسب R): {metrics['net_r']:+.2f}R")
-    print(f"• خالص سود/زیان (بر حسب نقاط قیمت): {metrics['net_pnl_points']:+.5f}")
-    print(f"• میانگین برد / میانگین باخت: {metrics['avg_win_r']:+.2f}R / {metrics['avg_loss_r']:+.2f}R")
-    print(f"• حداکثر افت سرمایه (Max Drawdown): {metrics['max_drawdown_r']:.2f}R")
-    print("-" * 115 + "")
+    print(
+        f"تریدها: {metrics['total_trades']} | برد/باخت: {metrics['wins']}/{metrics['losses']} | "
+        f"Win Rate: {metrics['win_rate_pct']}% | PF: {metrics['profit_factor']} | "
+        f"Expectancy: {metrics['expectancy_r']:+.2f}R | Net R: {metrics['net_r']:+.2f}R | "
+        f"Max DD: {metrics['max_drawdown_r']:.2f}R"
+    )
+    print("-" * 115)
 
 
 def to_heikin_ashi_records(df: pd.DataFrame) -> List[dict]:
@@ -746,25 +848,44 @@ def run_nds_backtest(
     timeframe_dfs: Optional[Dict[str, pd.DataFrame]] = None,
     step_bars: int = 1,
     cooldown_bars: int = 5,
+    progress_every: int = 500,
+    max_chart_bars: int = 4000,
     show_charts: bool = True,
     open_charts_in_browser: bool = True,
     save_model_after: bool = True,
+    model_path: Optional[str] = None,
 ) -> tuple[List[BacktestTrade], Dict[str, float]]:
-    """اجرای بک‌تست کامل NDS با پیش‌فرض Day Trade (تحلیل M30 و ورود M1)."""
-    analyzer = NDSAnalyzer()
+    """اجرای بک‌تست کامل NDS همراه با گزارش پیشرفت، آموزش مدل RF و باز کردن داشبورد چارت."""
+    resolved_model_path = model_path or f"models/nds_rf_{symbol.upper()}.pkl"
+    analyzer = NDSAnalyzer(model_path=resolved_model_path)
     trades: List[BacktestTrade] = []
     last_signal_idx = -cooldown_bars
     trade_counter = 1
 
+    total_steps = max(1, len(df_ltf) - 50)
+    htf_times = df_htf.index
+    htf_ptr = 0
+    n_htf = len(df_htf)
+
     for idx in range(50, len(df_ltf), step_bars):
+        if progress_every > 0 and ((idx - 50) % progress_every == 0 or idx == len(df_ltf) - 1):
+            pct = ((idx - 50 + 1) / total_steps) * 100.0
+            print(
+                f"[بک‌تست {symbol}] پیشرفت: {pct:.1f}% ({idx}/{len(df_ltf) - 1}) | تریدها: {len(trades)}",
+                flush=True,
+            )
+
         if idx - last_signal_idx < cooldown_bars:
             continue
 
         current_time = df_ltf.index[idx]
-        htf_slice = df_htf[df_htf.index <= current_time]
-        if len(htf_slice) < 40:
+        while htf_ptr < n_htf and htf_times[htf_ptr] <= current_time:
+            htf_ptr += 1
+
+        if htf_ptr < 40:
             continue
 
+        htf_slice = df_htf.iloc[:htf_ptr]
         htf_trend, htf_nodes = analyzer.detect_htf_trend_and_nodes(htf_slice)
         if htf_trend == "SIDEWAYS":
             continue
@@ -786,7 +907,7 @@ def run_nds_backtest(
 
     if save_model_after:
         analyzer.rf_corrector.save_model()
-        print("مدل آموزش‌دیده Random Forest در مسیر 'models/nds_rf_model.pkl' ذخیره شد.")
+        print(f"مدل RF ذخیره شد: {resolved_model_path}", flush=True)
 
     metrics = compute_backtest_metrics(trades)
     print_backtest_report(trades=trades, metrics=metrics)
@@ -794,9 +915,18 @@ def run_nds_backtest(
     if show_charts:
         merged_tfs: Dict[str, pd.DataFrame] = {}
         if timeframe_dfs:
-            merged_tfs.update(timeframe_dfs)
-        merged_tfs[htf_label] = df_htf
-        merged_tfs[ltf_label] = df_ltf
+            for tf_name, tf_df in timeframe_dfs.items():
+                if tf_df is not None:
+                    merged_tfs[tf_name] = (
+                        tf_df.iloc[-max_chart_bars:] if len(tf_df) > max_chart_bars else tf_df
+                    )
+
+        merged_tfs[htf_label] = (
+            df_htf.iloc[-max_chart_bars:] if len(df_htf) > max_chart_bars else df_htf
+        )
+        merged_tfs[ltf_label] = (
+            df_ltf.iloc[-max_chart_bars:] if len(df_ltf) > max_chart_bars else df_ltf
+        )
 
         chart_file = render_unified_tradingview_dashboard(
             symbol=symbol,
@@ -807,68 +937,25 @@ def run_nds_backtest(
             default_ltf=ltf_label,
             open_in_browser=open_charts_in_browser,
         )
-        print(f"چارت یکپارچه TradingView بک‌تست ذخیره شد: {chart_file}")
+        print(f"چارت یکپارچه TradingView بک‌تست باز شد: {chart_file}", flush=True)
 
     return trades, metrics
 
+
 if __name__ == "__main__":
     SYMBOL = "XAUUSD_l"
-    BOT_TOKEN = "YOUR_TELEGRAM_BOT_TOKEN"
-    CHAT_ID = "YOUR_TELEGRAM_CHAT_ID"
-
-    # حالت ۱: بک‌تست از فایل CSV
-    # df_m30 = load_csv_rates("XAUUSD_M30.csv")
-    # df_m1 = load_csv_rates("XAUUSD_M1.csv")
-    # tf_map = {"M30": df_m30, "M1": df_m1}
-    # backtest_trades, backtest_metrics = run_nds_backtest(
-    #     df_htf=df_m30, df_ltf=df_m1, symbol=SYMBOL, htf_label="M30", ltf_label="M1",
-    #     timeframe_dfs=tf_map, show_charts=True, open_charts_in_browser=True,
-    # )
-
-    # حالت ۲: بک‌تست از دیتای متاتریدر ۵ با پیش‌فرض Day Trade (M30 -> M1)
-    if mt5 is not None:
-        # df_h1 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_H1, count=1000)
-        df_m30 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M30, count=1500)
-        # df_m5 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M5, count=2500)
-        df_m1 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M1, count=4000)
-
-        tf_map = {
-            # "H1": df_h1,
-            "M30": df_m30,
-            # "M5": df_m5,
-            "M1": df_m1,
-        }
-
-        backtest_trades, backtest_metrics = run_nds_backtest(
-            df_htf=df_m30,
-            df_ltf=df_m1,
-            symbol=SYMBOL,
-            htf_label="M30",
-            ltf_label="M1",
-            timeframe_dfs=tf_map,
-            step_bars=1,
-            cooldown_bars=5,
-            show_charts=True,
-            open_charts_in_browser=True,
-        )
-
-        # ارسال سیگنال‌های تاییدشده در صورت نیاز:
-        # for tr in backtest_trades:
-        #     sig_obj = NDSSignal(
-        #         symbol=tr.symbol, htf=tr.htf, ltf=tr.ltf, direction=tr.direction,
-        #         htf_trend="BEARISH" if tr.direction == "SELL" else "BULLISH",
-        #         timestamp=tr.entry_time, entry_price=tr.entry_price, stop_loss=tr.stop_loss,
-        #         take_profit_1=tr.take_profit_1, take_profit_2=tr.take_profit_2,
-        #         rr_ratio=abs(tr.take_profit_1 - tr.entry_price) / max(abs(tr.entry_price - tr.stop_loss), 1e-6),
-        #         hurst=tr.hurst, fractal_dimension=tr.fractal_dimension,
-        #         symmetry_deviation=tr.symmetry_deviation, kalman_leg_length=tr.kalman_leg_length,
-        #         rf_corrected_leg_length=tr.rf_corrected_leg_length,
-        #         displacement_atr_ratio=tr.displacement_atr_ratio,
-        #         hook_type=tr.hook_type, cycle_phase=tr.cycle_phase,
-        #         flag_transition=tr.flag_transition, low_volume_spike_at_f=tr.low_volume_spike_at_f,
-        #         lml_tail_risk=tr.lml_tail_risk, nsi_score=tr.nsi_score,
-        #         tp1_source=tr.tp1_source, nodes=tr.nodes,
-        #     )
-        #     send_telegram_signal(sig_obj, BOT_TOKEN, CHAT_ID)
-
-        mt5.shutdown()
+    if mt5 is not None and start_mt5_connection():
+        try:
+            df_m30 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M30, count=6000)
+            df_m1 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M1, count=18000)
+            run_nds_backtest(
+                df_htf=df_m30,
+                df_ltf=df_m1,
+                symbol=SYMBOL,
+                htf_label="M30",
+                ltf_label="M1",
+                step_bars=1,
+                cooldown_bars=5,
+            )
+        finally:
+            stop_mt5_connection()

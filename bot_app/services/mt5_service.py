@@ -1,31 +1,134 @@
-import threading
 import logging
-import MetaTrader5 as mt5
-
-from decouple import config
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from typing import Callable, List, Optional, Tuple, TypeVar
 
+import MetaTrader5 as mt5
+import numpy as np
+from decouple import config
+
+from bot_app.models import MarketType, TelegramUser, TradeJournal
 from bot_app.utils.time_frame_helper import TIMEFRAME_TO_MT5_TIMEFRAME
 
-from bot_app.models import TelegramUser, TradeJournal, MarketType
-
 logger = logging.getLogger(__name__)
-CURENCY_UNIT=config("CURENCY_UNIT", default="$")
-MT5_PATH = config("MT5_PATH", default = None)
+CURENCY_UNIT = config("CURENCY_UNIT", default="$")
+MT5_PATH = config("MT5_PATH", default=None)
 
-# ------------------------------------------------------------------
-# Constants & Configurations
-# ------------------------------------------------------------------
+T = TypeVar("T")
+
 ERROR_CANNOT_CONNECT_TO_METATRADER = (
     "🚨 **خطا در اتصال به MetaTrader 5!**\n\n"
     "❌ امکان برقراری ارتباط با نرم‌افزار متاتریدر وجود ندارد.\n"
     "لطفاً مطمئن شوید MT5 باز و به حساب متصل است."
 )
 
-# ------------------------------------------------------------------
-# Connection Management (مرکز مدیریت اتصال)
-# ------------------------------------------------------------------
+
+class NetworkAndMT5Guard:
+    """
+    لایه حفاظت و مدیریت خطای شبکه و اتصال متاتریدر ۵:
+    - Retry با تاخیر نمایی (Exponential Backoff + Jitter)
+    - Circuit Breaker برای جلوگیری از ارسال درخواست‌های پیاپی هنگام قطعی
+    - بررسی سلامت اتصال MT5 و بازیابی خودکار نشست (Auto-Reconnect)
+    """
+
+    def __init__(
+        self,
+        max_retries: int = 4,
+        base_backoff: float = 1.5,
+        max_backoff: float = 30.0,
+        circuit_failure_threshold: int = 5,
+        circuit_reset_seconds: float = 60.0,
+    ) -> None:
+        self.max_retries = max_retries
+        self.base_backoff = base_backoff
+        self.max_backoff = max_backoff
+        self.circuit_failure_threshold = circuit_failure_threshold
+        self.circuit_reset_seconds = circuit_reset_seconds
+
+        self.consecutive_failures: int = 0
+        self.circuit_open_until: float = 0.0
+
+    def _check_circuit(self) -> None:
+        now = time.time()
+        if self.consecutive_failures >= self.circuit_failure_threshold:
+            if now < self.circuit_open_until:
+                wait_left = round(self.circuit_open_until - now, 1)
+                raise ConnectionError(
+                    f"Circuit Breaker باز است؛ تلاش مجدد تا {wait_left} ثانیه دیگر مسدود است."
+                )
+            logger.info("Circuit Breaker وارد حالت Half-Open شد؛ تست اتصال مجدد...")
+
+    def _record_success(self) -> None:
+        if self.consecutive_failures > 0:
+            logger.info("اتصال MT5/شبکه بازیابی شد؛ شمارنده خطا صفر شد.")
+        self.consecutive_failures = 0
+        self.circuit_open_until = 0.0
+
+    def _record_failure(self, err: Exception) -> None:
+        self.consecutive_failures += 1
+        logger.warning(
+            f"خطای اتصال/MT5 ({self.consecutive_failures}/{self.circuit_failure_threshold}): {err}"
+        )
+        if self.consecutive_failures >= self.circuit_failure_threshold:
+            self.circuit_open_until = time.time() + self.circuit_reset_seconds
+            logger.error(
+                f"Circuit Breaker باز شد! توقف موقت به مدت {self.circuit_reset_seconds} ثانیه."
+            )
+
+    def execute_with_retry(self, func: Callable[[], T], operation_name: str = "mt5_op") -> T:
+        self._check_circuit()
+        last_exc: Optional[Exception] = None
+
+        for attempt in range(1, self.max_retries + 1):
+            try:
+                res = func()
+                self._record_success()
+                return res
+            except Exception as exc:
+                last_exc = exc
+                self._record_failure(exc)
+                if attempt == self.max_retries:
+                    break
+                delay = min(self.base_backoff * (2 ** (attempt - 1)), self.max_backoff)
+                jitter = float(np.random.uniform(0.1, 0.5))
+                sleep_time = round(delay + jitter, 2)
+                logger.warning(
+                    f"[{operation_name}] تلاش {attempt}/{self.max_retries} ناموفق؛ انتظار {sleep_time}s..."
+                )
+                time.sleep(sleep_time)
+
+        raise ConnectionError(
+            f"عملیات [{operation_name}] پس از {self.max_retries} تلاش ناموفق ماند."
+        ) from last_exc
+
+    def ensure_mt5_connected(
+        self,
+        login: Optional[int] = None,
+        password: Optional[str] = None,
+        server: Optional[str] = None,
+    ) -> bool:
+        def _connect() -> bool:
+            term_info = mt5.terminal_info()
+            if term_info is None or not getattr(term_info, "connected", False):
+                mt5.shutdown()
+                init_kwargs = {"path": MT5_PATH} if MT5_PATH else {}
+                if not mt5.initialize(**init_kwargs):
+                    raise ConnectionError(f"عدم موفقیت در initialize متاتریدر: {mt5.last_error()}")
+                if login and password and server:
+                    if not mt5.login(login=login, password=password, server=server):
+                        raise ConnectionError(f"عدم موفقیت در لاگین MT5: {mt5.last_error()}")
+                term_info = mt5.terminal_info()
+                if term_info is None or not getattr(term_info, "connected", False):
+                    raise ConnectionError("ترمینال MT5 به سرور متصل نیست.")
+            return True
+
+        return self.execute_with_retry(_connect, operation_name="MT5_Connection_HealthCheck")
+
+
+GLOBAL_NETWORK_GUARD = NetworkAndMT5Guard()
+
 _mt5_lock = threading.Lock()
 _mt5_connected = False
 
@@ -34,7 +137,8 @@ def start_mt5_connection() -> bool:
     """فراخوانی تک‌باره هنگام بالا آمدن ربات/برنامه"""
     global _mt5_connected
     with _mt5_lock:
-        if not mt5.initialize(path = MT5_PATH):
+        init_kwargs = {"path": MT5_PATH} if MT5_PATH else {}
+        if not mt5.initialize(**init_kwargs):
             logger.critical("Failed to initialize MT5 on startup. Error: %s", mt5.last_error())
             _mt5_connected = False
             return False
@@ -45,7 +149,6 @@ def start_mt5_connection() -> bool:
         sync_thread = threading.Thread(target=_broker_sync_worker, daemon=True)
         sync_thread.start()
         logger.info("🚀 Broker sync thread spawned in background.")
-
         return True
 
 
@@ -59,20 +162,16 @@ def stop_mt5_connection():
 
 
 def _ensure_connected() -> bool:
-    """بررسی و بازیابی خودکار اتصال متاتریدر"""
+    """بررسی و بازیابی خودکار اتصال متاتریدر با گارد"""
     global _mt5_connected
-    if mt5.terminal_info() is not None:
-        return True
-
-    logger.warning("MT5 connection lost. Attempting to reconnect...")
-    if mt5.initialize():
-        _mt5_connected = True
-        logger.info("MT5 reconnected successfully.")
-        return True
-
-    logger.error("MT5 reconnect attempt failed. Error: %s", mt5.last_error())
-    _mt5_connected = False
-    return False
+    try:
+        ok = GLOBAL_NETWORK_GUARD.ensure_mt5_connected()
+        _mt5_connected = bool(ok)
+        return bool(ok)
+    except Exception as exc:
+        logger.error("MT5 reconnect attempt failed via guard: %s", exc)
+        _mt5_connected = False
+        return False
 
 
 class mt5_session:
@@ -85,16 +184,51 @@ class mt5_session:
         return False
 
 
-# ------------------------------------------------------------------
-# Helper Functions
-# ------------------------------------------------------------------
+def fetch_mt5_rates_guarded(
+    symbol: str,
+    timeframe: int | str,
+    count: int = 2500,
+    login: Optional[int] = None,
+    password: Optional[str] = None,
+    server: Optional[str] = None,
+):
+    """دریافت کندل‌های OHLCV از MT5 همراه با گارد Retry/CircuitBreaker و تبدیل به DataFrame."""
+    import pandas as pd
+
+    if isinstance(timeframe, str):
+        tf_code = TIMEFRAME_TO_MT5_TIMEFRAME.get(timeframe, mt5.TIMEFRAME_M1)
+    else:
+        tf_code = timeframe
+
+    with mt5_session() as ok:
+        if not ok:
+            raise ConnectionError(ERROR_CANNOT_CONNECT_TO_METATRADER)
+
+        def _pull():
+            if login and password and server:
+                GLOBAL_NETWORK_GUARD.ensure_mt5_connected(login=login, password=password, server=server)
+            if not mt5.symbol_select(symbol, True):
+                raise ConnectionError(f"نماد {symbol} در MT5 انتخاب نشد: {mt5.last_error()}")
+            rates = mt5.copy_rates_from_pos(symbol, tf_code, 0, count)
+            if rates is None or len(rates) == 0:
+                raise ConnectionError(f"دیتایی برای {symbol} دریافت نشد: {mt5.last_error()}")
+            df = pd.DataFrame(rates)
+            df["time"] = pd.to_datetime(df["time"], unit="s")
+            df.set_index("time", inplace=True)
+            df.rename(columns={"tick_volume": "volume"}, inplace=True)
+            if "volume" not in df.columns:
+                df["volume"] = 0.0
+            return df[["open", "high", "low", "close", "volume"]].copy()
+
+        return GLOBAL_NETWORK_GUARD.execute_with_retry(_pull, operation_name=f"MT5_Fetch_{symbol}_{count}")
+
+
 def _broker_sync_worker():
     with mt5_session() as ok:
         if not ok:
-            logger.error(ERROR_CANNOT_CONNECT_TO_METATRADER+" For Sync Worker!!!")
+            logger.error(ERROR_CANNOT_CONNECT_TO_METATRADER + " For Sync Worker!!!")
             return None
         try:
-            # تعیین بازه زمانی کامل (از سال ۲۰۱۵ تا الان)
             utc_from = datetime(2015, 1, 1, tzinfo=timezone.utc)
             utc_to = datetime.now(timezone.utc)
 
@@ -103,51 +237,41 @@ def _broker_sync_worker():
                 logger.warning(f"⚠️ No history deals found or error: {mt5.last_error()}")
                 return None
 
-            logger.info(f"🔄 Total deals fetched from MT5: {len(deals)}")
-
-            # پیدا کردن یا ساخت کاربر پیش‌فرض برای اتصال معاملات به او
             user = TelegramUser.objects.filter(is_blocked=False).first()
             if not user:
                 logger.error("❌ No TelegramUser found in database to assign trades!")
                 return None
-            
-            pending_trades = TradeJournal.objects.filter(result='PENDING')
+
+            pending_trades = TradeJournal.objects.filter(result="PENDING")
             synced_count = 0
 
             for deal in deals:
-                # ۱. فیلتر کردن واریز، برداشت و سایر عملیات غیرتجاری (فقط BUY و SELL مجاز هستند)
                 if deal.type not in (mt5.DEAL_TYPE_BUY, mt5.DEAL_TYPE_SELL):
                     continue
-
-                # ۲. فقط معاملات بسته شده (دیل‌های خروج) مد نظر هستند
-                # (DEAL_ENTRY_OUT یعنی معامله بسته شده و سود/زیانش قطعی شده است)
                 if deal.entry not in (mt5.DEAL_ENTRY_OUT, mt5.DEAL_ENTRY_OUT_BY, mt5.DEAL_ENTRY_INOUT):
                     continue
 
                 ticket = deal.position_id
-
-                # ۱. اگر این تیکت قبلاً در دیتابیس بود، رد شو
-                if (TradeJournal.objects.filter(position_id=ticket).exists()) and (not pending_trades.filter(position_id=ticket).exists()):
+                if TradeJournal.objects.filter(position_id=ticket).exists() and (
+                    not pending_trades.filter(position_id=ticket).exists()
+                ):
                     continue
 
-                # ۲. محاسبه سود و زیان
                 commission = Decimal(str(deal.commission))
                 swap = Decimal(str(deal.swap))
                 net_profit = Decimal(str(deal.profit))
                 profit = net_profit + commission + swap
 
-                # تعیین نتیجه
                 if net_profit > 0:
-                    result = 'WIN'
+                    result = "WIN"
                 elif net_profit < 0:
-                    result = 'LOSS'
+                    result = "LOSS"
                 else:
-                    result = 'BE'
+                    result = "BE"
 
                 deal_time = datetime.fromtimestamp(deal.time, tz=timezone.utc)
-                trade_type = 'BUY' if deal.type == mt5.DEAL_TYPE_BUY else 'SELL'
+                trade_type = "BUY" if deal.type == mt5.DEAL_TYPE_BUY else "SELL"
 
-                # ۳. ذخیره ساده و مستقیم در دیتابیس
                 TradeJournal.objects.update_or_create(
                     position_id=ticket,
                     defaults=dict(
@@ -165,15 +289,15 @@ def _broker_sync_worker():
                         notes="همگام‌سازی ساده از متاتریدر",
                         entry_time=deal_time,
                         exit_time=deal_time,
-                        is_active=True
-                    )
+                        is_active=True,
+                    ),
                 )
                 synced_count += 1
-                print(f"✅ {synced_count} new trades synced successfully.")
 
             logger.info(f"🎉 Broker background sync completed. {synced_count} new trades added.")
         except Exception as e:
             logger.exception(f"❌ Error in broker background sync worker: {e}")
+
 
 def get_forex_price(symbol: str) -> float | None:
     """دریافت قیمت لحظه‌ای Bid از متاتریدر ۵"""
@@ -201,49 +325,42 @@ def get_forex_price(symbol: str) -> float | None:
 
 
 def get_or_find_symbol(target_symbol):
-    """
-    پیدا کردن نام صحیح نماد با استفاده از مارکت واچ و کل نمادهای بروکر
-    """
-    # تبدیل ورودی به حروف بزرگ برای تطابق کامل با استانداردهای متاتریدر
+    """پیدا کردن نام صحیح نماد با استفاده از مارکت واچ"""
     target_symbol_upper = target_symbol.strip().upper()
-
-    # ۱. اول بررسی کن مستقیم وجود دارد یا نه (با نام اصلی یا حروف بزرگ)
     symbol_info = mt5.symbol_info(target_symbol) or mt5.symbol_info(target_symbol_upper)
     if symbol_info is not None:
         actual_name = symbol_info.name
         if not symbol_info.visible:
             mt5.symbol_select(actual_name, True)
-        return actual_name  # نام استاندارد و واقعی بروکر را برمی‌گرداند
-
-
+        return actual_name
     return target_symbol
 
-def get_rates_data(symbol: str, timeframe: str, limit: int = 100):
-    """دریافت کندل‌های اخیر نماد برای ترسیم چارت یا تحلیل تکنیکال"""
-    logger.info("Fetching Data rates for Symbol: %s, Timeframe: %s", symbol, timeframe)
+
+def get_rates_data(symbol: str, timeframe: str, limit: int = 2500):
+    """دریافت کندل‌های اخیر نماد با گارد شبکه/اتصال"""
+    logger.info("Fetching Data rates for Symbol: %s, Timeframe: %s, Limit: %s", symbol, timeframe, limit)
     with mt5_session() as ok:
         if not ok:
             logger.error("Failed to fetch data rates for %s, error code: %s", symbol, mt5.last_error())
             return False, ERROR_CANNOT_CONNECT_TO_METATRADER
 
-        try:
+        def _fetch():
             interval = TIMEFRAME_TO_MT5_TIMEFRAME.get(timeframe, mt5.TIMEFRAME_M30)
             rates = mt5.copy_rates_from_pos(symbol, interval, 0, limit)
-
             if rates is None or len(rates) == 0:
-                logger.warning("No candle data returned for %s (%s)", symbol, timeframe)
-                return None, f"⚠️ **هیچ کندلی برای نماد `{symbol}` دریافت نشد!**"
+                raise ConnectionError(f"No candle data returned for {symbol} ({timeframe})")
+            return rates
 
+        try:
+            rates = GLOBAL_NETWORK_GUARD.execute_with_retry(
+                _fetch, operation_name=f"get_rates_data_{symbol}_{timeframe}"
+            )
             logger.info("Successfully fetched %s candles for %s", len(rates), symbol)
             return rates, "✅ **داده‌های کندل‌ها با موفقیت دریافت شد.**"
         except Exception as e:
             logger.exception("Exception during get_rates_data (%s): %s", symbol, e)
             return False, f"🚨 **خطا در دریافت داده‌ها:**\n`{e}`"
 
-
-# ------------------------------------------------------------------
-# Trade Operations
-# ------------------------------------------------------------------
 
 def execute_trade(
     symbol: str,
@@ -253,11 +370,20 @@ def execute_trade(
     sl_price: float = 0.0,
     tp_price: float = 0.0,
     telegram_id: int | None = None,
-    username: str | None = None
+    username: str | None = None,
 ):
     """اجرا یا ثبت سفارش معاملاتی (Market / Pending) همراه با ثبت مشخصات کاربر تلگرام"""
-    logger.info("Initiating trade - User: %s (%s), Symbol: %s, Action: %s, Lot: %s, Price: %s, SL: %s, TP: %s",
-                telegram_id, username, symbol, action, lot, entry_price, sl_price, tp_price)
+    logger.info(
+        "Initiating trade - User: %s (%s), Symbol: %s, Action: %s, Lot: %s, Price: %s, SL: %s, TP: %s",
+        telegram_id,
+        username,
+        symbol,
+        action,
+        lot,
+        entry_price,
+        sl_price,
+        tp_price,
+    )
 
     if lot > 10.0:
         return False, "❌ حجم معامله بیش از حد مجاز است (حداکثر ۱۰ لات).", None
@@ -288,9 +414,17 @@ def execute_trade(
                 current_market_price = tick.ask if is_buy else tick.bid
 
                 if is_buy:
-                    trade_type = mt5.ORDER_TYPE_BUY_LIMIT if execution_price < current_market_price else mt5.ORDER_TYPE_BUY_STOP
+                    trade_type = (
+                        mt5.ORDER_TYPE_BUY_LIMIT
+                        if execution_price < current_market_price
+                        else mt5.ORDER_TYPE_BUY_STOP
+                    )
                 else:
-                    trade_type = mt5.ORDER_TYPE_SELL_LIMIT if execution_price > current_market_price else mt5.ORDER_TYPE_SELL_STOP
+                    trade_type = (
+                        mt5.ORDER_TYPE_SELL_LIMIT
+                        if execution_price > current_market_price
+                        else mt5.ORDER_TYPE_SELL_STOP
+                    )
 
             rr_ratio = None
             if sl_price > 0 and tp_price > 0:
@@ -299,7 +433,6 @@ def execute_trade(
                 if risk > 0:
                     rr_ratio = reward / risk
 
-            # ساخت کامنت متاتریدر با شناسه کاربر (محدودیت متاتریدر: حداکثر ۳۱ کاراکتر)
             trade_comment = f"TG:{telegram_id}" if telegram_id else "TG Bot Trade"
 
             request = {
@@ -311,7 +444,7 @@ def execute_trade(
                 "sl": round(sl_price, symbol_info.digits) if sl_price > 0 else 0.0,
                 "tp": round(tp_price, symbol_info.digits) if tp_price > 0 else 0.0,
                 "deviation": 20,
-                "magic": telegram_id if telegram_id else 100000,  # استفاده از user_id به عنوان شناسه اختصاصی معامله
+                "magic": telegram_id if telegram_id else 100000,
                 "comment": trade_comment,
                 "type_time": mt5.ORDER_TIME_GTC,
                 "type_filling": mt5.ORDER_FILLING_FOK,
@@ -323,13 +456,24 @@ def execute_trade(
                 return False, "🚨 **خطای غیرمنتظره:** هیچ پاسخی از سرور متاتریدر دریافت نشد.", rr_ratio
 
             if result.retcode != mt5.TRADE_RETCODE_DONE:
-                logger.error("Trade failed for %s (User %s). Retcode: %s, Comment: %s", symbol, telegram_id, result.retcode, result.comment)
-                return False, f"🚨 **خطا در ثبت معامله در بروکر!**\n\n❌ **علت:** `{result.comment}`\n🔢 **کد خطا:** `{result.retcode}`", rr_ratio
+                logger.error(
+                    "Trade failed for %s (User %s). Retcode: %s, Comment: %s",
+                    symbol,
+                    telegram_id,
+                    result.retcode,
+                    result.comment,
+                )
+                return (
+                    False,
+                    f"🚨 **خطا در ثبت معامله در بروکر!**\n\n❌ **علت:** `{result.comment}`\n🔢 **کد خطا:** `{result.retcode}`",
+                    rr_ratio,
+                )
 
             action_icon = "🟢" if is_buy else "🔴"
             rr_text = f"`1:{rr_ratio:.2f}`" if rr_ratio else "`نامشخص`"
 
-            return True, (
+            return (
+                True,
                 f"🎯 **سفارش با موفقیت ثبت شد**\n\n"
                 f"📌 **نماد:** `{symbol}`\n"
                 f"📊 **نوع:** {action_icon} `{action.upper()}`\n"
@@ -337,8 +481,9 @@ def execute_trade(
                 f"💵 **قیمت اجرا:** `{round(execution_price, symbol_info.digits)}`\n"
                 f"🛑 **حد زیان (SL):** `{sl_price if sl_price > 0 else 'تعیین نشده'}`\n"
                 f"🎯 **حد سود (TP):** `{tp_price if tp_price > 0 else 'تعیین نشده'}`\n"
-                f"⚖️ **نسبت R/R:** {rr_text}"
-            ), rr_ratio
+                f"⚖️ **نسبت R/R:** {rr_text}",
+                rr_ratio,
+            )
 
         except Exception as e:
             logger.exception("Unexpected error during trade execution for user %s: %s", telegram_id, e)
@@ -362,7 +507,7 @@ def close_all_positions():
         details = []
 
         for pos in positions:
-            pos_profit = getattr(pos, 'profit', 0.0)
+            pos_profit = getattr(pos, "profit", 0.0)
             action = mt5.ORDER_TYPE_SELL if pos.type == mt5.ORDER_TYPE_BUY else mt5.ORDER_TYPE_BUY
             tick = mt5.symbol_info_tick(pos.symbol)
             symbol_info = mt5.symbol_info(pos.symbol)
@@ -382,14 +527,16 @@ def close_all_positions():
                 "price": price,
                 "deviation": 20,
                 "type_time": mt5.ORDER_TIME_GTC,
-                "type_filling":mt5.ORDER_FILLING_FOK,
+                "type_filling": mt5.ORDER_FILLING_FOK,
             }
             res = mt5.order_send(req)
             if res and res.retcode == mt5.TRADE_RETCODE_DONE:
                 closed_count += 1
                 total_closed_profit += pos_profit
                 p_icon = "🟢" if pos_profit >= 0 else "🔴"
-                details.append(f"✅ <code>{pos.ticket}</code> ({pos.symbol}) | {p_icon} <code>{pos_profit:.2f}{CURENCY_UNIT}</code>")
+                details.append(
+                    f"✅ <code>{pos.ticket}</code> ({pos.symbol}) | {p_icon} <code>{pos_profit:.2f}{CURENCY_UNIT}</code>"
+                )
             else:
                 comment = res.comment if res else "پاسخی دریافت نشد"
                 details.append(f"❌ <code>{pos.ticket}</code> ({pos.symbol}): {comment}")
@@ -514,7 +661,7 @@ def update_position_sltp(ticket: int, sl: float, tp: float):
             "position": ticket,
             "symbol": pos.symbol,
             "sl": final_sl,
-            "tp": final_tp
+            "tp": final_tp,
         }
 
         result = mt5.order_send(request)
@@ -524,10 +671,6 @@ def update_position_sltp(ticket: int, sl: float, tp: float):
 
         return True, f"✅ **حد ضرر و حد سود با موفقیت بروزرسانی شد.**\n\n🛑 **SL:** `{final_sl}`\n🎯 **TP:** `{final_tp}`"
 
-
-# ------------------------------------------------------------------
-# Market Data & Analysis Queries
-# ------------------------------------------------------------------
 
 def get_market_watch_symbols():
     """دریافت لیست نمادهای موجود در مارکت واچ"""
@@ -558,7 +701,7 @@ def check_symbol_info(symbol: str):
 
 
 def get_open_positions():
-    """دریافت لیست تمام پوزیشن‌های باز جهت ارائه گزارش و سینک با دیتابیس"""
+    """دریافت لیست تمام پوزیشن‌های باز"""
     with mt5_session() as ok:
         if not ok:
             return False, "ERROR_CANNOT_CONNECT_TO_METATRADER"
@@ -609,7 +752,7 @@ def get_trades_history(days: int):
                 "type": "BUY" if deal.type == mt5.DEAL_TYPE_BUY else "SELL",
                 "volume": deal.volume,
                 "profit": deal.profit + deal.swap + deal.commission,
-                "time": datetime.fromtimestamp(deal.time, tz=timezone.utc).strftime('%Y-%m-%d %H:%M')
+                "time": datetime.fromtimestamp(deal.time, tz=timezone.utc).strftime("%Y-%m-%d %H:%M"),
             }
             for deal in history
             if deal.entry == mt5.DEAL_ENTRY_OUT and deal.type in (mt5.DEAL_TYPE_BUY, mt5.DEAL_TYPE_SELL)
@@ -662,7 +805,6 @@ def check_recent_closed_positions(hours_back=12):
                             total_commission += pd.commission
                             total_swap += pd.swap
                             gross_profit += pd.profit
-                            # یافتن ديل ورود جهت استخراج قیمت ورود واقعی
                             if pd.entry == mt5.DEAL_ENTRY_IN:
                                 entry_price = pd.price
                     else:
@@ -670,58 +812,48 @@ def check_recent_closed_positions(hours_back=12):
                         total_swap = deal.swap
                         gross_profit = deal.profit
 
-                    # اگر قیمت ورود در معاملات قبلی پیدا نشد از قیمت خود deal یا قیمت خروج استفاده کن
                     if entry_price == 0.0:
                         entry_price = deal.price
 
                     net_profit = gross_profit + total_swap + total_commission
 
-                    closed_alerts.append({
-                        "deal_id": deal.ticket,
-                        "position_id": pos_id,
-                        "symbol": deal.symbol,
-                        "entry_price": entry_price,
-                        "exit_price": deal.price,
-                        "profit": net_profit,         # سود خالص نهایی
-                        "gross_profit": gross_profit, # سود ناخالص
-                        "commission": total_commission,
-                        "swap": total_swap,
-                        "volume": deal.volume,
-                        "exit_type": exit_type,
-                        "time": deal.time
-                    })
+                    closed_alerts.append(
+                        {
+                            "deal_id": deal.ticket,
+                            "position_id": pos_id,
+                            "symbol": deal.symbol,
+                            "entry_price": entry_price,
+                            "exit_price": deal.price,
+                            "profit": net_profit,
+                            "gross_profit": gross_profit,
+                            "commission": total_commission,
+                            "swap": total_swap,
+                            "volume": deal.volume,
+                            "exit_type": exit_type,
+                            "time": deal.time,
+                        }
+                    )
 
         return closed_alerts
 
-def get_broker_contract_size(symbol: str) -> float:
-    """تابع برای دریافت اندازه قرارداد (Contract Size) یک نماد مستقیماً از MT5
 
-    :param symbol: نام نماد (مثلا 'EURUSD', 'BTCUSD', 'XAUUSD')
-    :return: مقدار contract size یا None در صورت بروز خطا
-    """
-    
+def get_broker_contract_size(symbol: str):
+    """دریافت اندازه قرارداد، Point و Digits یک نماد مستقیماً از MT5"""
     with mt5_session() as ok:
         if not ok:
             return None, None, None
-        
-        # دریافت اطلاعات کامل نماد
-        symbol_info = mt5.symbol_info(symbol)
 
+        symbol_info = mt5.symbol_info(symbol)
         if symbol_info is None:
-            logger.error(
-                f'❌ نماد {symbol} در پلتفرم یافت نشد یا اطلاعات آن قابل دریافت نیست.'
-            )
+            logger.error(f"❌ نماد {symbol} در پلتفرم یافت نشد.")
             return None, None, None
 
-        # اگر نماد در پلتفرم قابل معامله و قابل مشاهده باشد
         if not symbol_info.visible:
             if not mt5.symbol_select(symbol, True):
-                logger.warning(f'⚠️ نماد {symbol} در لیست مارکت واچ فعال نشد.')
+                logger.warning(f"⚠️ نماد {symbol} در لیست مارکت واچ فعال نشد.")
                 return None, None, None
 
-        # استخراج اندازه قرارداد
         contract_size = float(symbol_info.trade_contract_size)
         point = symbol_info.point
         digits = symbol_info.digits
-
         return contract_size, point, digits

@@ -3,7 +3,7 @@ from datetime import datetime, timezone as dt_tz
 from decimal import Decimal
 from bot_app.services.mt5_service import get_rates_data
 from bot_app.models import MarketCandle
-from nds_bot.config import TF_MINUTES, TREND_TFS_FOR, HTF_FOR  # HTF_FOR: سازگاری عقب‌رو (پایین‌ترین تایم روند)
+from nds_bot.nds_core import TF_MINUTES, TREND_TFS_FOR, HTF_FOR  # HTF_FOR: سازگاری عقب‌رو (پایین‌ترین تایم روند)
 
 logger = logging.getLogger(__name__)
 
