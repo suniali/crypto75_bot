@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import logging
+import os
+import pickle
+import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple, TypeVar
 
 import numpy as np
 import pandas as pd
@@ -16,6 +20,150 @@ try:
     from sklearn.ensemble import RandomForestRegressor
 except ImportError:
     RandomForestRegressor = None
+
+logger = logging.getLogger("NDS_Core")
+if not logger.handlers:
+    handler = logging.StreamHandler()
+    formatter = logging.Formatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s")
+    handler.setFormatter(formatter)
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+
+T = TypeVar("T")
+
+
+class NetworkAndMT5Guard:
+    """
+    لایه حفاظت و مدیریت خطای شبکه و اتصال متاتریدر ۵:
+    - Retry با تاخیر نمایی (Exponential Backoff + Jitter) برای خطاهای موقتی شبکه و MT5
+    - Circuit Breaker برای جلوگیری از ارسال درخواست‌های پیاپی هنگام قطعی کامل اینترنت/سرور
+    - بررسی سلامت اتصال MT5 (terminal_info.connected) و بازیابی خودکار نشست (Auto-Reconnect)
+    - صف محلی (Dead-Letter / Retry Queue) برای پیام‌های تلگرامی که به دلیل قطعی موقت ارسال نشده‌اند
+    """
+
+    def __init__(
+        self,
+        max_retries: int = 4,
+        base_backoff: float = 1.5,
+        max_backoff: float = 30.0,
+        circuit_failure_threshold: int = 5,
+        circuit_reset_seconds: float = 60.0,
+    ) -> None:
+        self.max_retries = max_retries
+        self.base_backoff = base_backoff
+        self.max_backoff = max_backoff
+        self.circuit_failure_threshold = circuit_failure_threshold
+        self.circuit_reset_seconds = circuit_reset_seconds
+
+        self.consecutive_failures: int = 0
+        self.circuit_open_until: float = 0.0
+        self.pending_telegram_queue: List[Tuple[str, str, str]] = []
+
+    def _check_circuit(self) -> None:
+        now = time.time()
+        if self.consecutive_failures >= self.circuit_failure_threshold:
+            if now < self.circuit_open_until:
+                wait_left = round(self.circuit_open_until - now, 1)
+                raise ConnectionError(
+                    f"Circuit Breaker باز است (قطعی مکرر شبکه/سرور). تلاش مجدد تا {wait_left} ثانیه دیگر مسدود است."
+                )
+            logger.info("Circuit Breaker وارد حالت Half-Open شد؛ تست اتصال مجدد...")
+
+    def _record_success(self) -> None:
+        if self.consecutive_failures > 0:
+            logger.info("اتصال بازیابی شد؛ شمارنده خطاهای متوالی صفر شد.")
+        self.consecutive_failures = 0
+        self.circuit_open_until = 0.0
+
+    def _record_failure(self, err: Exception) -> None:
+        self.consecutive_failures += 1
+        logger.warning(f"خطای شبکه/اتصال ({self.consecutive_failures}/{self.circuit_failure_threshold}): {err}")
+        if self.consecutive_failures >= self.circuit_failure_threshold:
+            self.circuit_open_until = time.time() + self.circuit_reset_seconds
+            logger.error(f"Circuit Breaker باز شد! توقف درخواست‌ها به مدت {self.circuit_reset_seconds} ثانیه.")
+
+    def execute_with_retry(self, func: Callable[[], T], operation_name: str = "network_op") -> T:
+        self._check_circuit()
+        last_exc: Optional[Exception] = None
+
+        for attempt in range(1, self.max_retries + 1):
+            try:
+                result = func()
+                self._record_success()
+                return result
+            except Exception as exc:
+                last_exc = exc
+                self._record_failure(exc)
+                if attempt == self.max_retries:
+                    break
+                delay = min(self.base_backoff * (2 ** (attempt - 1)), self.max_backoff)
+                jitter = float(np.random.uniform(0.1, 0.5))
+                sleep_time = round(delay + jitter, 2)
+                logger.warning(
+                    f"[{operation_name}] تلاش {attempt}/{self.max_retries} ناموفق بود. انتظار {sleep_time}s قبل از تلاش مجدد..."
+                )
+                time.sleep(sleep_time)
+
+        raise ConnectionError(f"عملیات [{operation_name}] پس از {self.max_retries} تلاش ناموفق ماند.") from last_exc
+
+    def ensure_mt5_connected(
+        self,
+        login: Optional[int] = None,
+        password: Optional[str] = None,
+        server: Optional[str] = None,
+    ) -> None:
+        if mt5 is None:
+            raise RuntimeError("کتابخانه MetaTrader5 نصب نیست.")
+
+        def _connect() -> bool:
+            term_info = mt5.terminal_info()
+            if term_info is None or not getattr(term_info, "connected", False):
+                mt5.shutdown()
+                if not mt5.initialize():
+                    raise ConnectionError(f"عدم موفقیت در initialize متاتریدر: {mt5.last_error()}")
+                if login and password and server:
+                    if not mt5.login(login=login, password=password, server=server):
+                        raise ConnectionError(f"عدم موفقیت در لاگین MT5: {mt5.last_error()}")
+                term_info = mt5.terminal_info()
+                if term_info is None or not getattr(term_info, "connected", False):
+                    raise ConnectionError("ترمینال MT5 به سرور بروکر متصل نیست (No Connection).")
+            return True
+
+        self.execute_with_retry(_connect, operation_name="MT5_Connection_HealthCheck")
+
+    def enqueue_telegram(self, text: str, bot_token: str, chat_id: str) -> None:
+        if len(self.pending_telegram_queue) >= 50:
+            self.pending_telegram_queue.pop(0)
+        self.pending_telegram_queue.append((text, bot_token, chat_id))
+        logger.warning(f"پیام سیگنال در صف انتظار شبکه ذخیره شد (طول صف: {len(self.pending_telegram_queue)}).")
+
+    def flush_telegram_queue(self, session: requests.Session) -> int:
+        if not self.pending_telegram_queue:
+            return 0
+        sent_count = 0
+        remaining: List[Tuple[str, str, str]] = []
+        for idx, (text, token, cid) in enumerate(self.pending_telegram_queue):
+            try:
+                url = f"https://api.telegram.org/bot{token}/sendMessage"
+                resp = session.post(
+                    url,
+                    json={"chat_id": cid, "text": text, "parse_mode": "Markdown"},
+                    timeout=(5, 10),
+                )
+                resp.raise_for_status()
+                sent_count += 1
+            except Exception as exc:
+                logger.warning(f"ارسال پیام معوق تلگرام ناموفق ماند: {exc}")
+                remaining.extend(self.pending_telegram_queue[idx:])
+                break
+        self.pending_telegram_queue = remaining
+        if sent_count > 0:
+            logger.info(f"{sent_count} پیام معوق از صف شبکه با موفقیت ارسال شد.")
+        return sent_count
+
+
+GLOBAL_NETWORK_GUARD = NetworkAndMT5Guard()
+HTTP_SESSION = requests.Session()
 
 
 @dataclass
@@ -37,15 +185,15 @@ class NDSSignal:
     kalman_leg_length: float
     rf_corrected_leg_length: float
     displacement_atr_ratio: float
-    hook_type: str = "TYPE_A"  # "TYPE_A" (قوی / بازگشت عمیق) یا "TYPE_B" (کلاسیک)
-    cycle_phase: str = "RALLY2_Z_TO_T"  # فاز چرخه NDS (Hook1 -> Hook2 -> Rally1 -> Rally2_F -> Z -> T)
-    flag_transition: str = "123FLAG_CONFIRMED"  # "123FLAG_CONFIRMED" یا "123FLAG_TO_123FLAG"
+    hook_type: str = "TYPE_A"
+    cycle_phase: str = "RALLY2_F_TO_Z_T"
+    flag_transition: str = "123FLAG_CONFIRMED"
     low_volume_spike_at_f: bool = False
     lml_tail_risk: float = 0.0
     nsi_score: float = 0.0
     tp1_source: str = "OPEN_NODE_1_2"
-    nodes: Dict[str, Tuple[int, float]] = field(default_factory=dict)  # 1, 2, 3, F, Z
-    htf_nodes: Dict[str, Tuple[int, float]] = field(default_factory=dict)  # HTF 1, 2, 3
+    nodes: Dict[str, Tuple[int, float]] = field(default_factory=dict)
+    htf_nodes: Dict[str, Tuple[int, float]] = field(default_factory=dict)
 
 
 def fetch_mt5_rates(
@@ -55,82 +203,149 @@ def fetch_mt5_rates(
     login: Optional[int] = None,
     password: Optional[str] = None,
     server: Optional[str] = None,
+    guard: NetworkAndMT5Guard = GLOBAL_NETWORK_GUARD,
 ) -> pd.DataFrame:
-    """دریافت کندل‌های OHLCV مستقیم از متاتریدر ۵ در قالب یک تابع مستقل."""
-    if mt5 is None:
-        raise RuntimeError("کتابخانه MetaTrader5 نصب نیست.")
+    """دریافت ایمن کندل‌های OHLCV از متاتریدر ۵ با مدیریت خطای شبکه و بازیابی اتصال."""
+    guard.ensure_mt5_connected(login=login, password=password, server=server)
 
-    if not mt5.initialize():
-        raise RuntimeError(f"خطا در مقداردهی اولیه MT5: {mt5.last_error()}")
+    def _pull() -> pd.DataFrame:
+        if not mt5.symbol_select(symbol, True):
+            raise ConnectionError(f"نماد {symbol} در MT5 انتخاب نشد: {mt5.last_error()}")
+        rates = mt5.copy_rates_from_pos(symbol, timeframe, 0, count)
+        if rates is None or len(rates) == 0:
+            raise ConnectionError(f"دیتایی برای {symbol} دریافت نشد: {mt5.last_error()}")
+        df = pd.DataFrame(rates)
+        df["time"] = pd.to_datetime(df["time"], unit="s")
+        df.set_index("time", inplace=True)
+        df.rename(columns={"tick_volume": "volume"}, inplace=True)
+        if "volume" not in df.columns:
+            df["volume"] = 0.0
+        return df[["open", "high", "low", "close", "volume"]].copy()
 
-    if login and password and server:
-        if not mt5.login(login=login, password=password, server=server):
-            mt5.shutdown()
-            raise RuntimeError(f"خطا در لاگین به حساب MT5: {mt5.last_error()}")
-
-    if not mt5.symbol_select(symbol, True):
-        mt5.shutdown()
-        raise RuntimeError(f"نماد {symbol} در متاتریدر فعال یا پیدا نشد.")
-
-    rates = mt5.copy_rates_from_pos(symbol, timeframe, 0, count)
-    if rates is None or len(rates) == 0:
-        raise RuntimeError(f"دیتایی برای {symbol} دریافت نشد: {mt5.last_error()}")
-
-    df = pd.DataFrame(rates)
-    df["time"] = pd.to_datetime(df["time"], unit="s")
-    df.set_index("time", inplace=True)
-    df.rename(columns={"tick_volume": "volume"}, inplace=True)
-    if "volume" not in df.columns:
-        df["volume"] = 0.0
-    return df[["open", "high", "low", "close", "volume"]].copy()
+    return guard.execute_with_retry(_pull, operation_name=f"MT5_Fetch_{symbol}")
 
 
-def load_csv_rates(csv_path: str) -> pd.DataFrame:
-    """بارگذاری دیتای تاریخی از فایل CSV و استانداردسازی ستون‌ها."""
-    df = pd.read_csv(csv_path)
-    cols_lower = {c.lower(): c for c in df.columns}
+def load_mt5_1m_csv_and_resample_m30(csv_path: str) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    خواندن مستقیم فایل دیتای ۱ دقیقه (بدون هدر یا با هدر) با فرمت:
+    2021.01.03,18:00,1904.998000,1910.898000,1903.288000,1909.718000,0
+    و ساخت خودکار تایم‌فریم ۳۰ دقیقه (M30) از روی همان دیتای ۱ دقیقه (M1).
+    """
+    if not os.path.exists(csv_path):
+        raise FileNotFoundError(f"فایل دیتا یافت نشد: {csv_path}")
 
-    time_col = next((cols_lower[k] for k in ["time", "timestamp", "date", "datetime"] if k in cols_lower), None)
-    if time_col is None:
-        raise ValueError("ستون زمان (time/timestamp/date) در فایل CSV یافت نشد.")
+    with open(csv_path, "r", encoding="utf-8") as f:
+        first_line = f.readline().strip()
 
-    df[time_col] = pd.to_datetime(df[time_col])
-    df.set_index(time_col, inplace=True)
-    df.sort_index(inplace=True)
+    first_token = first_line.split(",")[0].strip() if first_line else ""
+    has_header = not (len(first_token) >= 8 and first_token[:4].isdigit())
 
-    standardized = pd.DataFrame(index=df.index)
-    for target in ["open", "high", "low", "close"]:
-        src = cols_lower.get(target)
-        if src is None:
-            raise ValueError(f"ستون {target} در فایل CSV یافت نشد.")
-        standardized[target] = df[src].astype(float)
+    if has_header:
+        raw = pd.read_csv(csv_path)
+        cols_lower = {c.lower().strip(): c for c in raw.columns}
+        if "date" in cols_lower and "time" in cols_lower:
+            dt_series = pd.to_datetime(
+                raw[cols_lower["date"]].astype(str).str.strip()
+                + " "
+                + raw[cols_lower["time"]].astype(str).str.strip(),
+                errors="coerce",
+            )
+        else:
+            t_col = next((cols_lower[k] for k in ["timestamp", "datetime", "time", "date"] if k in cols_lower), None)
+            if t_col is None:
+                raise ValueError("ستون تاریخ/زمان در فایل CSV شناسایی نشد.")
+            dt_series = pd.to_datetime(raw[t_col], errors="coerce")
 
-    vol_src = cols_lower.get("volume") or cols_lower.get("tick_volume")
-    standardized["volume"] = df[vol_src].astype(float) if vol_src else 0.0
-    return standardized
+        df_m1 = pd.DataFrame(
+            {
+                "open": raw[cols_lower["open"]].astype(float).to_numpy(),
+                "high": raw[cols_lower["high"]].astype(float).to_numpy(),
+                "low": raw[cols_lower["low"]].astype(float).to_numpy(),
+                "close": raw[cols_lower["close"]].astype(float).to_numpy(),
+                "volume": raw[cols_lower.get("volume", cols_lower.get("tick_volume", ""))].astype(float).to_numpy()
+                if ("volume" in cols_lower or "tick_volume" in cols_lower)
+                else np.zeros(len(raw), dtype=float),
+            },
+            index=dt_series,
+        )
+    else:
+        raw = pd.read_csv(
+            csv_path,
+            header=None,
+            names=["date", "time", "open", "high", "low", "close", "volume"],
+        )
+        dt_series = pd.to_datetime(
+            raw["date"].astype(str).str.strip() + " " + raw["time"].astype(str).str.strip(),
+            format="%Y.%m.%d %H:%M",
+            errors="coerce",
+        )
+        if dt_series.isna().all():
+            dt_series = pd.to_datetime(
+                raw["date"].astype(str).str.strip() + " " + raw["time"].astype(str).str.strip(),
+                errors="coerce",
+            )
+
+        df_m1 = pd.DataFrame(
+            {
+                "open": raw["open"].astype(float).to_numpy(),
+                "high": raw["high"].astype(float).to_numpy(),
+                "low": raw["low"].astype(float).to_numpy(),
+                "close": raw["close"].astype(float).to_numpy(),
+                "volume": raw["volume"].fillna(0.0).astype(float).to_numpy(),
+            },
+            index=dt_series,
+        )
+
+    df_m1 = df_m1[~df_m1.index.isna()]
+    df_m1 = df_m1[~df_m1.index.duplicated(keep="last")]
+    df_m1.sort_index(inplace=True)
+
+    df_m30 = (
+        df_m1.resample("30min", label="left", closed="left")
+        .agg(
+            {
+                "open": "first",
+                "high": "max",
+                "low": "min",
+                "close": "last",
+                "volume": "sum",
+            }
+        )
+        .dropna(subset=["open", "high", "low", "close"])
+    )
+
+    return df_m30, df_m1
 
 
-def send_telegram_signal(signal: NDSSignal, bot_token: str, chat_id: str) -> dict:
-    """ارسال سیگنال NDS به تلگرام از طریق یک تابع مستقل و بازگرداندن نتیجه."""
-    text = (
-        f"📊 *سیگنال جدید NDS (Day Trade + 123Flag)*\n"
-        f"• نماد: `{signal.symbol}`\n"
-        f"• روند HTF ({signal.htf}): *{signal.htf_trend}*\n"
-        f"• تایم‌فریم ورود: `{signal.ltf}`\n"
-        f"• جهت معامله: *{signal.direction}*\n"
-        f"• نوع هوک / فاز چرخه: `{signal.hook_type}` | `{signal.cycle_phase}`\n"
-        f"• وضعیت الگو: `{signal.flag_transition}` | LowVol@F: `{signal.low_volume_spike_at_f}`\n"
-        f"• قیمت ورود: `{signal.entry_price}`\n"
-        f"• حد ضرر (SL): `{signal.stop_loss}`\n"
-        f"• تارگت ۱ (`{signal.tp1_source}`): `{signal.take_profit_1}`\n"
-        f"• تارگت ۲ (0.864 / Z-Symmetry): `{signal.take_profit_2}`\n"
-        f"• نسبت R:R: `{signal.rr_ratio}`\n"
-        f"• Hurst (`H`): `{signal.hurst}` | بعد فرکتالی (`D`): `{signal.fractal_dimension}`\n"
-        f"• Kalman L*: `{signal.kalman_leg_length}` | RF-Corrected L: `{signal.rf_corrected_leg_length}`\n"
-        f"• NSI Score: `{signal.nsi_score}` | LML Tail Risk: `{signal.lml_tail_risk}`\n"
+def format_signal_telegram_text(signal: NDSSignal) -> str:
+    return (
+        f"📊 *سیگنال جدید NDS (Day Trade + 123Flag)*"
+        f"• نماد: `{signal.symbol}`"
+        f"• روند HTF ({signal.htf}): *{signal.htf_trend}*"
+        f"• تایم‌فریم ورود: `{signal.ltf}`"
+        f"• جهت معامله: *{signal.direction}*"
+        f"• نوع هوک / فاز چرخه: `{signal.hook_type}` | `{signal.cycle_phase}`"
+        f"• وضعیت الگو: `{signal.flag_transition}` | LowVol@F: `{signal.low_volume_spike_at_f}`"
+        f"• قیمت ورود: `{signal.entry_price}`"
+        f"• حد ضرر (SL): `{signal.stop_loss}`"
+        f"• تارگت ۱ (`{signal.tp1_source}`): `{signal.take_profit_1}`"
+        f"• تارگت ۲ (0.864 / Z-Symmetry): `{signal.take_profit_2}`"
+        f"• نسبت R:R: `{signal.rr_ratio}`"
+        f"• Hurst (`H`): `{signal.hurst}` | بعد فرکتالی (`D`): `{signal.fractal_dimension}`"
+        f"• Kalman L*: `{signal.kalman_leg_length}` | RF-Corrected L: `{signal.rf_corrected_leg_length}`"
+        f"• NSI Score: `{signal.nsi_score}` | LML Tail Risk: `{signal.lml_tail_risk}`"
         f"• انحراف تقارن: `{signal.symmetry_deviation}` | زمان: `{signal.timestamp}`"
     )
 
+
+def send_telegram_signal(
+    signal: NDSSignal,
+    bot_token: str,
+    chat_id: str,
+    guard: NetworkAndMT5Guard = GLOBAL_NETWORK_GUARD,
+) -> dict:
+    guard.flush_telegram_queue(HTTP_SESSION)
+    text = format_signal_telegram_text(signal)
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
     payload = {
         "chat_id": chat_id,
@@ -138,17 +353,23 @@ def send_telegram_signal(signal: NDSSignal, bot_token: str, chat_id: str) -> dic
         "parse_mode": "Markdown",
     }
 
-    response = requests.post(url, json=payload, timeout=10)
-    response.raise_for_status()
-    return response.json()
+    def _post() -> dict:
+        resp = HTTP_SESSION.post(url, json=payload, timeout=(5.0, 10.0))
+        if resp.status_code == 429:
+            retry_after = float(resp.json().get("parameters", {}).get("retry_after", 3.0))
+            time.sleep(retry_after)
+            raise ConnectionError(f"Telegram Rate Limit (429), retry after {retry_after}s")
+        resp.raise_for_status()
+        return resp.json()
+
+    try:
+        return guard.execute_with_retry(_post, operation_name="Telegram_SendMessage")
+    except Exception as exc:
+        guard.enqueue_telegram(text=text, bot_token=bot_token, chat_id=chat_id)
+        return {"ok": False, "queued": True, "error": str(exc)}
 
 
 class AdaptiveKalmanLegEstimator:
-    """
-    فیلتر کالمن تطبیقی برای برآورد طول گام پنهان L*_t در ریاضیات NDS:
-    L_hat*_t = L_hat^-_t + K_t * E_t
-    """
-
     def __init__(self, initial_leg: float = 1.0, process_var: float = 0.05, meas_var: float = 0.25) -> None:
         self.state_est: float = max(initial_leg, 1e-6)
         self.error_cov: float = 1.0
@@ -171,8 +392,7 @@ class AdaptiveKalmanLegEstimator:
         pred_cov = self.error_cov + q_t
 
         innovation = obs - pred_state
-        kalman_gain = pred_cov / (pred_cov + r_t)
-        kalman_gain = float(np.clip(kalman_gain, 0.05, 0.95))
+        kalman_gain = float(np.clip(pred_cov / (pred_cov + r_t), 0.05, 0.95))
 
         updated_state = pred_state + kalman_gain * innovation
         self.state_est = max(float(updated_state), 1e-9)
@@ -183,19 +403,45 @@ class AdaptiveKalmanLegEstimator:
 
 
 class RandomForestResidualCorrector:
-    """
-    مدل یادگیری ماشین (Random Forest) برای تصحیح خطای باقیمانده تقارن هندسی گام‌ها (Residual Error Correction):
-    L_corrected = L_geom + epsilon_hat_RF(features)
-    در صورت عدم نیاز به بازآموزش در هر تیک، به صورت آنلاین و پنجره‌ای روی گام‌های مشاهده‌شده آموزش می‌بیند.
-    """
-
-    def __init__(self, min_samples: int = 16, retrain_every: int = 6) -> None:
+    def __init__(
+        self,
+        min_samples: int = 16,
+        retrain_every: int = 10,
+        model_path: str = "models/nds_rf_model.pkl",
+    ) -> None:
         self.min_samples = min_samples
         self.retrain_every = retrain_every
+        self.model_path = model_path
         self.features_buf: List[List[float]] = []
         self.residuals_buf: List[float] = []
         self.model: Optional[object] = None
         self.updates_since_fit: int = 0
+        self._try_load_model()
+
+    def _try_load_model(self) -> None:
+        if os.path.exists(self.model_path):
+            try:
+                with open(self.model_path, "rb") as f:
+                    payload = pickle.load(f)
+                self.model = payload.get("model")
+                self.features_buf = payload.get("features_buf", [])
+                self.residuals_buf = payload.get("residuals_buf", [])
+            except Exception:
+                self.model = None
+
+    def save_model(self) -> None:
+        if self.model is None:
+            return
+        os.makedirs(os.path.dirname(self.model_path) or ".", exist_ok=True)
+        with open(self.model_path, "wb") as f:
+            pickle.dump(
+                {
+                    "model": self.model,
+                    "features_buf": self.features_buf[-300:],
+                    "residuals_buf": self.residuals_buf[-300:],
+                },
+                f,
+            )
 
     def observe_and_predict(
         self,
@@ -219,7 +465,7 @@ class RandomForestResidualCorrector:
 
         self.features_buf.append(feat)
         self.residuals_buf.append(residual)
-        if len(self.features_buf) > 250:
+        if len(self.features_buf) > 300:
             self.features_buf.pop(0)
             self.residuals_buf.pop(0)
 
@@ -229,11 +475,7 @@ class RandomForestResidualCorrector:
             if self.model is None or self.updates_since_fit >= self.retrain_every:
                 X = np.asarray(self.features_buf[:-1], dtype=float)
                 y = np.asarray(self.residuals_buf[:-1], dtype=float)
-                rf = RandomForestRegressor(
-                    n_estimators=40,
-                    max_depth=4,
-                    random_state=42,
-                )
+                rf = RandomForestRegressor(n_estimators=30, max_depth=4, random_state=42, n_jobs=-1)
                 rf.fit(X, y)
                 self.model = rf
                 self.updates_since_fit = 0
@@ -242,7 +484,6 @@ class RandomForestResidualCorrector:
                 pred_res = float(self.model.predict(np.asarray([feat], dtype=float))[0])
                 return max(float(geom_pred_leg + pred_res), 1e-6)
 
-        # پشتیبان تحلیلی در صورت کم بودن نمونه اولیه
         if len(self.residuals_buf) >= 3:
             ewm_res = float(np.mean(self.residuals_buf[-5:]))
             return max(float(geom_pred_leg + 0.5 * ewm_res), 1e-6)
@@ -250,25 +491,14 @@ class RandomForestResidualCorrector:
 
 
 class NDSAnalyzer:
-    """
-    موتور جامع تحلیل NDS شامل:
-    1) استراتژی NDS: تشخیص نودهای 1-2-3 روی اکستریمم‌ها، تفکیک Hook Type-A و Type-B،
-       آناتومی کامل سایکل (Hook1 -> Hook2 -> Rally1 -> Rally2_F -> Z -> T)،
-       شناسایی Low Volume Spike در F و تشخیص گذار 123Flag-to-123Flag.
-    2) ستاپ Day Trade: تایم‌فریم تحلیل M30 و تایم‌فریم ورود M1، تعیین TP1 روی اولین 1-2 باز یا کمر نود 2.
-    3) ریاضیات NDS: فیلتر کالمن تطبیقی (L*)، تصحیح خطای باقیمانده با Random Forest،
-       شاخص تقارن نود (NSI)، نمایه هورست (H)، بعد فرکتالی (D=2-H)، نقاط بازگشت چندجمله‌ای-نمایی (Z)
-       و ریسک دم سنگین لاپلاس-میتاگ-لفلر (LML).
-    """
-
     FIB_CYCLE_RATIO = 0.864
     MIN_DISPLACEMENT_ATR = 1.5
     MAX_SYMMETRY_DEVIATION = 0.45
     MIN_RR = 2.0
 
-    def __init__(self) -> None:
+    def __init__(self, model_path: str = "models/nds_rf_model.pkl") -> None:
         self.kalman = AdaptiveKalmanLegEstimator()
-        self.rf_corrector = RandomForestResidualCorrector()
+        self.rf_corrector = RandomForestResidualCorrector(model_path=model_path)
         self.last_confirmed_flag: Optional[Dict[str, object]] = None
 
     @staticmethod
@@ -284,7 +514,6 @@ class NDSAnalyzer:
 
     @staticmethod
     def compute_hurst(series: np.ndarray, max_lag: int = 20) -> float:
-        """محاسبه نمایه هورست (H) از طریق تحلیل نوسانات."""
         clean = np.asarray(series, dtype=float)
         clean = clean[~np.isnan(clean)]
         if len(clean) < max_lag + 5:
@@ -302,10 +531,6 @@ class NDSAnalyzer:
 
     @staticmethod
     def compute_lml_tail_risk(returns: np.ndarray, alpha: float = 1.35) -> float:
-        """
-        برآورد ریسک دم سنگین توزیع بازده‌ها بر اساس مدل لاپلاس-میتاگ-لفلر (LML):
-        P(|X| > x) ~ C * x^(-alpha) * E_alpha(-lambda * x^alpha)
-        """
         r = np.asarray(returns, dtype=float)
         r = r[~np.isnan(r)]
         if len(r) < 15:
@@ -319,10 +544,6 @@ class NDSAnalyzer:
 
     @staticmethod
     def compute_node_symmetry_index(leg1: float, leg2: float, dur1: int, dur2: int) -> float:
-        """
-        محاسبه شاخص تقارن نود (Node Symmetry Index - NSI) ترکیبی از تقارن قیمت و زمان:
-        NSI در بازه [0, 1] که مقادیر نزدیک به 1 نشان‌دهنده تقارن ایده‌آل قیمت و زمان است.
-        """
         p_ratio = min(leg1, leg2) / max(leg1, leg2, 1e-9)
         d1 = max(int(dur1), 1)
         d2 = max(int(dur2), 1)
@@ -334,10 +555,6 @@ class NDSAnalyzer:
     def find_swings(
         df: pd.DataFrame, left: int = 2, right: int = 2
     ) -> Tuple[List[Tuple[int, float]], List[Tuple[int, float]]]:
-        """
-        تشخیص اکستریمم‌های سقف و کف بر اساس High و Low واقعی کندل‌ها.
-        در صورت برابری کامل دو اکستریمم متوالی (Double Top / Bottom)، یک نود واحد در نظر گرفته می‌شود.
-        """
         highs = df["high"].to_numpy()
         lows = df["low"].to_numpy()
         raw_highs: List[Tuple[int, float]] = []
@@ -368,28 +585,21 @@ class NDSAnalyzer:
 
     @staticmethod
     def detect_polynomial_exponential_turning_point(prices: np.ndarray) -> Optional[Tuple[int, float]]:
-        """
-        مدل ترکیبی چندجمله‌ای + مؤلفه نمایی y(x) = P_3(x) + c * exp(k * x)
-        برای تشخیص نقطه بازگشت Z از طریق ریشه‌های مشتق اول و بررسی تقعر (مشتق دوم).
-        """
         arr = np.asarray(prices, dtype=float)
         n = len(arr)
         if n < 15:
             return None
 
         x = np.arange(n, dtype=float)
-        # تخمین نرخ رشد نمایی ملایم k از ابتدا تا انتهای پنجره
         delta_total = arr[-1] - arr[0]
         k = np.clip(delta_total / (max(np.mean(np.abs(arr)), 1e-6) * n), -0.04, 0.04)
         exp_basis = np.exp(k * x)
 
-        # برازش y(x) = a*x^3 + b*x^2 + c*x + d + alpha*exp(k*x) با حداقل مربعات
         design = np.column_stack([x**3, x**2, x, np.ones(n), exp_basis])
         params, _, _, _ = np.linalg.lstsq(design, arr, rcond=None)
         a, b, c, d, alpha = params
 
-        # جستجوی عددی ریشه مشتق اول dy/dx = 3ax^2 + 2bx + c + alpha*k*exp(kx) = 0
-        grid = np.linspace(max(0.0, n - 18.0), float(n - 1), 120)
+        grid = np.linspace(max(0.0, n - 18.0), float(n - 1), 60)
         dy = 3.0 * a * (grid**2) + 2.0 * b * grid + c + alpha * k * np.exp(k * grid)
         sign_changes = np.where(np.diff(np.sign(dy)) != 0)[0]
         if len(sign_changes) == 0:
@@ -412,18 +622,10 @@ class NDSAnalyzer:
         swing_highs: List[Tuple[int, float]],
         swing_lows: List[Tuple[int, float]],
     ) -> Tuple[str, str, bool]:
-        """
-        تحلیل آناتومی کامل سایکل NDS:
-        - تفکیک Hook Type-A (اصلاح عمیق >= 61.8% تا 86.4% موج مرجع) و Hook Type-B (اصلاح استاندارد)
-        - بررسی فاز سایکل: Hook1 -> Hook2 -> Rally1 -> Rally2 (نقطه F) -> حرکت به سمت Z و T
-        - تشخیص Low Volume Spike در نقطه F (کاهش حجم در اکستریمم F یا اسپایک حجمی تخلیه سفارشات)
-        """
         n1_idx, n1_val = n1
         n2_idx, n2_val = n2
-        n3_idx, n3_val = n3
         f_idx, f_val = f_node
 
-        # محاسبه عمق اصلاح نسبت به موج مرجع قبل از الگوی 123
         if direction == "BUY":
             prior_highs = [h[1] for h in swing_highs if h[0] <= n2_idx]
             ref_top = max(prior_highs) if prior_highs else n1_val
@@ -437,7 +639,6 @@ class NDSAnalyzer:
 
         hook_type = "TYPE_A" if retrace_depth >= 0.618 else "TYPE_B"
 
-        # بررسی Low Volume Spike در ناحیه F
         low_vol_spike_f = False
         if "volume" in sub.columns and len(sub) >= 20:
             vols = sub["volume"].to_numpy(dtype=float)
@@ -448,7 +649,6 @@ class NDSAnalyzer:
             if avg_vol > 0 and f_vol <= 0.65 * avg_vol:
                 low_vol_spike_f = True
 
-        # بررسی فاز چرخه: پس از شکل‌گیری F، قیمت شروع به برگشت از F کرده و وارد فاز Rally2 -> Z -> T شده است
         curr_close = float(sub["close"].iloc[-1])
         if direction == "BUY":
             broke_f_confirm = curr_close > float(sub["high"].iloc[f_idx]) if f_idx < len(sub) - 1 else False
@@ -465,10 +665,6 @@ class NDSAnalyzer:
         f_val: float,
         atr: float,
     ) -> str:
-        """
-        تشخیص گذار ساختاری 123Flag-to-123Flag:
-        اگر قبلاً یک 123Flag در همین جهت تایید شده باشد و ساختار جدید در امتداد همان سایکل شکل بگیرد.
-        """
         prev = self.last_confirmed_flag
         if prev is None:
             return "123FLAG_CONFIRMED"
@@ -488,11 +684,6 @@ class NDSAnalyzer:
         return "123FLAG_CONFIRMED"
 
     def detect_htf_trend_and_nodes(self, df_htf: pd.DataFrame) -> Tuple[str, Dict[str, Tuple[int, float]]]:
-        """
-        تعیین روند تایم‌فریم بالاتر (مانند M30) بر اساس:
-        1) نودهای ترتیبی 1 -> 2 -> 3
-        2) تقارن انبساطی/معکوس (CD = AB) و تکمیل سایکل 86.4%
-        """
         swing_highs, swing_lows = self.find_swings(df_htf, left=3, right=3)
         htf_nodes: Dict[str, Tuple[int, float]] = {}
 
@@ -549,7 +740,6 @@ class NDSAnalyzer:
         swing_highs: List[Tuple[int, float]],
         swing_lows: List[Tuple[int, float]],
     ) -> Tuple[float, str]:
-        """تعیین تارگت ۱ (TP1) روی اولین 1 و 2 باز یا کمر نود 2."""
         if direction == "BUY":
             waist_n2 = 0.5 * (n2_val + swing_highs[-1][1]) if swing_highs else n2_val
             candidates = [
@@ -585,10 +775,6 @@ class NDSAnalyzer:
         ltf_label: str,
         htf_nodes: Optional[Dict[str, Tuple[int, float]]] = None,
     ) -> Optional[NDSSignal]:
-        """
-        ارزیابی جامع ستاپ 123Flag با آناتومی سایکل NDS، هوک Type-A/B،
-        فیلتر کالمن تطبیقی، تصحیح باقیمانده Random Forest، شاخص NSI و مدل LML.
-        """
         if idx < 45 or idx >= len(df_ltf):
             return None
 
@@ -625,7 +811,6 @@ class NDSAnalyzer:
             f_idx = n3_idx + f_rel_pos
             f_val = float(sub["low"].iloc[f_idx])
 
-            # رد کردن Flag هم‌ارتفاع با نود 3 بدون شکست/تکمیل ساختار
             if f_idx == n3_idx and abs(f_val - n3_val) <= 1e-9:
                 return None
 

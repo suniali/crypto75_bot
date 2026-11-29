@@ -14,7 +14,6 @@ from nds_core import (
     NDSAnalyzer,
     NDSSignal,
     fetch_mt5_rates,
-    load_csv_rates,
     send_telegram_signal,
 )
 
@@ -749,6 +748,7 @@ def run_nds_backtest(
     cooldown_bars: int = 5,
     show_charts: bool = True,
     open_charts_in_browser: bool = True,
+    save_model_after: bool = True,
 ) -> tuple[List[BacktestTrade], Dict[str, float]]:
     """اجرای بک‌تست کامل NDS با پیش‌فرض Day Trade (تحلیل M30 و ورود M1)."""
     analyzer = NDSAnalyzer()
@@ -784,6 +784,10 @@ def run_nds_backtest(
             trade_counter += 1
             last_signal_idx = idx
 
+    if save_model_after:
+        analyzer.rf_corrector.save_model()
+        print("مدل آموزش‌دیده Random Forest در مسیر 'models/nds_rf_model.pkl' ذخیره شد.")
+
     metrics = compute_backtest_metrics(trades)
     print_backtest_report(trades=trades, metrics=metrics)
 
@@ -807,7 +811,6 @@ def run_nds_backtest(
 
     return trades, metrics
 
-
 if __name__ == "__main__":
     SYMBOL = "XAUUSD_l"
     BOT_TOKEN = "YOUR_TELEGRAM_BOT_TOKEN"
@@ -824,15 +827,15 @@ if __name__ == "__main__":
 
     # حالت ۲: بک‌تست از دیتای متاتریدر ۵ با پیش‌فرض Day Trade (M30 -> M1)
     if mt5 is not None:
-        df_h1 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_H1, count=1000)
+        # df_h1 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_H1, count=1000)
         df_m30 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M30, count=1500)
-        df_m5 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M5, count=2500)
+        # df_m5 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M5, count=2500)
         df_m1 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M1, count=4000)
 
         tf_map = {
-            "H1": df_h1,
+            # "H1": df_h1,
             "M30": df_m30,
-            "M5": df_m5,
+            # "M5": df_m5,
             "M1": df_m1,
         }
 
