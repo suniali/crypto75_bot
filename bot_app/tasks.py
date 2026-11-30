@@ -98,6 +98,21 @@ def run_market_ai_analysis_task(
         htf_trend, htf_nodes, htf_scenario, htf_target_864 = analyzer.detect_htf_trend_and_nodes(df_htf)
         _LAST_PROCESSED_BAR[f"{symbol}:{ltf}"] = bar_key
 
+        persist_analysis_log(
+                    {
+                        "event": "HTF_TREND_DETECTED",
+                        "source": "celery_task",
+                        "symbol": symbol,
+                        "htf": htf,
+                        "ltf": ltf,
+                        "bar_time": str(df_ltf.index[eval_idx]),
+                        "htf_trend": htf_trend,
+                        "htf_scenario": htf_scenario,
+                        "htf_cycle_target_864": htf_target_864,
+                        "htf_nodes": htf_nodes,
+                    }
+        )
+
         if htf_trend == "SIDEWAYS":
             return
 

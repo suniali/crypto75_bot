@@ -182,6 +182,7 @@ def run_live_nds_tick(
 
     analyzer = _get_shared_analyzer(symbol)
     htf_trend, htf_nodes, htf_scenario, htf_target_864 = analyzer.detect_htf_trend_and_nodes(df_htf)
+    
     if htf_trend == "SIDEWAYS":
         return None
 
@@ -195,7 +196,7 @@ def run_live_nds_tick(
         htf_nodes=htf_nodes,
         htf_scenario=htf_scenario,
         htf_cycle_target_864=htf_target_864,
-        train_rf_on_signal=True,
+        train_nn_on_signal=True,
     )
     if signal is not None:
         logger.info(

@@ -1010,7 +1010,7 @@ if __name__ == "__main__":
     SYMBOL = "XAUUSD_l"
     if mt5 is not None and start_mt5_connection():
         try:
-            df_m30 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M30, count=2000)
+            df_m30 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M30, count=1500)
             df_m1 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M1, count=6000)
             run_nds_backtest(
                 df_htf=df_m30,

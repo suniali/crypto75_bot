@@ -928,7 +928,7 @@ class NDSAnalyzer:
         htf_nodes: Optional[Dict[str, Tuple[int, float]]] = None,
         htf_scenario: str = "123_STRUCTURE",
         htf_cycle_target_864: Optional[float] = None,
-        train_rf_on_signal: bool = True,
+        train_nn_on_signal: bool = True,
     ) -> Optional[NDSSignal]:
         if idx < 45 or idx >= len(df_ltf):
             return None
@@ -1053,7 +1053,7 @@ class NDSAnalyzer:
                 float(vol_ratio),
                 float(lml_risk),
             ]
-            if train_rf_on_signal:
+            if train_nn_on_signal:
                 rf_leg = self.nn_corrector.observe_and_predict(
                     geom_pred_leg=kalman_l,
                     actual_leg=leg2,
@@ -1251,7 +1251,7 @@ class NDSAnalyzer:
                 float(vol_ratio),
                 float(lml_risk),
             ]
-            if train_rf_on_signal:
+            if train_nn_on_signal:
                 rf_leg = self.nn_corrector.observe_and_predict(
                     geom_pred_leg=kalman_l,
                     actual_leg=leg2,
