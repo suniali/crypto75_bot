@@ -687,6 +687,15 @@ def render_unified_tradingview_dashboard(
       return best;
     }}
 
+    function applyLogicalRange(fromIdx, toIdx) {{
+      requestAnimationFrame(() => {{
+        chart.timeScale().setVisibleLogicalRange({{
+          from: fromIdx,
+          to: toIdx,
+        }});
+      }});
+    }}
+
     function renderView(focusSignal = true) {{
       syncTfButtons();
       const seriesData = HA_BY_TF[activeTf] || [];
@@ -811,19 +820,25 @@ def render_unified_tradingview_dashboard(
         <span class="tag">نتیجه: <strong>${{tr.outcome}} (${{tr.r_multiple >= 0 ? '+' : ''}}${{tr.r_multiple}}R)</strong></span>
       `;
 
-      const anchorUnix = activeTf === HTF_NAME ? (tr.entry_time || null) : mappedEntry;
-      const mappedAnchor = findNearestBarTime(seriesData, anchorUnix);
-      if (focusSignal && mappedAnchor !== null && seriesData.length > 0) {{
-        const idxInSeries = seriesData.findIndex(bar => bar.time === mappedAnchor);
-        if (idxInSeries >= 0) {{
-          const spanBefore = activeTf === HTF_NAME ? 35 : 65;
-          const spanAfter = activeTf === HTF_NAME ? 25 : 40;
-          const fromIdx = Math.max(0, idxInSeries - spanBefore);
-          const toIdx = Math.min(seriesData.length - 1, idxInSeries + spanAfter);
-          chart.timeScale().setVisibleRange({{
-            from: seriesData[fromIdx].time,
-            to: seriesData[toIdx].time,
-          }});
+      const anchorUnix = tr.entry_time || null;
+      if (focusSignal && anchorUnix !== null && seriesData.length > 0) {{
+        const firstBarTime = seriesData[0].time;
+        const lastBarTime = seriesData[seriesData.length - 1].time;
+
+        if (anchorUnix >= firstBarTime && anchorUnix <= lastBarTime) {{
+          const mappedAnchor = findNearestBarTime(seriesData, anchorUnix);
+          const idxInSeries = seriesData.findIndex(bar => bar.time === mappedAnchor);
+          if (idxInSeries >= 0) {{
+            const spanBefore = activeTf === HTF_NAME ? 35 : 80;
+            const spanAfter = activeTf === HTF_NAME ? 25 : 50;
+            const fromIdx = Math.max(0, idxInSeries - spanBefore);
+            const toIdx = Math.min(seriesData.length - 1, idxInSeries + spanAfter);
+            applyLogicalRange(fromIdx, toIdx);
+            return;
+          }}
+        }} else {{
+          const endIdx = seriesData.length - 1;
+          applyLogicalRange(Math.max(0, endIdx - 120), endIdx);
           return;
         }}
       }}
@@ -897,7 +912,7 @@ def run_nds_backtest(
     step_bars: int = 1,
     cooldown_bars: int = 5,
     progress_every: int = 500,
-    max_chart_bars: int = 4000,
+    max_chart_bars: int = 12000,
     show_charts: bool = True,
     open_charts_in_browser: bool = True,
     save_model_after: bool = True,
