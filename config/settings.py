@@ -202,5 +202,16 @@ LOGGING = {
             'handlers': ['console'],
             'level': 'WARNING',  # برای کتابخانه‌های جانبی فقط Warning و Error چاپ شود تا کنسول شلوغ نشود
         },
+        "matplotlib.font_manager": {
+            "handlers": ["console"],
+            "level": "ERROR",
+            "propagate": False,
+        },
+        # Optional: silence noisy matplotlib internals in general if needed
+        "matplotlib": {
+            "handlers": ["console"],
+            "level": "WARNING",
+            "propagate": False,
+        },
     },
 }

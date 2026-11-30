@@ -68,9 +68,9 @@ def run_market_ai_analysis_task(
         logger.warning("⚠️ No trend timeframes configured for LTF=%s (%s).", ltf, symbol)
         return
 
-    htf = trend_tfs[-1]
-    ltf_limit = int(ltf_candles or os.getenv("NDS_LTF_CANDLES", "3000"))
-    htf_limit = int(htf_candles or os.getenv("NDS_HTF_CANDLES", "1200"))
+    htf = trend_tfs[0]
+    ltf_limit = int(ltf_candles or os.getenv("NDS_LTF_CANDLES", "5000"))
+    htf_limit = int(htf_candles or os.getenv("NDS_HTF_CANDLES", "2000"))
 
     try:
         updated = prepare_and_update_candles(
@@ -99,18 +99,18 @@ def run_market_ai_analysis_task(
         _LAST_PROCESSED_BAR[f"{symbol}:{ltf}"] = bar_key
 
         persist_analysis_log(
-                    {
-                        "event": "HTF_TREND_DETECTED",
-                        "source": "celery_task",
-                        "symbol": symbol,
-                        "htf": htf,
-                        "ltf": ltf,
-                        "bar_time": str(df_ltf.index[eval_idx]),
-                        "htf_trend": htf_trend,
-                        "htf_scenario": htf_scenario,
-                        "htf_cycle_target_864": htf_target_864,
-                        "htf_nodes": htf_nodes,
-                    }
+            {
+                "event": "HTF_TREND_DETECTED",
+                "source": "celery_task",
+                "symbol": symbol,
+                "htf": htf,
+                "ltf": ltf,
+                "bar_time": str(df_ltf.index[eval_idx]),
+                "htf_trend": htf_trend,
+                "htf_scenario": htf_scenario,
+                "htf_cycle_target_864": htf_target_864,
+                "htf_nodes": htf_nodes,
+            }
         )
 
         if htf_trend == "SIDEWAYS":
