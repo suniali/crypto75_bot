@@ -51,3 +51,6 @@ logs/
 htmlcov/
 .pytest_cache/
 .tox/
+
+# AI Models
+models/

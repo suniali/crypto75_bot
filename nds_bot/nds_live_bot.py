@@ -16,12 +16,14 @@ from bot_app.services.mt5_service import (
     stop_mt5_connection,
 )
 from bot_app.services.notification_service import process_pending_notifications
-from nds_bot.nds_core import TREND_TFS_FOR
-from nds_core import (
+from nds_bot.nds_core import (
+    TREND_TFS_FOR,
     NDSAnalyzer,
     NDSSignal,
     dispatch_signal_via_notification_service,
     fetch_mt5_rates,
+    get_shared_rf_model_path,
+    persist_analysis_log,
 )
 
 try:
@@ -90,7 +92,7 @@ class LiveCandleCache:
         t0 = time.perf_counter()
         fresh_ltf = fetch_mt5_rates(symbol=symbol, timeframe=ltf_tf, count=ltf_count)
         if fresh_ltf is None or len(fresh_ltf) < 60:
-            logger.warning(f"دیتای LTF برای {symbol} ناکافی یا خالی است.")
+            logger.warning("دیتای LTF برای %s ناکافی یا خالی است.", symbol)
             return False, entry["df_htf"], entry["df_ltf"]
 
         latest_ltf_closed_time = fresh_ltf.index[-2]
@@ -104,7 +106,7 @@ class LiveCandleCache:
 
         fresh_htf = fetch_mt5_rates(symbol=symbol, timeframe=htf_tf, count=htf_count)
         if fresh_htf is None or len(fresh_htf) < 40:
-            logger.warning(f"دیتای HTF برای {symbol} ناکافی یا خالی است.")
+            logger.warning("دیتای HTF برای %s ناکافی یا خالی است.", symbol)
             return False, entry["df_htf"], entry["df_ltf"]
 
         entry["df_ltf"] = fresh_ltf
@@ -116,9 +118,13 @@ class LiveCandleCache:
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         logger.debug(
-            f"کش کندل {symbol} به‌روز شد ({elapsed_ms:.1f} ms) | "
-            f"LTF={entry['last_ltf_bar_time']} ({len(entry['df_ltf'])}) | "
-            f"HTF={entry['last_htf_bar_time']} ({len(entry['df_htf'])})"
+            "کش کندل %s به‌روز شد (%.1f ms) | LTF=%s (%d) | HTF=%s (%d)",
+            symbol,
+            elapsed_ms,
+            entry["last_ltf_bar_time"],
+            len(entry["df_ltf"]),
+            entry["last_htf_bar_time"],
+            len(entry["df_htf"]),
         )
         return True, entry["df_htf"], entry["df_ltf"]
 
@@ -131,8 +137,7 @@ _LAST_SENT_BAR: Dict[str, pd.Timestamp] = {}
 def _get_shared_analyzer(symbol: str) -> NDSAnalyzer:
     key = symbol.upper()
     if key not in _SHARED_ANALYZERS:
-        model_dir = os.getenv("NDS_MODELS_DIR", "models")
-        _SHARED_ANALYZERS[key] = NDSAnalyzer(model_path=os.path.join(model_dir, f"nds_rf_{key}.pkl"))
+        _SHARED_ANALYZERS[key] = NDSAnalyzer(model_path=get_shared_rf_model_path(symbol))
     return _SHARED_ANALYZERS[key]
 
 
@@ -144,15 +149,15 @@ def run_live_nds_tick(
     htf_count: Optional[int] = None,
 ) -> Optional[NDSSignal]:
     """
-    اجرای یک گام (Tick) تحلیل لایو برای نماد و تایم‌فریم مشخص‌شده توسط تسک؛
-    بدون حلقه بی‌نهایت تا تسک‌های زمان‌بندی‌شده آزادانه اجرا شوند.
+    اجرای یک گام (Tick) تحلیل لایو بدون حلقه بی‌نهایت.
+    مدل شبکه عصبی فقط زمانی که سیگنال معتبر صادر شود آپدیت/بازآموزش و ذخیره می‌شود.
     """
     norm_ltf = norm_tf(ltf_label)
     resolved_htf = norm_tf(htf_label) if htf_label else None
     if not resolved_htf:
         trend_tfs = TREND_TFS_FOR.get(norm_ltf, [])
         if not trend_tfs:
-            logger.warning(f"تایم‌فریم روند برای {norm_ltf} یافت نشد.")
+            logger.warning("تایم‌فریم روند برای %s یافت نشد.", norm_ltf)
             return None
         resolved_htf = trend_tfs[-1]
 
@@ -176,7 +181,7 @@ def run_live_nds_tick(
         return None
 
     analyzer = _get_shared_analyzer(symbol)
-    htf_trend, htf_nodes = analyzer.detect_htf_trend_and_nodes(df_htf)
+    htf_trend, htf_nodes, htf_scenario, htf_target_864 = analyzer.detect_htf_trend_and_nodes(df_htf)
     if htf_trend == "SIDEWAYS":
         return None
 
@@ -188,23 +193,41 @@ def run_live_nds_tick(
         htf_label=resolved_htf,
         ltf_label=norm_ltf,
         htf_nodes=htf_nodes,
+        htf_scenario=htf_scenario,
+        htf_cycle_target_864=htf_target_864,
+        train_rf_on_signal=True,
     )
     if signal is not None:
         logger.info(
-            f"[LIVE SIGNAL] {signal.symbol} {signal.direction} @ {signal.entry_price} "
-            f"| SL={signal.stop_loss} | TP1={signal.take_profit_1} | TP2={signal.take_profit_2} "
-            f"| Node123Exit={signal.node123_exit_level} | RR={signal.rr_ratio}"
+            "[LIVE SIGNAL] %s %s @ %s | SL=%s | TP1=%s | TP2=%s | Node123Exit=%s | RR=%s",
+            signal.symbol,
+            signal.direction,
+            signal.entry_price,
+            signal.stop_loss,
+            signal.take_profit_1,
+            signal.take_profit_2,
+            signal.node123_exit_level,
+            signal.rr_ratio,
+        )
+        persist_analysis_log(
+            {
+                "event": "LIVE_SIGNAL_CONFIRMED",
+                "symbol": signal.symbol,
+                "htf": signal.htf,
+                "ltf": signal.ltf,
+                "direction": signal.direction,
+                "analysis_log": signal.analysis_log,
+            }
         )
         dispatch_signal_via_notification_service(signal=signal)
         process_pending_notifications()
-        analyzer.rf_corrector.save_model()
+        analyzer.nn_corrector.save_model()
         _LAST_SENT_BAR[sent_key] = eval_bar_time
 
     return signal
 
 
 def _resolve_watchlist_targets() -> list[tuple[str, str]]:
-    """خواندن نمادها و تایم‌فریم‌های فعال از دیده‌بان دیتابیس (بدون هاردکد)."""
     try:
         active_items = list(
             Watchlist.objects.filter(is_active=True).values_list("symbol", "time_frame")
@@ -212,7 +235,7 @@ def _resolve_watchlist_targets() -> list[tuple[str, str]]:
         if active_items:
             return [(str(sym), norm_tf(tf)) for sym, tf in active_items]
     except Exception as exc:
-        logger.warning(f"امکان خواندن Watchlist از دیتابیس نبود: {exc}")
+        logger.warning("امکان خواندن Watchlist از دیتابیس نبود: %s", exc)
 
     env_sym = os.getenv("NDS_LIVE_SYMBOL", "").strip()
     env_tf = norm_tf(os.getenv("NDS_LIVE_TF", "M1"))
@@ -227,7 +250,6 @@ def run_live_nds_bot(
     htf_count: Optional[int] = None,
     poll_seconds: Optional[int] = None,
 ) -> None:
-    """اجرای مستقل ربات لایو روی لیست نماد/تایم‌فریم‌های ورودی یا Watchlist."""
     if mt5 is None:
         raise RuntimeError("کتابخانه MetaTrader5 نصب نیست.")
     if not start_mt5_connection():
@@ -241,7 +263,7 @@ def run_live_nds_bot(
     interval_sec = int(poll_seconds or os.getenv("NDS_POLL_SECONDS", "10"))
     cycle_count = 0
 
-    logger.info(f"ربات لایو NDS برای نمادهای {active_targets} (هر {interval_sec}s) آغاز شد.")
+    logger.info("ربات لایو NDS برای نمادهای %s (هر %ss) آغاز شد.", active_targets, interval_sec)
     try:
         while True:
             cycle_count += 1
@@ -254,21 +276,20 @@ def run_live_nds_bot(
                         htf_count=htf_count,
                     )
                 except ConnectionError as net_err:
-                    logger.error(f"اختلال شبکه/MT5 برای {sym} [{tf}]: {net_err}")
+                    logger.error("اختلال شبکه/MT5 برای %s [%s]: %s", sym, tf, net_err)
                 except Exception as err:
-                    logger.exception(f"خطا در بررسی {sym} [{tf}]: {err}")
+                    logger.exception("خطا در بررسی %s [%s]: %s", sym, tf, err)
 
             if cycle_count % 30 == 0:
                 logger.info(
-                    f"وضعیت سلامت ربات: چرخه #{cycle_count} | "
-                    f"خطاهای متوالی گارد={GLOBAL_NETWORK_GUARD.consecutive_failures}"
+                    "وضعیت سلامت ربات: چرخه #%d | خطاهای متوالی گارد=%d",
+                    cycle_count,
+                    GLOBAL_NETWORK_GUARD.consecutive_failures,
                 )
             time.sleep(interval_sec)
     except KeyboardInterrupt:
         logger.info("توقف دستی ربات لایو.")
     finally:
-        for analyzer in _SHARED_ANALYZERS.values():
-            analyzer.rf_corrector.save_model()
         stop_mt5_connection()
 
 

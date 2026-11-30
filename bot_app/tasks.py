@@ -9,8 +9,8 @@ from django.db import close_old_connections
 from bot_app.models import MarketCandle, TradeDecisionLog
 from bot_app.services.market_data_service import norm_tf, prepare_and_update_candles
 from bot_app.services.notification_service import enqueue_signal_for_notification
-from nds_bot.nds_core import TREND_TFS_FOR
-from nds_bot.nds_core import NDSAnalyzer, NDSSignal
+from nds_bot.nds_core import TREND_TFS_FOR, get_shared_rf_model_path,NDSAnalyzer, NDSSignal, persist_analysis_log
+
 
 logger = logging.getLogger(__name__)
 
@@ -21,9 +21,7 @@ _LAST_PROCESSED_BAR: dict[str, str] = {}
 def _get_analyzer(symbol: str) -> NDSAnalyzer:
     key = symbol.upper()
     if key not in _ANALYZER_CACHE:
-        model_dir = os.getenv("NDS_MODELS_DIR", "models")
-        model_path = os.path.join(model_dir, f"nds_rf_{key}.pkl")
-        _ANALYZER_CACHE[key] = NDSAnalyzer(model_path=model_path)
+        _ANALYZER_CACHE[key] = NDSAnalyzer(model_path=get_shared_rf_model_path(symbol))
     return _ANALYZER_CACHE[key]
 
 
@@ -61,14 +59,13 @@ def run_market_ai_analysis_task(
 ):
     """
     تسک لایو تحلیل بازار NDS:
-    - تعداد کندل LTF و HTF را از آرگومان یا متغیر محیطی می‌گیرد (بدون هاردکد کردن نماد).
-    - کندل‌ها را آپدیت کرده و تحلیل را روی آخرین کندل بسته اجرا می‌کند.
+    مدل RF را فقط وقتی سیگنال تاییدشده صادر شود آپدیت/بازآموزش و ذخیره می‌کند.
     """
     close_old_connections()
     ltf = norm_tf(time_frame)
     trend_tfs = TREND_TFS_FOR.get(ltf, [])
     if not trend_tfs:
-        logger.warning(f"⚠️ No trend timeframes configured for LTF={ltf} ({symbol}).")
+        logger.warning("⚠️ No trend timeframes configured for LTF=%s (%s).", ltf, symbol)
         return
 
     htf = trend_tfs[-1]
@@ -83,13 +80,13 @@ def run_market_ai_analysis_task(
             short_limit=min(300, ltf_limit),
         )
         if not updated:
-            logger.warning(f"⚠️ Candle update failed for {symbol} [{ltf}]; skipping analysis.")
+            logger.warning("⚠️ Candle update failed for %s [%s]; skipping analysis.", symbol, ltf)
             return
 
         df_ltf = _load_df_from_db(symbol=symbol, tf=ltf, limit=ltf_limit)
         df_htf = _load_df_from_db(symbol=symbol, tf=htf, limit=htf_limit)
         if len(df_ltf) < 60 or len(df_htf) < 40:
-            logger.info(f"ℹ️ Insufficient candles for {symbol}: LTF={len(df_ltf)}, HTF={len(df_htf)}")
+            logger.info("ℹ️ Insufficient candles for %s: LTF=%d, HTF=%d", symbol, len(df_ltf), len(df_htf))
             return
 
         eval_idx = len(df_ltf) - 1
@@ -98,7 +95,7 @@ def run_market_ai_analysis_task(
             return
 
         analyzer = _get_analyzer(symbol)
-        htf_trend, htf_nodes = analyzer.detect_htf_trend_and_nodes(df_htf)
+        htf_trend, htf_nodes, htf_scenario, htf_target_864 = analyzer.detect_htf_trend_and_nodes(df_htf)
         _LAST_PROCESSED_BAR[f"{symbol}:{ltf}"] = bar_key
 
         if htf_trend == "SIDEWAYS":
@@ -112,6 +109,9 @@ def run_market_ai_analysis_task(
             htf_label=htf,
             ltf_label=ltf,
             htf_nodes=htf_nodes,
+            htf_scenario=htf_scenario,
+            htf_cycle_target_864=htf_target_864,
+            train_rf_on_signal=True,
         )
         if sig is None:
             return
@@ -123,6 +123,8 @@ def run_market_ai_analysis_task(
             "timeframe": ltf,
             "htf": htf,
             "htf_trend": htf_trend,
+            "htf_scenario": sig.htf_scenario,
+            "hook_sequence_trace": sig.hook_sequence_trace,
             "side": sig.direction,
             "entry_price": sig.entry_price,
             "stop_loss": sig.stop_loss,
@@ -147,6 +149,7 @@ def run_market_ai_analysis_task(
             "lml_tail_risk": sig.lml_tail_risk,
             "ltf_candles_used": len(df_ltf),
             "htf_candles_used": len(df_htf),
+            "analysis_log": sig.analysis_log,
         }
 
         log_entry = TradeDecisionLog.objects.create(
@@ -156,12 +159,28 @@ def run_market_ai_analysis_task(
             features_snapshot=snapshot,
             notification_status="pending",
         )
+        persist_analysis_log(
+            {
+                "event": "TASK_SIGNAL_CREATED",
+                "trade_decision_log_id": log_entry.id,
+                "symbol": symbol,
+                "htf": htf,
+                "ltf": ltf,
+                "direction": sig.direction,
+                "analysis_log": sig.analysis_log,
+            }
+        )
         enqueue_signal_for_notification(log_entry.id)
         analyzer.rf_corrector.save_model()
         logger.info(
-            f"✅ Live NDS signal (#{log_entry.id}) created for {symbol} [{ltf}<-{htf}] {sig.direction}"
+            "✅ Live NDS signal (#%s) created & RF model saved for %s [%s<-%s] %s",
+            log_entry.id,
+            symbol,
+            ltf,
+            htf,
+            sig.direction,
         )
     except Exception as e:
-        logger.exception(f"❌ Error in run_market_ai_analysis_task ({symbol}, {time_frame}): {e}")
+        logger.exception("❌ Error in run_market_ai_analysis_task (%s, %s): %s", symbol, time_frame, e)
     finally:
         close_old_connections()

@@ -11,7 +11,6 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 django.setup()
 
 import json
-import os
 import tempfile
 import webbrowser
 from dataclasses import dataclass
@@ -24,8 +23,9 @@ from bot_app.services.mt5_service import start_mt5_connection, stop_mt5_connecti
 from nds_core import (
     NDSAnalyzer,
     NDSSignal,
-    dispatch_signal_via_notification_service,
     fetch_mt5_rates,
+    get_shared_rf_model_path,
+    persist_analysis_log,
 )
 
 try:
@@ -58,7 +58,7 @@ class BacktestTrade:
     fractal_dimension: float
     symmetry_deviation: float
     kalman_leg_length: float
-    rf_corrected_leg_length: float
+    nn_refined_leg_length: float
     displacement_atr_ratio: float
     hook_type: str
     cycle_phase: str
@@ -69,6 +69,7 @@ class BacktestTrade:
     tp1_source: str
     nodes: Dict[str, tuple]
     htf_nodes: Dict[str, tuple]
+    htf_scenario: str = "123_STRUCTURE"
 
 
 def simulate_trade_outcome(
@@ -79,12 +80,6 @@ def simulate_trade_outcome(
     move_sl_to_be_on_tp1: bool = False,
     be_lock_r: float = 0.0,
 ) -> BacktestTrade:
-    """
-    شبیه‌ساز مدیریت معامله:
-    - خروج ۵۰٪ در TP1 (بدون بریک‌ایون پیش‌فرض)
-    - TP2 زیر اصلاح نود ۱
-    - خروج نهایی در حین معامله چه تارگت شده باشد چه نه با تشکیل نود 1-2-3 مخالف
-    """
     entry_idx = df_ltf.index.get_indexer([signal.timestamp], method="nearest")[0]
     future_df = df_ltf.iloc[entry_idx + 1 :]
 
@@ -110,19 +105,16 @@ def simulate_trade_outcome(
         low = float(row["low"])
         close_px = float(row["close"])
 
-        # بررسی تشکیل نود 1-2-3 مخالف در حین معامله برای خروج نهایی (چه TP1 خورده باشد چه نه)
         node123_triggered = False
         if step_offset >= 6:
             hist_slice = df_ltf.iloc[max(0, entry_idx - 20) : entry_idx + step_offset + 1]
-            s_highs, s_lows = NDSAnalyzer.find_swings(hist_slice, left=2, right=2)
+            s_highs, s_lows = NDSAnalyzer.find_swings(hist_slice, left=2, right=2, use_heikin_ashi=True)
             if signal.direction == "SELL" and len(s_lows) >= 3:
                 l1, l2, l3 = s_lows[-3], s_lows[-2], s_lows[-1]
-                # تشکیل 1-2-3 صعودی (کف‌های بالاتر) پس از ورود SELL -> سیگنال خروج نهایی
                 if l1[0] < l2[0] < l3[0] and l3[1] > l2[1] > l1[1]:
                     node123_triggered = True
             elif signal.direction == "BUY" and len(s_highs) >= 3:
                 h1, h2, h3 = s_highs[-3], s_highs[-2], s_highs[-1]
-                # تشکیل 1-2-3 نزولی (سقف‌های پایین‌تر) پس از ورود BUY -> سیگنال خروج نهایی
                 if h1[0] < h2[0] < h3[0] and h3[1] < h2[1] < h1[1]:
                     node123_triggered = True
 
@@ -165,7 +157,7 @@ def simulate_trade_outcome(
                 outcome = "NODE_123_FINAL_EXIT"
                 break
 
-        else:  # SELL
+        else:
             if high >= current_sl:
                 rem_w = rem_frac if tp1_hit else 1.0
                 realized_points += (signal.entry_price - current_sl) * rem_w
@@ -216,7 +208,7 @@ def simulate_trade_outcome(
         realized_points += rem_pnl
         realized_r += rem_pnl / risk_dist
 
-    return BacktestTrade(
+    trade_obj = BacktestTrade(
         trade_id=trade_id,
         symbol=signal.symbol,
         htf=signal.htf,
@@ -239,7 +231,7 @@ def simulate_trade_outcome(
         fractal_dimension=signal.fractal_dimension,
         symmetry_deviation=signal.symmetry_deviation,
         kalman_leg_length=signal.kalman_leg_length,
-        rf_corrected_leg_length=signal.rf_corrected_leg_length,
+        nn_refined_leg_length=signal.rf_corrected_leg_length,
         displacement_atr_ratio=signal.displacement_atr_ratio,
         hook_type=signal.hook_type,
         cycle_phase=signal.cycle_phase,
@@ -250,11 +242,25 @@ def simulate_trade_outcome(
         tp1_source=signal.tp1_source,
         nodes=signal.nodes,
         htf_nodes=signal.htf_nodes,
+        htf_scenario=signal.htf_scenario,
     )
+    persist_analysis_log(
+        {
+            "event": "BACKTEST_TRADE_SIMULATED",
+            "trade_id": trade_obj.trade_id,
+            "symbol": trade_obj.symbol,
+            "direction": trade_obj.direction,
+            "entry_time": str(trade_obj.entry_time),
+            "exit_time": str(trade_obj.exit_time),
+            "outcome": trade_obj.outcome,
+            "r_multiple": trade_obj.r_multiple,
+            "pnl_points": trade_obj.pnl_points,
+        }
+    )
+    return trade_obj
 
 
 def compute_backtest_metrics(trades: List[BacktestTrade]) -> Dict[str, float]:
-    """محاسبه شاخص‌های حرفه‌ای بک‌تست."""
     if not trades:
         return {
             "total_trades": 0,
@@ -318,14 +324,14 @@ def print_backtest_report(trades: List[BacktestTrade], metrics: Dict[str, float]
     print("\n" + "=" * 115)
     print("لیست تمام تریدهای انجام‌شده در بک‌تست NDS:")
     print("=" * 115)
-    # for t in trades:
-    #     print(
-    #         f"#{t.trade_id:02d} | {t.symbol} | {t.htf}->{t.ltf} | {t.direction:4s} | "
-    #         f"{t.hook_type} | {t.flag_transition} | {t.cycle_phase} | "
-    #         f"Entry: {t.entry_price} @ {t.entry_time} | Exit: {t.exit_price} @ {t.exit_time} | "
-    #         f"SL: {t.stop_loss} | TP1({t.tp1_source}): {t.take_profit_1} | TP2: {t.take_profit_2} | "
-    #         f"Status: {t.outcome} | PnL: {t.pnl_points:+.5f} | R: {t.r_multiple:+.2f}R"
-    #     )
+    for t in trades:
+        print(
+            f"#{t.trade_id:02d} | {t.symbol} | {t.htf}->{t.ltf} | {t.direction:4s} | "
+            f"{t.hook_type} | {t.htf_scenario} | {t.flag_transition} | {t.cycle_phase} | "
+            f"Entry: {t.entry_price} @ {t.entry_time} | Exit: {t.exit_price} @ {t.exit_time} | "
+            f"SL: {t.stop_loss} | TP1({t.tp1_source}): {t.take_profit_1} | TP2: {t.take_profit_2} | "
+            f"Status: {t.outcome} | PnL: {t.pnl_points:+.5f} | R: {t.r_multiple:+.2f}R"
+        )
     print("-" * 115)
     print(
         f"تریدها: {metrics['total_trades']} | برد/باخت: {metrics['wins']}/{metrics['losses']} | "
@@ -337,43 +343,31 @@ def print_backtest_report(trades: List[BacktestTrade], metrics: Dict[str, float]
 
 
 def to_heikin_ashi_records(df: pd.DataFrame) -> List[dict]:
-    """تبدیل دیتای OHLC به کندل‌های Heikin Ashi سازگار با Lightweight Charts."""
+    """تبدیل دیتای OHLC به کندل‌های Heikin Ashi با تایم‌استمپ یونیکس استاندارد و مرتب‌سازی شده."""
     if df is None or len(df) == 0:
         return []
 
+    clean_df = df.sort_index()
+    ha_df = NDSAnalyzer.compute_heikin_ashi(clean_df)
     ha_records: List[dict] = []
-    prev_open = (float(df["open"].iloc[0]) + float(df["close"].iloc[0])) / 2.0
-    prev_close = (
-        float(df["open"].iloc[0])
-        + float(df["high"].iloc[0])
-        + float(df["low"].iloc[0])
-        + float(df["close"].iloc[0])
-    ) / 4.0
+    seen_times = set()
 
-    for i, (ts, row) in enumerate(df.iterrows()):
-        o_raw = float(row["open"])
-        h_raw = float(row["high"])
-        l_raw = float(row["low"])
-        c_raw = float(row["close"])
-
-        ha_close = (o_raw + h_raw + l_raw + c_raw) / 4.0
-        ha_open = prev_open if i == 0 else (prev_open + prev_close) / 2.0
-        ha_high = max(h_raw, ha_open, ha_close)
-        ha_low = min(l_raw, ha_open, ha_close)
-
+    for ts, row in ha_df.iterrows():
         unix_ts = int(pd.Timestamp(ts).timestamp())
+        if unix_ts in seen_times:
+            continue
+        seen_times.add(unix_ts)
         ha_records.append(
             {
                 "time": unix_ts,
-                "open": round(ha_open, 5),
-                "high": round(ha_high, 5),
-                "low": round(ha_low, 5),
-                "close": round(ha_close, 5),
+                "open": round(float(row["open"]), 5),
+                "high": round(float(row["high"]), 5),
+                "low": round(float(row["low"]), 5),
+                "close": round(float(row["close"]), 5),
             }
         )
-        prev_open = ha_open
-        prev_close = ha_close
 
+    ha_records.sort(key=lambda item: item["time"])
     return ha_records
 
 
@@ -387,7 +381,10 @@ def render_unified_tradingview_dashboard(
     open_in_browser: bool = True,
     output_dir: Optional[str] = None,
 ) -> str:
-    """نمایش تمام سیگنال‌ها روی یک چارت یکپارچه شبیه TradingView با Lightweight Charts."""
+    """
+    نمایش یکپارچه چارت بک‌تست با رنگ‌بندی مجزا برای تحلیل M30 و M1
+    و رفع باگ جابه‌جایی بین تایم‌فریم‌های M30 و M1.
+    """
     available_tfs = [tf for tf, d in timeframe_dfs.items() if d is not None and len(d) > 0]
     if not available_tfs:
         raise ValueError("هیچ دیتای تایم‌فریمی برای نمایش چارت وجود ندارد.")
@@ -399,15 +396,20 @@ def render_unified_tradingview_dashboard(
 
     trades_payload = []
     for t in trades:
-        node_times: Dict[str, int] = {}
-        ref_df = (
-            timeframe_dfs[t.ltf]
-            if (t.ltf in timeframe_dfs and len(timeframe_dfs[t.ltf]) > 0)
-            else timeframe_dfs[init_ltf]
-        )
-        for n_key, (g_idx, _) in t.nodes.items():
-            if 0 <= g_idx < len(ref_df):
-                node_times[n_key] = int(pd.Timestamp(ref_df.index[g_idx]).timestamp())
+        ltf_node_times: Dict[str, int] = {}
+        htf_node_times: Dict[str, int] = {}
+
+        ref_ltf = timeframe_dfs.get(t.ltf)
+        if ref_ltf is not None and len(ref_ltf) > 0:
+            for n_key, (g_idx, _) in t.nodes.items():
+                if 0 <= int(g_idx) < len(ref_ltf):
+                    ltf_node_times[n_key] = int(pd.Timestamp(ref_ltf.index[int(g_idx)]).timestamp())
+
+        ref_htf = timeframe_dfs.get(t.htf)
+        if ref_htf is not None and len(ref_htf) > 0:
+            for n_key, (g_idx, _) in t.htf_nodes.items():
+                if 0 <= int(g_idx) < len(ref_htf):
+                    htf_node_times[n_key] = int(pd.Timestamp(ref_htf.index[int(g_idx)]).timestamp())
 
         trades_payload.append(
             {
@@ -416,6 +418,7 @@ def render_unified_tradingview_dashboard(
                 "htf": t.htf,
                 "ltf": t.ltf,
                 "direction": t.direction,
+                "htf_scenario": t.htf_scenario,
                 "entry_time": int(pd.Timestamp(t.entry_time).timestamp()),
                 "exit_time": int(pd.Timestamp(t.exit_time).timestamp()),
                 "entry_time_str": str(t.entry_time),
@@ -432,15 +435,14 @@ def render_unified_tradingview_dashboard(
                 "fractal_dimension": t.fractal_dimension,
                 "symmetry_deviation": t.symmetry_deviation,
                 "kalman_leg_length": t.kalman_leg_length,
-                "rf_corrected_leg_length": t.rf_corrected_leg_length,
+                "nn_refined_leg_length": t.nn_refined_leg_length,
                 "hook_type": t.hook_type,
                 "cycle_phase": t.cycle_phase,
                 "flag_transition": t.flag_transition,
-                "low_volume_spike_at_f": t.low_volume_spike_at_f,
-                "lml_tail_risk": t.lml_tail_risk,
                 "nsi_score": t.nsi_score,
-                "tp1_source": t.tp1_source,
-                "node_times": node_times,
+                "lml_tail_risk": t.lml_tail_risk,
+                "ltf_node_times": ltf_node_times,
+                "htf_node_times": htf_node_times,
             }
         )
 
@@ -452,7 +454,7 @@ def render_unified_tradingview_dashboard(
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <title>NDS TradingView Dashboard - {symbol}</title>
+  <title>NDS Dashboard (M30 vs M1) - {symbol}</title>
   <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     * {{ box-sizing: border-box; }}
@@ -494,9 +496,29 @@ def render_unified_tradingview_dashboard(
       font-size: 12px;
       cursor: pointer;
     }}
-    button:hover, select:hover {{
-      background: #334155;
+    button.active-tf {{
+      border-color: #38bdf8;
+      background: #0f172a;
+      font-weight: bold;
     }}
+    .legend-bar {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 10px;
+      font-size: 12px;
+    }}
+    .legend-item {{
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #111827;
+      border: 1px solid #1f2937;
+      padding: 5px 10px;
+      border-radius: 7px;
+    }}
+    .dot-m30 {{ width: 10px; height: 10px; border-radius: 50%; background: #f59e0b; }}
+    .dot-m1 {{ width: 10px; height: 10px; border-radius: 50%; background: #38bdf8; }}
     .stats-bar {{
       display: flex;
       flex-wrap: wrap;
@@ -510,10 +532,7 @@ def render_unified_tradingview_dashboard(
       padding: 8px 12px;
       font-size: 12px;
     }}
-    .stat-card span {{
-      color: #38bdf8;
-      font-weight: bold;
-    }}
+    .stat-card span {{ color: #38bdf8; font-weight: bold; }}
     .signal-info {{
       background: #111827;
       border: 1px solid #1f2937;
@@ -551,12 +570,16 @@ def render_unified_tradingview_dashboard(
     </div>
 
     <div class="group">
-      <label for="htfSelect">تایم‌فریم تحلیل (HTF):</label>
-      <select id="htfSelect"></select>
-
-      <label for="ltfSelect">تایم‌فریم ورود (LTF):</label>
-      <select id="ltfSelect"></select>
+      <button id="btnViewM30" type="button">نمایش چارت M30</button>
+      <button id="btnViewM1" type="button">نمایش چارت M1</button>
+      <label for="viewTfSelect">تایم‌فریم فعال:</label>
+      <select id="viewTfSelect"></select>
     </div>
+  </div>
+
+  <div class="legend-bar">
+    <div class="legend-item"><span class="dot-m30"></span> تحلیل‌های تایم ۳۰ دقیقه (M30) — رنگ کهربایی/بنفش</div>
+    <div class="legend-item"><span class="dot-m1"></span> تحلیل‌ها و ورودهای تایم ۱ دقیقه (M1) — رنگ آبی/سبز/قرمز</div>
   </div>
 
   <div class="stats-bar">
@@ -575,12 +598,11 @@ def render_unified_tradingview_dashboard(
     const AVAILABLE_TFS = {json.dumps(available_tfs)};
     const HA_BY_TF = {json.dumps(ha_by_tf)};
     const TRADES = {json.dumps(trades_payload)};
-    const INIT_HTF = {json.dumps(init_htf)};
-    const INIT_LTF = {json.dumps(init_ltf)};
+    const HTF_NAME = {json.dumps(init_htf)};
+    const LTF_NAME = {json.dumps(init_ltf)};
 
     let currentTradeIdx = 0;
-    let activeHtf = INIT_HTF;
-    let activeLtf = INIT_LTF;
+    let activeTf = AVAILABLE_TFS.includes(LTF_NAME) ? LTF_NAME : AVAILABLE_TFS[0];
     let priceLines = [];
 
     const container = document.getElementById('chart');
@@ -593,13 +615,8 @@ def render_unified_tradingview_dashboard(
         vertLines: {{ color: '#1e293b' }},
         horzLines: {{ color: '#1e293b' }},
       }},
-      crosshair: {{
-        mode: LightweightCharts.CrosshairMode.Normal,
-      }},
-      timeScale: {{
-        timeVisible: true,
-        secondsVisible: false,
-      }},
+      crosshair: {{ mode: LightweightCharts.CrosshairMode.Normal }},
+      timeScale: {{ timeVisible: true, secondsVisible: false }},
     }});
 
     const haSeries = chart.addCandlestickSeries({{
@@ -611,9 +628,16 @@ def render_unified_tradingview_dashboard(
     }});
 
     const signalSelect = document.getElementById('signalSelect');
-    const htfSelect = document.getElementById('htfSelect');
-    const ltfSelect = document.getElementById('ltfSelect');
+    const viewTfSelect = document.getElementById('viewTfSelect');
+    const btnViewM30 = document.getElementById('btnViewM30');
+    const btnViewM1 = document.getElementById('btnViewM1');
     const signalInfo = document.getElementById('signalInfo');
+
+    function syncTfButtons() {{
+      btnViewM30.classList.toggle('active-tf', activeTf === HTF_NAME);
+      btnViewM1.classList.toggle('active-tf', activeTf === LTF_NAME);
+      viewTfSelect.value = activeTf;
+    }}
 
     function populateSelectors() {{
       signalSelect.innerHTML = '';
@@ -631,30 +655,26 @@ def render_unified_tradingview_dashboard(
         }});
       }}
 
-      htfSelect.innerHTML = '';
-      ltfSelect.innerHTML = '';
+      viewTfSelect.innerHTML = '';
       AVAILABLE_TFS.forEach(tf => {{
-        const o1 = document.createElement('option');
-        o1.value = tf;
-        o1.textContent = tf;
-        if (tf === activeHtf) o1.selected = true;
-        htfSelect.appendChild(o1);
-
-        const o2 = document.createElement('option');
-        o2.value = tf;
-        o2.textContent = tf;
-        if (tf === activeLtf) o2.selected = true;
-        ltfSelect.appendChild(o2);
+        const opt = document.createElement('option');
+        opt.value = tf;
+        opt.textContent = tf;
+        if (tf === activeTf) opt.selected = true;
+        viewTfSelect.appendChild(opt);
       }});
+      syncTfButtons();
     }}
 
     function clearPriceLines() {{
-      priceLines.forEach(line => haSeries.removePriceLine(line));
+      priceLines.forEach(line => {{
+        try {{ haSeries.removePriceLine(line); }} catch (e) {{}}
+      }});
       priceLines = [];
     }}
 
     function findNearestBarTime(seriesData, targetUnix) {{
-      if (!seriesData || seriesData.length === 0) return null;
+      if (!seriesData || seriesData.length === 0 || targetUnix == null) return null;
       let best = seriesData[0].time;
       let minDiff = Math.abs(seriesData[0].time - targetUnix);
       for (let i = 1; i < seriesData.length; i++) {{
@@ -668,36 +688,51 @@ def render_unified_tradingview_dashboard(
     }}
 
     function renderView(focusSignal = true) {{
-      const seriesData = HA_BY_TF[activeLtf] || [];
-      haSeries.setData(seriesData);
+      syncTfButtons();
+      const seriesData = HA_BY_TF[activeTf] || [];
       clearPriceLines();
+      haSeries.setData(seriesData);
 
       if (TRADES.length === 0 || currentTradeIdx < 0 || currentTradeIdx >= TRADES.length) {{
         haSeries.setMarkers([]);
-        signalInfo.innerHTML = `<span class="tag">تایم‌فریم تحلیل (HTF): <strong>${{activeHtf}}</strong></span>
-                                <span class="tag">تایم‌فریم ورود (LTF): <strong>${{activeLtf}}</strong></span>
-                                <span class="tag">هیچ تریدی برای نمایش وجود ندارد</span>`;
+        signalInfo.innerHTML = `<span class="tag">تایم‌فریم فعال: <strong>${{activeTf}}</strong></span>
+                                <span class="tag">هیچ سیگنالی ثبت نشده است</span>`;
         chart.timeScale().fitContent();
         return;
       }}
 
       const tr = TRADES[currentTradeIdx];
       signalSelect.value = String(currentTradeIdx);
-
-      const markers = [];
       const isSell = tr.direction === 'SELL';
+      const markers = [];
 
-      if (tr.node_times) {{
-        Object.entries(tr.node_times).forEach(([label, unixT]) => {{
-          const mappedTime = findNearestBarTime(seriesData, unixT);
-          if (mappedTime !== null) {{
-            const colorMap = {{ 'F': '#f59e0b', 'Z': '#a855f7' }};
+      // مارکرهای مربوط به تایم M30 (رنگ کهربایی #f59e0b و بنفش #a855f7)
+      if (tr.htf_node_times) {{
+        Object.entries(tr.htf_node_times).forEach(([label, unixT]) => {{
+          const mapped = findNearestBarTime(seriesData, unixT);
+          if (mapped !== null) {{
             markers.push({{
-              time: mappedTime,
+              time: mapped,
+              position: 'aboveBar',
+              color: activeTf === HTF_NAME ? '#f59e0b' : '#a855f7',
+              shape: 'arrowDown',
+              text: `[M30] ${{label}}`,
+            }});
+          }}
+        }});
+      }}
+
+      // مارکرهای مربوط به تایم M1 (رنگ آبی #38bdf8 و سبز/قرمز برای خروج)
+      if (tr.ltf_node_times) {{
+        Object.entries(tr.ltf_node_times).forEach(([label, unixT]) => {{
+          const mapped = findNearestBarTime(seriesData, unixT);
+          if (mapped !== null) {{
+            markers.push({{
+              time: mapped,
               position: isSell ? 'aboveBar' : 'belowBar',
-              color: colorMap[label] || '#38bdf8',
+              color: '#38bdf8',
               shape: isSell ? 'arrowDown' : 'arrowUp',
-              text: `Node ${{label}}`,
+              text: `[M1] ${{label}}`,
             }});
           }}
         }});
@@ -708,9 +743,9 @@ def render_unified_tradingview_dashboard(
         markers.push({{
           time: mappedEntry,
           position: isSell ? 'aboveBar' : 'belowBar',
-          color: '#3b82f6',
+          color: '#2563eb',
           shape: 'circle',
-          text: `ENTRY (${{tr.direction}})`,
+          text: `[M1] ENTRY (${{tr.direction}})`,
         }});
       }}
 
@@ -720,9 +755,9 @@ def render_unified_tradingview_dashboard(
           markers.push({{
             time: mappedExit,
             position: isSell ? 'belowBar' : 'aboveBar',
-            color: tr.pnl_points > 0 ? '#22c55e' : '#ef4444',
+            color: tr.pnl_points > 0 ? '#10b981' : '#ef4444',
             shape: 'square',
-            text: `${{tr.outcome}} (${{tr.r_multiple >= 0 ? '+' : ''}}${{tr.r_multiple}}R)`,
+            text: `[M1] ${{tr.outcome}} (${{tr.r_multiple >= 0 ? '+' : ''}}${{tr.r_multiple}}R)`,
           }});
         }}
       }}
@@ -732,11 +767,11 @@ def render_unified_tradingview_dashboard(
 
       priceLines.push(haSeries.createPriceLine({{
         price: tr.entry_price,
-        color: '#3b82f6',
+        color: '#38bdf8',
         lineWidth: 2,
         lineStyle: LightweightCharts.LineStyle.Dashed,
         axisLabelVisible: true,
-        title: 'Entry',
+        title: 'Entry (M1)',
       }}));
 
       priceLines.push(haSeries.createPriceLine({{
@@ -754,35 +789,37 @@ def render_unified_tradingview_dashboard(
         lineWidth: 2,
         lineStyle: LightweightCharts.LineStyle.LargeDashed,
         axisLabelVisible: true,
-        title: `TP1 (${{tr.tp1_source}})`,
+        title: 'TP1',
       }}));
 
       priceLines.push(haSeries.createPriceLine({{
         price: tr.take_profit_2,
-        color: '#10b981',
-        lineWidth: 1,
+        color: '#f59e0b',
+        lineWidth: 2,
         lineStyle: LightweightCharts.LineStyle.Solid,
         axisLabelVisible: true,
-        title: 'TP2',
+        title: 'TP2 (Node 1 / 86.4%)',
       }}));
 
       signalInfo.innerHTML = `
         <span class="tag">سیگنال: <strong>#${{tr.trade_id}} از ${{TRADES.length}}</strong></span>
-        <span class="tag">HTF: <strong>${{activeHtf}}</strong> | LTF: <strong>${{activeLtf}}</strong></span>
-        <span class="tag">جهت: <strong>${{tr.direction}}</strong> | Hook: <strong>${{tr.hook_type}}</strong></span>
-        <span class="tag">ساختار: <strong>${{tr.flag_transition}}</strong> | فاز: <strong>${{tr.cycle_phase}}</strong></span>
-        <span class="tag">ورود: <strong>${{tr.entry_price}}</strong> | SL: <strong>${{tr.stop_loss}}</strong></span>
-        <span class="tag">TP1 (${{tr.tp1_source}}): <strong>${{tr.take_profit_1}}</strong> | TP2: <strong>${{tr.take_profit_2}}</strong></span>
+        <span class="tag" style="border-color:#f59e0b;">M30: <strong>${{tr.htf_scenario}}</strong></span>
+        <span class="tag" style="border-color:#38bdf8;">M1: <strong>${{tr.direction}} | ${{tr.hook_type}}</strong></span>
+        <span class="tag">چارت فعال: <strong>${{activeTf}}</strong></span>
+        <span class="tag">Entry: <strong>${{tr.entry_price}}</strong> | SL: <strong>${{tr.stop_loss}}</strong></span>
+        <span class="tag">TP1: <strong>${{tr.take_profit_1}}</strong> | TP2: <strong>${{tr.take_profit_2}}</strong></span>
         <span class="tag">نتیجه: <strong>${{tr.outcome}} (${{tr.r_multiple >= 0 ? '+' : ''}}${{tr.r_multiple}}R)</strong></span>
-        <span class="tag">H: <strong>${{tr.hurst}}</strong> | D: <strong>${{tr.fractal_dimension}}</strong> | NSI: <strong>${{tr.nsi_score}}</strong> | LML: <strong>${{tr.lml_tail_risk}}</strong></span>
-        <span class="tag">KalmanL: <strong>${{tr.kalman_leg_length}}</strong> | RF_L: <strong>${{tr.rf_corrected_leg_length}}</strong> | LowVol@F: <strong>${{tr.low_volume_spike_at_f}}</strong></span>
       `;
 
-      if (focusSignal && mappedEntry !== null && seriesData.length > 0) {{
-        const idxInSeries = seriesData.findIndex(bar => bar.time === mappedEntry);
+      const anchorUnix = activeTf === HTF_NAME ? (tr.entry_time || null) : mappedEntry;
+      const mappedAnchor = findNearestBarTime(seriesData, anchorUnix);
+      if (focusSignal && mappedAnchor !== null && seriesData.length > 0) {{
+        const idxInSeries = seriesData.findIndex(bar => bar.time === mappedAnchor);
         if (idxInSeries >= 0) {{
-          const fromIdx = Math.max(0, idxInSeries - 55);
-          const toIdx = Math.min(seriesData.length - 1, idxInSeries + 35);
+          const spanBefore = activeTf === HTF_NAME ? 35 : 65;
+          const spanAfter = activeTf === HTF_NAME ? 25 : 40;
+          const fromIdx = Math.max(0, idxInSeries - spanBefore);
+          const toIdx = Math.min(seriesData.length - 1, idxInSeries + spanAfter);
           chart.timeScale().setVisibleRange({{
             from: seriesData[fromIdx].time,
             to: seriesData[toIdx].time,
@@ -813,14 +850,25 @@ def render_unified_tradingview_dashboard(
       }}
     }});
 
-    htfSelect.addEventListener('change', (e) => {{
-      activeHtf = e.target.value;
-      renderView(false);
+    btnViewM30.addEventListener('click', () => {{
+      if (HA_BY_TF[HTF_NAME] && HA_BY_TF[HTF_NAME].length > 0) {{
+        activeTf = HTF_NAME;
+        renderView(true);
+      }}
     }});
 
-    ltfSelect.addEventListener('change', (e) => {{
-      activeLtf = e.target.value;
-      renderView(true);
+    btnViewM1.addEventListener('click', () => {{
+      if (HA_BY_TF[LTF_NAME] && HA_BY_TF[LTF_NAME].length > 0) {{
+        activeTf = LTF_NAME;
+        renderView(true);
+      }}
+    }});
+
+    viewTfSelect.addEventListener('change', (e) => {{
+      if (HA_BY_TF[e.target.value]) {{
+        activeTf = e.target.value;
+        renderView(true);
+      }}
     }});
 
     populateSelectors();
@@ -855,8 +903,7 @@ def run_nds_backtest(
     save_model_after: bool = True,
     model_path: Optional[str] = None,
 ) -> tuple[List[BacktestTrade], Dict[str, float]]:
-    """اجرای بک‌تست کامل NDS همراه با گزارش پیشرفت، آموزش مدل RF و باز کردن داشبورد چارت."""
-    resolved_model_path = model_path or f"models/nds_rf_{symbol.upper()}.pkl"
+    resolved_model_path = model_path or get_shared_rf_model_path(symbol)
     analyzer = NDSAnalyzer(model_path=resolved_model_path)
     trades: List[BacktestTrade] = []
     last_signal_idx = -cooldown_bars
@@ -886,7 +933,7 @@ def run_nds_backtest(
             continue
 
         htf_slice = df_htf.iloc[:htf_ptr]
-        htf_trend, htf_nodes = analyzer.detect_htf_trend_and_nodes(htf_slice)
+        htf_trend, htf_nodes, htf_scenario, htf_target_864 = analyzer.detect_htf_trend_and_nodes(htf_slice)
         if htf_trend == "SIDEWAYS":
             continue
 
@@ -898,6 +945,8 @@ def run_nds_backtest(
             htf_label=htf_label,
             ltf_label=ltf_label,
             htf_nodes=htf_nodes,
+            htf_scenario=htf_scenario,
+            htf_cycle_target_864=htf_target_864,
         )
         if sig is not None:
             trade = simulate_trade_outcome(df_ltf=df_ltf, signal=sig, trade_id=trade_counter)
@@ -906,8 +955,8 @@ def run_nds_backtest(
             last_signal_idx = idx
 
     if save_model_after:
-        analyzer.rf_corrector.save_model()
-        print(f"مدل RF ذخیره شد: {resolved_model_path}", flush=True)
+        analyzer.nn_corrector.save_model()
+        print(f"مدل شبکه عصبی ذخیره شد: {resolved_model_path}", flush=True)
 
     metrics = compute_backtest_metrics(trades)
     print_backtest_report(trades=trades, metrics=metrics)
@@ -946,14 +995,15 @@ if __name__ == "__main__":
     SYMBOL = "XAUUSD_l"
     if mt5 is not None and start_mt5_connection():
         try:
-            df_m30 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M30, count=6000)
-            df_m1 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M1, count=18000)
+            df_m30 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M30, count=2000)
+            df_m1 = fetch_mt5_rates(SYMBOL, mt5.TIMEFRAME_M1, count=6000)
             run_nds_backtest(
                 df_htf=df_m30,
                 df_ltf=df_m1,
                 symbol=SYMBOL,
                 htf_label="M30",
                 ltf_label="M1",
+                timeframe_dfs={"M30": df_m30, "M1": df_m1},
                 step_bars=1,
                 cooldown_bars=5,
             )
