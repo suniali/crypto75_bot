@@ -603,7 +603,7 @@ class Command(BaseCommand):
         parser.add_argument("--cooldown", type=int, default=3, help="حداقل فاصله کندلی بین دو سیگنال متوالی")
         parser.add_argument("--allow-overlapping", action="store_true", help="اجازه باز شدن معامله جدید قبل از بسته شدن معامله قبلی")
         parser.add_argument("--train-nn", action="store_true", help="ذخیره وزن‌های آموزش‌دیده شبکه عصبی (.npz) در انتهای بکتست")
-        parser.add_argument("--model-path", type=str, default="models/nds_hybrid_nn_state.npz", help="مسیر فایل وزن‌های شبکه عصبی")
+        parser.add_argument("--model-path", type=str, default="models/nds_hybrid_nn_XAUUSD_l_state.npz", help="مسیر فایل وزن‌های شبکه عصبی")
         parser.add_argument("--output", type=str, default="backtest_reports/nds_scalp_report.html", help="مسیر فایل خروجی HTML")
         parser.add_argument("--no-browser", action="store_true", help="عدم باز کردن خودکار مرورگر پس از پایان بکتست")
 
