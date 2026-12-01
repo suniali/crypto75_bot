@@ -54,3 +54,4 @@ htmlcov/
 
 # AI Models
 models/
+backtest_reports/

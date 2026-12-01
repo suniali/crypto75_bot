@@ -820,26 +820,32 @@ class NDSSuperScalpBot:
                 checklist_ok = (core_count == 5 if self.cfg.require_all_five_confirmations else core_count >= 3) and nn_aligned_long
 
                 above_n1_n2 = max(n1.price, n2.price)
-                base_targets = [t for t in (above_n1_n2, flag_waist) if t > entry_price]
-                
-                # تارگت ترجیحی اسکلپ لانگ: مستقیماً روی کمر فلگ (flag_waist)
+                long_tp_candidates: list[float] = []
                 if flag_ok and flag_waist > entry_price:
-                    tp_price = flag_waist
-                else:
-                    above_n1_n2 = max(n1.price, n2.price)
-                    base_targets = [t for t in (above_n1_n2, flag_waist) if t > entry_price]
-                    if not base_targets:
-                        return None
-                    tp_price = max(base_targets)
+                    long_tp_candidates.append(flag_waist)
+                if above_n1_n2 > entry_price:
+                    long_tp_candidates.append(above_n1_n2)
+                if nn_proj_next > entry_price:
+                    long_tp_candidates.append(nn_proj_next)
 
+                if not long_tp_candidates:
+                    return None
+
+                tp_price = (
+                    float(flag_waist)
+                    if (flag_ok and flag_waist > entry_price)
+                    else float(np.mean(long_tp_candidates))
+                )
                 stop_loss = flag_ext if (flag_ok and flag_ext < entry_price) else n3.price
+                if stop_loss >= entry_price or tp_price <= entry_price:
+                    return None
 
                 risk = entry_price - stop_loss
                 reward = tp_price - entry_price
                 rr = (reward / risk) if risk > 0 else 0.0
                 lot = self._calc_position_size(entry_price, stop_loss)
 
-                if checklist_ok and risk > 0 and reward > 0 :
+                if checklist_ok and risk > 0 and reward > 0 and tp_price > entry_price:
                     metrics = {
                         "atr": atr,
                         "hurst_h": hurst_h,
@@ -897,24 +903,13 @@ class NDSSuperScalpBot:
                 kalman_l, kalman_k, sym_dev = self.kalman.update(leg2, atr, hurst_h)
                 sym_ok = sym_dev <= self.cfg.max_symmetry_deviation
 
-                flag_ok, flag_ext, _ = detect_flag_and_waist(active_candles, n3, Direction.SHORT, self.cfg)
+                flag_ok, flag_ext, flag_waist = detect_flag_and_waist(active_candles, n3, Direction.SHORT, self.cfg)
                 cycle_base = lows[-1].price if lows else active_candles[0].low
                 level_864 = project_864_retracement(cycle_base, n3.price, CyclePolarity.POSITIVE)
                 # سطح 86.4% در NDS یک تراز تقریبی/مرجع است؛ عدم انطباق دقیق آن به تنهایی سیگنال را رد نمی‌کند.
                 near_864_approx = abs(entry_price - level_864) / max(level_864, 1e-9) <= self.cfg.level_tolerance_pct
 
                 nn_aligned_short = (nn_proj_next <= entry_price) and nn_trust_ok
-
-                # ترکیب سطح 86.4%، نقطه بازگشت چندجمله‌ای+نمایی Z (در صورت پایین‌تر بودن از ورود) و پیش‌بینی مدل ترکیبی NN
-                short_tp_candidates: list[float] = []
-                if level_864 < entry_price:
-                    short_tp_candidates.append(level_864)
-                if z_target_from_poly_exp is not None and z_target_from_poly_exp < entry_price:
-                    short_tp_candidates.append(z_target_from_poly_exp)
-                if nn_proj_next < entry_price:
-                    short_tp_candidates.append(nn_proj_next)
-
-                tp_price = float(np.mean(short_tp_candidates)) if short_tp_candidates else level_864
 
                 confirmations = {
                     "flag_f": flag_ok,
@@ -934,19 +929,29 @@ class NDSSuperScalpBot:
                 )
                 checklist_ok = (core_count == 5 if self.cfg.require_all_five_confirmations else core_count >= 3) and nn_aligned_short
 
-                # تارگت ترجیحی اسکلپ شورت: مستقیماً روی کمر فلگ (flag_waist)
+                # ترکیب سطح 86.4%، نقطه بازگشت چندجمله‌ای+نمایی Z، کمر پرچم و پیش‌بینی مدل ترکیبی NN
+                short_tp_candidates: list[float] = []
                 if flag_ok and flag_waist < entry_price:
-                    tp_price = flag_waist
-                else:
-                    short_tp_candidates: list[float] = []
-                    if level_864 < entry_price:
-                        short_tp_candidates.append(level_864)
-                    if z_target_from_poly_exp is not None and z_target_from_poly_exp < entry_price:
-                        short_tp_candidates.append(z_target_from_poly_exp)
-                    if nn_proj_next < entry_price:
-                        short_tp_candidates.append(nn_proj_next)
-                    tp_price = float(np.mean(short_tp_candidates)) if short_tp_candidates else level_864
+                    short_tp_candidates.append(flag_waist)
+                if level_864 < entry_price:
+                    short_tp_candidates.append(level_864)
+                if z_target_from_poly_exp is not None and z_target_from_poly_exp < entry_price:
+                    short_tp_candidates.append(z_target_from_poly_exp)
+                if nn_proj_next < entry_price:
+                    short_tp_candidates.append(nn_proj_next)
+
+                if not short_tp_candidates:
+                    return None
+
+                tp_price = (
+                    float(flag_waist)
+                    if (flag_ok and flag_waist < entry_price)
+                    else float(np.mean(short_tp_candidates))
+                )
                 stop_loss = flag_ext if (flag_ok and flag_ext > entry_price) else n3.price
+                if stop_loss <= entry_price or tp_price >= entry_price:
+                    return None
+
                 risk = stop_loss - entry_price
                 reward = entry_price - tp_price
                 rr = (reward / risk) if risk > 0 else 0.0
