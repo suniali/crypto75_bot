@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 _LAST_PROCESSED_BAR: dict[str, str] = {}
 _BOT_INSTANCE: Optional[NDSSuperScalpBot] = None
-
+_MODEL_PATH = os.getenv("NDS_HYBRID_NN_MODEL_PATH", "models/nds_hybrid_nn_state.json")
 
 def _get_nds_bot() -> NDSSuperScalpBot:
     global _BOT_INSTANCE
@@ -41,6 +41,9 @@ def _get_nds_bot() -> NDSSuperScalpBot:
             point_value_per_lot=float(os.getenv("NDS_POINT_VALUE_PER_LOT", "1.0")),
         )
         _BOT_INSTANCE = NDSSuperScalpBot(cfg=cfg, sinks=[])
+        if _BOT_INSTANCE.hybrid_nn.load_state(_MODEL_PATH):
+            logger.info("📂 Loaded NDS Hybrid NN state from %s (steps=%d)", _MODEL_PATH, _BOT_INSTANCE.hybrid_nn.trained_steps)
+    
     return _BOT_INSTANCE
 
 
@@ -169,6 +172,9 @@ def run_market_ai_analysis_task(
         )
         if sig is None:
             return
+
+        # Save the state of the hybrid neural network after analysis
+        bot.hybrid_nn.save_state(_MODEL_PATH)
 
         log_entry = _persist_and_notify_signal(
             symbol=symbol,

@@ -215,6 +215,49 @@ class HybridNeuralNDSModel:
         self.trained_steps += 1
         return mse
 
+    def save_state(self, file_path: str) -> None:
+        """ذخیره خودکار ضرایب چندجمله‌ای و وزن‌های شبکه عصبی روی دیسک."""
+        import json
+        import os
+
+        os.makedirs(os.path.dirname(file_path) or ".", exist_ok=True)
+        payload = {
+            "poly_degree": self.poly_degree,
+            "hidden_dim": self.hidden_dim,
+            "learning_rate": self.learning_rate,
+            "alpha": self.alpha.tolist() if self.alpha is not None else None,
+            "w1": self.w1.tolist(),
+            "b1": self.b1.tolist(),
+            "w2": self.w2.tolist(),
+            "b2": self.b2.tolist(),
+            "last_mse": self.last_mse,
+            "last_error_norm": self.last_error_norm,
+            "trained_steps": self.trained_steps,
+        }
+        with open(file_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+
+    def load_state(self, file_path: str) -> bool:
+        """لود خودکار وضعیت ذخیره‌شده مدل در ابتدای کار در صورت وجود فایل."""
+        import json
+        import os
+
+        if not os.path.exists(file_path):
+            return False
+        with open(file_path, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+
+        alpha_data = payload.get("alpha")
+        self.alpha = np.array(alpha_data, dtype=float) if alpha_data is not None else None
+        self.w1 = np.array(payload["w1"], dtype=float)
+        self.b1 = np.array(payload["b1"], dtype=float)
+        self.w2 = np.array(payload["w2"], dtype=float)
+        self.b2 = np.array(payload["b2"], dtype=float)
+        self.last_mse = float(payload.get("last_mse", 0.0))
+        self.last_error_norm = float(payload.get("last_error_norm", 0.0))
+        self.trained_steps = int(payload.get("trained_steps", 0))
+        return True
+
 
 def find_polynomial_exp_turning_points_z(prices: np.ndarray) -> list[tuple[int, float, str]]:
     """
@@ -491,32 +534,44 @@ def extract_nodes_and_open_cycles(candles: list[Candle]) -> tuple[list[Node], li
                     )
                 )
 
+    # بررسی تکمیل سکانس 1-2-3 در محور کارتزین (x_coord)
+    has_123_high_completed = (
+        len(highs) >= 3
+        and highs[-1].price > highs[-2].price > highs[-3].price
+    )
+    has_123_low_completed = (
+        len(lows) >= 3
+        and lows[-1].price < lows[-2].price < lows[-3].price
+    )
     last_close = candles[-1].close
+    tol = 0.02  # UNSPECIFIED_IN_SKILLS: تلرانس تقریبی حوالی سطح 86.4% در مهارت‌ها عددی نشده است.
     open_cycles: list[OpenCycleMarker] = []
 
     if lows and highs:
         last_low = lows[-1]
         last_high = highs[-1]
-        if last_high.timestamp >= last_low.timestamp and last_high.price > last_low.price:
+        if last_high.x_coord >= last_low.x_coord and last_high.price > last_low.price:
             t864 = project_864_retracement(last_low.price, last_high.price, CyclePolarity.POSITIVE)
+            near_864 = abs(last_close - t864) / max(t864, 1e-9) <= tol
             open_cycles.append(
                 OpenCycleMarker(
                     polarity=CyclePolarity.POSITIVE,
                     start_node=last_low,
                     extreme_node=last_high,
                     target_864=t864,
-                    is_closed=(last_close <= t864),
+                    is_closed=has_123_high_completed and near_864,
                 )
             )
-        elif last_low.timestamp > last_high.timestamp and last_low.price < last_high.price:
+        elif last_low.x_coord > last_high.x_coord and last_low.price < last_high.price:
             t864 = project_864_retracement(last_high.price, last_low.price, CyclePolarity.NEGATIVE)
+            near_864 = abs(last_close - t864) / max(t864, 1e-9) <= tol
             open_cycles.append(
                 OpenCycleMarker(
                     polarity=CyclePolarity.NEGATIVE,
                     start_node=last_high,
                     extreme_node=last_low,
                     target_864=t864,
-                    is_closed=(last_close >= t864),
+                    is_closed=has_123_low_completed and near_864,
                 )
             )
 
@@ -718,8 +773,17 @@ class NDSSuperScalpBot:
                 if not base_targets:
                     logger.info(f"[NDS 1M SCALP + NN] {symbol} | No valid LONG targets above entry price {entry_price:.5f}.")
                     return None
-                base_tp = max(base_targets)
-                tp_price = (base_tp + nn_proj_next) / 2.0 if nn_proj_next > entry_price else base_tp
+                
+                # تارگت ترجیحی اسکلپ لانگ: مستقیماً روی کمر فلگ (flag_waist)
+                if flag_ok and flag_waist > entry_price:
+                    tp_price = flag_waist
+                else:
+                    above_n1_n2 = max(n1.price, n2.price)
+                    base_targets = [t for t in (above_n1_n2, flag_waist) if t > entry_price]
+                    if not base_targets:
+                        return None
+                    tp_price = max(base_targets)
+
                 stop_loss = flag_ext if (flag_ok and flag_ext < entry_price) else n3.price
 
                 risk = entry_price - stop_loss
@@ -809,6 +873,18 @@ class NDSSuperScalpBot:
                 )
                 checklist_ok = (core_count == 5 if self.cfg.require_all_five_confirmations else core_count >= 3) and nn_aligned_short
 
+                # تارگت ترجیحی اسکلپ شورت: مستقیماً روی کمر فلگ (flag_waist)
+                if flag_ok and flag_waist < entry_price:
+                    tp_price = flag_waist
+                else:
+                    short_tp_candidates: list[float] = []
+                    if level_864 < entry_price:
+                        short_tp_candidates.append(level_864)
+                    if z_target_from_poly_exp is not None and z_target_from_poly_exp < entry_price:
+                        short_tp_candidates.append(z_target_from_poly_exp)
+                    if nn_proj_next < entry_price:
+                        short_tp_candidates.append(nn_proj_next)
+                    tp_price = float(np.mean(short_tp_candidates)) if short_tp_candidates else level_864
                 stop_loss = flag_ext if (flag_ok and flag_ext > entry_price) else n3.price
                 risk = stop_loss - entry_price
                 reward = entry_price - tp_price
