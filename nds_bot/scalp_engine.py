@@ -739,7 +739,7 @@ class NDSSuperScalpBot:
         active_open_cycles = [oc for oc in open_cycles if not oc.is_closed]
 
         # ستاپ LONG: تارگت بالای نود 1 و 2 باز یا کمر فلگ + ترکیب با مدل ترکیبی عصبی
-        if len(lows) >= 3 and (htf_bias is None or htf_bias == Direction.LONG):
+        if len(lows) >= 3:
             n1, n2, n3 = lows[-3], lows[-2], lows[-1]
             if n3.price < n2.price < n1.price:
                 leg1 = abs(n1.price - n2.price)
@@ -838,7 +838,7 @@ class NDSSuperScalpBot:
                     )
 
         # ستاپ SHORT: بستن سایکل مثبت باز + ترکیب نقطه بازگشت Z (چندجمله‌ای+نمایی) و 86.4% و مدل ترکیبی عصبی
-        if len(highs) >= 3 and (htf_bias is None or htf_bias == Direction.SHORT):
+        if len(highs) >= 3:
             n1, n2, n3 = highs[-3], highs[-2], highs[-1]
             if n3.price > n2.price > n1.price:
                 leg1 = abs(n2.price - n1.price)
