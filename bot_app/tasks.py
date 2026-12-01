@@ -26,9 +26,8 @@ logger = logging.getLogger(__name__)
 
 _LAST_PROCESSED_BAR: dict[str, str] = {}
 _BOT_INSTANCE: Optional[NDSSuperScalpBot] = None
-_MODEL_PATH = os.getenv("NDS_HYBRID_NN_MODEL_PATH", "models/nds_hybrid_nn_state.npz")
 
-def _get_nds_bot() -> NDSSuperScalpBot:
+def _get_nds_bot(model_path: str) -> NDSSuperScalpBot:
     global _BOT_INSTANCE
     if _BOT_INSTANCE is None:
         cfg = NDSConfig(
@@ -41,8 +40,8 @@ def _get_nds_bot() -> NDSSuperScalpBot:
             point_value_per_lot=float(os.getenv("NDS_POINT_VALUE_PER_LOT", "1.0")),
         )
         _BOT_INSTANCE = NDSSuperScalpBot(cfg=cfg, sinks=[])
-        if _BOT_INSTANCE.hybrid_nn.load_state(_MODEL_PATH):
-            logger.info("📂 Loaded NDS Hybrid NN state from %s (steps=%d)", _MODEL_PATH, _BOT_INSTANCE.hybrid_nn.trained_steps)
+        if _BOT_INSTANCE.hybrid_nn.load_state(model_path):
+            logger.info("📂 Loaded NDS Hybrid NN state from %s (steps=%d)", model_path, _BOT_INSTANCE.hybrid_nn.trained_steps)
     
     return _BOT_INSTANCE
 
@@ -131,6 +130,8 @@ def run_market_ai_analysis_task(
     ltf_candles: Optional[int] = None,
     htf_candles: Optional[int] = None,
 ):
+    model_path = f"models/nds_hybrid_nn_{symbol}_state.npz",
+
     close_old_connections()
     ltf = norm_tf(time_frame)
     trend_tfs = TREND_TFS_FOR.get(ltf, [])
@@ -163,7 +164,7 @@ def run_market_ai_analysis_task(
             return
         _LAST_PROCESSED_BAR[f"{symbol}:{ltf}"] = bar_key
 
-        bot = _get_nds_bot()
+        bot = _get_nds_bot(model_path=model_path)
         sig: Optional[ScalpSignal] = bot.analyze_timeframe(
             symbol=symbol,
             timeframe=ltf,
@@ -171,7 +172,7 @@ def run_market_ai_analysis_task(
             htf_candles=htf_candle_objs or None,
         )
         # ذخیره وضعیت مدل ترکیبی حتی وقتی سیگنالی صادر نشود (چون train_step داخل analyze_timeframe اجرا شده است)
-        bot.hybrid_nn.save_state(_MODEL_PATH)
+        bot.hybrid_nn.save_state(model_path)
         
         if sig is None:
             return
