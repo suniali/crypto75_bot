@@ -480,8 +480,9 @@ class KalmanLegEstimator:
     prev_error: float = 0.0
 
     def update(self, observed_leg: float, atr: float, hurst_h: float) -> tuple[float, float, float]:
-        q_t = max(atr * (0.05 + abs(hurst_h - 0.5)), 1e-9)
-        r_t = max(atr * (0.30 if hurst_h >= 0.5 else 0.15), 1e-9)
+        scale_ref = atr if atr > 0 else max(abs(observed_leg) * 0.1, 1e-6)
+        q_t = max(scale_ref * (0.05 + abs(hurst_h - 0.5)), 1e-9)
+        r_t = max(scale_ref * (0.30 if hurst_h >= 0.5 else 0.15), 1e-9)
 
         pred_state = self.state_est if self.state_est > 0 else observed_leg
         pred_cov = self.error_cov + q_t
@@ -690,9 +691,10 @@ class NDSSuperScalpBot:
         scan_n = compute_dynamic_scan_count(ltf_candles, self.cfg)
         active_candles = ltf_candles[-scan_n:]
         atr = compute_atr(active_candles)
-        if atr <= 0:
-            logger.warning(f"[NDS 1M SCALP + NN] ATR is zero or negative for symbol {symbol}.")
-            return None
+        # UNSPECIFIED_IN_SKILLS: استفاده از ATR در مهارت‌ها صرفاً برای فیلتر نویز/کالمن آمده و در تشخیص سایکل/نود محدودیت ثابت ایجاد نمی‌کند.
+        # if atr <= 0:
+        #     logger.warning(f"[NDS 1M SCALP + NN] ATR is zero or negative for symbol {symbol}.")
+        #     return None
 
         highs, lows, open_cycles = extract_nodes_and_open_cycles(active_candles)
         closes = np.array([c.close for c in active_candles], dtype=float)
