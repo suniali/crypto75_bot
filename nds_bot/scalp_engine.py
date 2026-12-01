@@ -64,7 +64,7 @@ class NDSConfig:
     min_rr_math: float = 3.0
     min_rr_strategy: float = 10.0
     enforce_rr_1_to_10: bool = False
-    require_all_five_confirmations: bool = True
+    require_all_five_confirmations: bool = False
 
     # بدون سقف ثابت برای تعداد کندل؛ بازه اسکن بر اساس نوسان و حجم تعیین می‌شود
     # UNSPECIFIED_IN_SKILLS: آستانه عددی نوسان/حجم و تلرانس تقارن/86.4% در مهارت‌ها صریح نیامده است.
@@ -785,7 +785,7 @@ class NDSSuperScalpBot:
         active_open_cycles = [oc for oc in open_cycles if not oc.is_closed]
 
         # ستاپ LONG: تارگت بالای نود 1 و 2 باز یا کمر فلگ + ترکیب با مدل ترکیبی عصبی
-        if len(lows) >= 3:
+        if len(lows) >= 3 and ((htf_bias is None or htf_bias == Direction.LONG) or (seq_trend is None or seq_trend == Direction.LONG) or (hhrr_p_direction is None or hhrr_p_direction == Direction.LONG)):
             n1, n2, n3 = lows[-3], lows[-2], lows[-1]
             if n3.price < n2.price < n1.price:
                 leg1 = abs(n1.price - n2.price)
@@ -880,7 +880,7 @@ class NDSSuperScalpBot:
                         cycle_polarity=CyclePolarity.NEGATIVE,
                         hook_type=(
                             HookType.TYPE_A
-                            if (len(lows) >= 3 and lows[-1].price < lows[-2].price < lows[-3].price)
+                            if (len(highs) >= 3 and highs[-1].price > highs[-2].price > highs[-3].price)
                             else HookType.TYPE_B
                         ),
                         open_cycles=open_cycles,
@@ -895,7 +895,7 @@ class NDSSuperScalpBot:
                     )
 
         # ستاپ SHORT: بستن سایکل مثبت باز + ترکیب نقطه بازگشت Z (چندجمله‌ای+نمایی) و 86.4% و مدل ترکیبی عصبی
-        if len(highs) >= 3:
+        if len(highs) >= 3 and ((htf_bias is None or htf_bias == Direction.SHORT) or (seq_trend is None or seq_trend == Direction.SHORT) or (hhrr_p_direction is None or hhrr_p_direction == Direction.SHORT)):
             n1, n2, n3 = highs[-3], highs[-2], highs[-1]
             if n3.price > n2.price > n1.price:
                 leg1 = abs(n2.price - n1.price)
@@ -990,10 +990,10 @@ class NDSSuperScalpBot:
                         take_profit_z=tp_price,
                         risk_reward=rr,
                         lot_size=lot,
-                        cycle_polarity=CyclePolarity.POSITIVE,
+                        cycle_polarity=CyclePolarity.NEGATIVE,
                         hook_type=(
                             HookType.TYPE_A
-                            if (len(highs) >= 3 and highs[-1].price > highs[-2].price > highs[-3].price)
+                            if (len(lows) >= 3 and lows[-1].price < lows[-2].price < lows[-3].price)
                             else HookType.TYPE_B
                         ),
                         open_cycles=open_cycles,
