@@ -822,7 +822,11 @@ class NDSSuperScalpBot:
                         risk_reward=rr,
                         lot_size=lot,
                         cycle_polarity=CyclePolarity.NEGATIVE,
-                        hook_type=HookType.TYPE_A if near_864 else HookType.TYPE_B,
+                        hook_type=(
+                            HookType.TYPE_A
+                            if (len(lows) >= 3 and lows[-1].price < lows[-2].price < lows[-3].price)
+                            else HookType.TYPE_B
+                        ),
                         open_cycles=open_cycles,
                         confirmations=confirmations,
                         math_metrics=metrics,
@@ -922,7 +926,11 @@ class NDSSuperScalpBot:
                         risk_reward=rr,
                         lot_size=lot,
                         cycle_polarity=CyclePolarity.POSITIVE,
-                        hook_type=HookType.TYPE_A if near_864 else HookType.TYPE_B,
+                        hook_type=(
+                            HookType.TYPE_A
+                            if (len(highs) >= 3 and highs[-1].price > highs[-2].price > highs[-3].price)
+                            else HookType.TYPE_B
+                        ),
                         open_cycles=open_cycles,
                         confirmations=confirmations,
                         math_metrics=metrics,
