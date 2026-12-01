@@ -750,7 +750,8 @@ class NDSSuperScalpBot:
                 flag_ok, flag_ext, flag_waist = detect_flag_and_waist(active_candles, n3, Direction.LONG, self.cfg)
                 cycle_top = highs[-1].price if highs else active_candles[0].high
                 level_864 = project_864_retracement(cycle_top, n3.price, CyclePolarity.NEGATIVE)
-                near_864 = abs(entry_price - level_864) / max(level_864, 1e-9) <= self.cfg.level_tolerance_pct
+                # سطح 86.4% در NDS یک تراز تقریبی/مرجع است؛ عدم انطباق دقیق آن به تنهایی سیگنال را رد نمی‌کند.
+                near_864_approx = abs(entry_price - level_864) / max(level_864, 1e-9) <= self.cfg.level_tolerance_pct
 
                 nn_aligned_long = (nn_proj_next >= entry_price) and nn_trust_ok
 
@@ -758,7 +759,7 @@ class NDSSuperScalpBot:
                     "flag_f": flag_ok,
                     "sequencing_123": True,
                     "symmetry": sym_ok,
-                    "hook_864": near_864 or bool(active_open_cycles),
+                    "hook_864": near_864_approx or bool(active_open_cycles),
                     "hhrr_hook_context": len(lows) >= 2,
                     "hybrid_nn_alignment": nn_aligned_long,
                     "piecewise_continuity": is_continuous,
@@ -844,7 +845,8 @@ class NDSSuperScalpBot:
                 flag_ok, flag_ext, _ = detect_flag_and_waist(active_candles, n3, Direction.SHORT, self.cfg)
                 cycle_base = lows[-1].price if lows else active_candles[0].low
                 level_864 = project_864_retracement(cycle_base, n3.price, CyclePolarity.POSITIVE)
-                near_864 = abs(entry_price - level_864) / max(level_864, 1e-9) <= self.cfg.level_tolerance_pct
+                # سطح 86.4% در NDS یک تراز تقریبی/مرجع است؛ عدم انطباق دقیق آن به تنهایی سیگنال را رد نمی‌کند.
+                near_864_approx = abs(entry_price - level_864) / max(level_864, 1e-9) <= self.cfg.level_tolerance_pct
 
                 nn_aligned_short = (nn_proj_next <= entry_price) and nn_trust_ok
 
@@ -863,7 +865,7 @@ class NDSSuperScalpBot:
                     "flag_f": flag_ok,
                     "sequencing_123": True,
                     "symmetry": sym_ok,
-                    "hook_864": near_864 or bool(active_open_cycles),
+                    "hook_864": near_864_approx or bool(active_open_cycles),
                     "hhrr_hook_context": len(highs) >= 2,
                     "hybrid_nn_alignment": nn_aligned_short,
                     "piecewise_continuity": is_continuous,
