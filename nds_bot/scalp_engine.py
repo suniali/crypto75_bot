@@ -216,46 +216,73 @@ class HybridNeuralNDSModel:
         return mse
 
     def save_state(self, file_path: str) -> None:
-        """ذخیره خودکار ضرایب چندجمله‌ای و وزن‌های شبکه عصبی روی دیسک."""
-        import json
+        """ذخیره خودکار ضرایب چندجمله‌ای و وزن‌های شبکه عصبی در فرمت باینری .npz."""
         import os
 
-        os.makedirs(os.path.dirname(file_path) or ".", exist_ok=True)
-        payload = {
-            "poly_degree": self.poly_degree,
-            "hidden_dim": self.hidden_dim,
-            "learning_rate": self.learning_rate,
-            "alpha": self.alpha.tolist() if self.alpha is not None else None,
-            "w1": self.w1.tolist(),
-            "b1": self.b1.tolist(),
-            "w2": self.w2.tolist(),
-            "b2": self.b2.tolist(),
-            "last_mse": self.last_mse,
-            "last_error_norm": self.last_error_norm,
-            "trained_steps": self.trained_steps,
-        }
-        with open(file_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f)
+        target_path = file_path if file_path.endswith(".npz") else f"{file_path}.npz"
+        os.makedirs(os.path.dirname(target_path) or ".", exist_ok=True)
+
+        alpha_arr = (
+            np.asarray(self.alpha, dtype=float)
+            if self.alpha is not None
+            else np.array([], dtype=float)
+        )
+        has_alpha = np.array([1 if self.alpha is not None else 0], dtype=np.int64)
+
+        np.savez_compressed(
+            target_path,
+            poly_degree=np.array([self.poly_degree], dtype=np.int64),
+            hidden_dim=np.array([self.hidden_dim], dtype=np.int64),
+            learning_rate=np.array([self.learning_rate], dtype=float),
+            has_alpha=has_alpha,
+            alpha=alpha_arr,
+            w1=np.asarray(self.w1, dtype=float),
+            b1=np.asarray(self.b1, dtype=float),
+            w2=np.asarray(self.w2, dtype=float),
+            b2=np.asarray(self.b2, dtype=float),
+            last_mse=np.array([self.last_mse], dtype=float),
+            last_error_norm=np.array([self.last_error_norm], dtype=float),
+            trained_steps=np.array([self.trained_steps], dtype=np.int64),
+        )
 
     def load_state(self, file_path: str) -> bool:
-        """لود خودکار وضعیت ذخیره‌شده مدل در ابتدای کار در صورت وجود فایل."""
-        import json
+        """لود خودکار وضعیت ذخیره‌شده مدل از فایل .npz در صورت وجود."""
         import os
 
-        if not os.path.exists(file_path):
+        target_path = file_path if file_path.endswith(".npz") else f"{file_path}.npz"
+        if not os.path.exists(target_path):
             return False
-        with open(file_path, "r", encoding="utf-8") as f:
-            payload = json.load(f)
 
-        alpha_data = payload.get("alpha")
-        self.alpha = np.array(alpha_data, dtype=float) if alpha_data is not None else None
-        self.w1 = np.array(payload["w1"], dtype=float)
-        self.b1 = np.array(payload["b1"], dtype=float)
-        self.w2 = np.array(payload["w2"], dtype=float)
-        self.b2 = np.array(payload["b2"], dtype=float)
-        self.last_mse = float(payload.get("last_mse", 0.0))
-        self.last_error_norm = float(payload.get("last_error_norm", 0.0))
-        self.trained_steps = int(payload.get("trained_steps", 0))
+        with np.load(target_path, allow_pickle=False) as data:
+            if "poly_degree" in data and len(data["poly_degree"]) > 0:
+                self.poly_degree = int(data["poly_degree"][0])
+            if "hidden_dim" in data and len(data["hidden_dim"]) > 0:
+                self.hidden_dim = int(data["hidden_dim"][0])
+            if "learning_rate" in data and len(data["learning_rate"]) > 0:
+                self.learning_rate = float(data["learning_rate"][0])
+
+            has_alpha = bool(data["has_alpha"][0]) if "has_alpha" in data and len(data["has_alpha"]) > 0 else True
+            if "alpha" in data and has_alpha and data["alpha"].size > 0:
+                self.alpha = np.asarray(data["alpha"], dtype=float)
+            elif not has_alpha:
+                self.alpha = None
+
+            self.w1 = np.asarray(data["w1"], dtype=float)
+            self.b1 = np.asarray(data["b1"], dtype=float)
+            self.w2 = np.asarray(data["w2"], dtype=float)
+            self.b2 = np.asarray(data["b2"], dtype=float)
+
+            self.last_mse = float(data["last_mse"][0]) if "last_mse" in data and len(data["last_mse"]) > 0 else 0.0
+            self.last_error_norm = (
+                float(data["last_error_norm"][0])
+                if "last_error_norm" in data and len(data["last_error_norm"]) > 0
+                else 0.0
+            )
+            self.trained_steps = (
+                int(data["trained_steps"][0])
+                if "trained_steps" in data and len(data["trained_steps"]) > 0
+                else 0
+            )
         return True
 
 

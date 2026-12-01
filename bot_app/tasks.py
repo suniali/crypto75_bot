@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 _LAST_PROCESSED_BAR: dict[str, str] = {}
 _BOT_INSTANCE: Optional[NDSSuperScalpBot] = None
-_MODEL_PATH = os.getenv("NDS_HYBRID_NN_MODEL_PATH", "models/nds_hybrid_nn_state.json")
+_MODEL_PATH = os.getenv("NDS_HYBRID_NN_MODEL_PATH", "models/nds_hybrid_nn_state.npz")
 
 def _get_nds_bot() -> NDSSuperScalpBot:
     global _BOT_INSTANCE
