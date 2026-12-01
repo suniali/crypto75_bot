@@ -64,7 +64,7 @@ class NDSConfig:
     min_rr_math: float = 3.0
     min_rr_strategy: float = 10.0
     enforce_rr_1_to_10: bool = False
-    require_all_five_confirmations: bool = False
+    require_all_five_confirmations: bool = True
 
     # بدون سقف ثابت برای تعداد کندل؛ بازه اسکن بر اساس نوسان و حجم تعیین می‌شود
     # UNSPECIFIED_IN_SKILLS: آستانه عددی نوسان/حجم و تلرانس تقارن/86.4% در مهارت‌ها صریح نیامده است.
@@ -79,7 +79,7 @@ class NDSConfig:
     nn_hidden_dim: int = 8
     nn_learning_rate: float = 0.01
 
-    account_balance: float = 10_000.0
+    account_balance: float = 100.0
     risk_per_trade_pct: float = 0.01
     point_value_per_lot: float = 1.0
 
@@ -584,12 +584,14 @@ class NDSSuperScalpBot:
         """
         info: dict[str, float | str] = {"sequence_stage": "NONE", "expected_next": "NONE"}
         if not candles or len(candles) < 6:
+            logger.info("[NDS 1M SCALP + NN] Not enough candles for N/S trend detection.")
             return None, info
 
         highs, lows, _ = extract_nodes_and_open_cycles(candles)
         n_nodes = highs[-6:]
         s_nodes = lows[-6:]
         if len(n_nodes) < 2 or len(s_nodes) < 2:
+            logger.info("[NDS 1M SCALP + NN] Not enough N/S nodes for trend detection.")
             return None, info
 
         n_prices = [nd.price for nd in n_nodes]
@@ -604,13 +606,16 @@ class NDSSuperScalpBot:
         higher_n = all(n_prices[i] > n_prices[i - 1] for i in range(1, len(n_prices)))
         higher_s = all(s_prices[i] > s_prices[i - 1] for i in range(1, len(s_prices)))
         if higher_n and higher_s:
+            logger.info("[NDS 1M SCALP + NN] Detected LONG trend.")
             return Direction.LONG, info
 
         lower_n = all(n_prices[i] < n_prices[i - 1] for i in range(1, len(n_prices)))
         lower_s = all(s_prices[i] < s_prices[i - 1] for i in range(1, len(s_prices)))
         if lower_n and lower_s:
+            logger.info("[NDS 1M SCALP + NN] Detected SHORT trend.")
             return Direction.SHORT, info
 
+        logger.info("[NDS 1M SCALP + NN] No clear trend detected based on N/S nodes.")
         return None, info
 
     def analyze_timeframe(
@@ -621,14 +626,17 @@ class NDSSuperScalpBot:
         htf_candles: list[Candle] | None = None,
     ) -> ScalpSignal | None:
         if timeframe.upper() not in ("1MIN", "M1", self.cfg.scalp_timeframe.upper()):
+            logger.warning(f"[NDS 1M SCALP + NN] Unsupported timeframe '{timeframe}' for symbol {symbol}.")
             return None
         if not ltf_candles:
+            logger.warning(f"[NDS 1M SCALP + NN] No LTF candles provided for symbol {symbol}.")
             return None
 
         scan_n = compute_dynamic_scan_count(ltf_candles, self.cfg)
         active_candles = ltf_candles[-scan_n:]
         atr = compute_atr(active_candles)
         if atr <= 0:
+            logger.warning(f"[NDS 1M SCALP + NN] ATR is zero or negative for symbol {symbol}.")
             return None
 
         highs, lows, open_cycles = extract_nodes_and_open_cycles(active_candles)
@@ -650,6 +658,11 @@ class NDSSuperScalpBot:
             active_candles, all_nodes_sorted, self.hybrid_nn
         )
         fractal_p_metrics = compute_recursive_fractal_and_p_model(active_candles, base_timeframe_minutes=1.0)
+        logger.info(f"[NDS 1M SCALP + NN] {symbol} | Scan last {scan_n} candles for analysis.")
+        logger.info(f"[NDS 1M SCALP + NN] {symbol} | ATR={atr:.5f}, Hurst H={hurst_h:.3f}, Fractal D={fractal_d:.3f}, "
+                    f"NN MSE={nn_mse:.6f}, NN Error Norm={self.hybrid_nn.last_error_norm:.3f}, "
+                    f"NN Next Projection={nn_proj_next:.5f}, Continuity Gap={continuity_gap:.5f}, "
+                    f"Segment Slopes Count={len(segment_slopes)}")
 
         htf_bias: Direction | None = None
         seq_trend: Direction | None = None
@@ -662,7 +675,9 @@ class NDSSuperScalpBot:
                 htf_bias = seq_trend
             else:
                 htf_bias = Direction.LONG if htf_candles[-1].close >= htf_candles[-2].close else Direction.SHORT
+                logger.info(f"[NDS 1M SCALP + NN] {symbol} HTF bias inferred from last two closes: {htf_bias.value}")
 
+        
         entry_price = active_candles[-1].close
         active_open_cycles = [oc for oc in open_cycles if not oc.is_closed]
 
@@ -701,6 +716,7 @@ class NDSSuperScalpBot:
                 above_n1_n2 = max(n1.price, n2.price)
                 base_targets = [t for t in (above_n1_n2, flag_waist) if t > entry_price]
                 if not base_targets:
+                    logger.info(f"[NDS 1M SCALP + NN] {symbol} | No valid LONG targets above entry price {entry_price:.5f}.")
                     return None
                 base_tp = max(base_targets)
                 tp_price = (base_tp + nn_proj_next) / 2.0 if nn_proj_next > entry_price else base_tp
@@ -837,6 +853,7 @@ class NDSSuperScalpBot:
                         ],
                     )
 
+        logger.info(f"[NDS 1M SCALP + NN] {symbol} | No valid scalp signal generated for timeframe {timeframe}.")
         return None
 
     async def dispatch_signal(self, signal: ScalpSignal) -> None:

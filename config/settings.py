@@ -197,6 +197,11 @@ LOGGING = {
             'level': 'INFO',
             'propagate': False,
         },
+        'nds_bot': {
+            'handlers': ['console', 'file_errors'],
+            'level': 'INFO',  # یا 'DEBUG' برای دیدن جزئیات بیشتر در زمان عیب‌یابی
+            'propagate': False,
+        },
         # اگر فایل‌های خدمات یا اسکریپت‌ها خارج از bot_app هستند، کل سورس پروژه را پوشش می‌دهد
         '': {
             'handlers': ['console'],

@@ -34,7 +34,7 @@ def _get_nds_bot() -> NDSSuperScalpBot:
         cfg = NDSConfig(
             scalp_timeframe="1Min",
             trend_timeframe="30Min",
-            require_all_five_confirmations=False,
+            require_all_five_confirmations=True,
             enforce_rr_1_to_10=False,
             account_balance=float(os.getenv("NDS_ACCOUNT_BALANCE", "100.0")),
             risk_per_trade_pct=float(os.getenv("NDS_RISK_PER_TRADE_PCT", "0.01")),
@@ -64,32 +64,6 @@ def _load_candles_from_db(symbol: str, tf: str, limit: int) -> list[Candle]:
         )
         for r in rows
     ]
-
-
-def _load_df_from_db(symbol: str, tf: str, limit: int) -> pd.DataFrame:
-    qs = (
-        MarketCandle.objects.filter(symbol=symbol, timeframe=tf)
-        .order_by("-open_time")[:limit]
-    )
-    rows = list(qs)
-    if not rows:
-        return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
-    rows.reverse()
-    df = pd.DataFrame(
-        [
-            {
-                "time": r.open_time,
-                "open": float(r.open_price),
-                "high": float(r.high_price),
-                "low": float(r.low_price),
-                "close": float(r.close_price),
-                "volume": float(r.volume),
-            }
-            for r in rows
-        ]
-    )
-    df.set_index("time", inplace=True)
-    return df
 
 
 def _persist_and_notify_signal(
@@ -182,6 +156,7 @@ def run_market_ai_analysis_task(
 
         bar_key = f"{symbol}:{ltf}:{ltf_candle_objs[-1].timestamp.isoformat()}"
         if _LAST_PROCESSED_BAR.get(f"{symbol}:{ltf}") == bar_key:
+            logger.info("ℹ️ Already processed latest bar for %s [%s]; skipping.", symbol, ltf)
             return
         _LAST_PROCESSED_BAR[f"{symbol}:{ltf}"] = bar_key
 
@@ -193,7 +168,6 @@ def run_market_ai_analysis_task(
             htf_candles=htf_candle_objs or None,
         )
         if sig is None:
-            logger.info(f"ℹ️ No valid signal generated for {symbol} [{ltf}]")
             return
 
         log_entry = _persist_and_notify_signal(
