@@ -2171,11 +2171,13 @@
         </div>
     </div>
 
-    <!-- 🟢 نوتیفیکیشن شناور سیگنال -->
+    <!-- 🔔 اعلان شناور سیگنال جدید (گوشه پایین راست) -->
     <div id="signalToast" class="fixed bottom-5 right-5 z-[100] transform translate-y-20 opacity-0 transition-all duration-500 ease-out">
         <div id="toastCard" class="bg-[#050812] border border-[#00f3ff] rounded-xl p-4 shadow-[0_0_20px_rgba(0,243,255,0.3)] flex items-start gap-4 min-w-[350px] max-w-[440px] relative">
-            <button onclick="document.getElementById('signalToast').classList.add('translate-y-20', 'opacity-0'); document.getElementById('signalToast').classList.remove('translate-y-0', 'opacity-100');" class="absolute top-2 left-2 text-slate-500 hover:text-white transition-colors">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+            <button onclick="document.getElementById('signalToast').classList.add('translate-y-20', 'opacity-0'); document.getElementById('signalToast').classList.remove('translate-y-0', 'opacity-100');" class="absolute top-2 left-2 text-slate-500 hover:text-white transition-colors" aria-label="بستن اعلان">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                </svg>
             </button>
 
             <div id="toastIconBox" class="w-12 h-12 rounded-full flex items-center justify-center bg-cyan-900/50 text-cyan-400 shrink-0 mt-1">
@@ -2183,20 +2185,22 @@
                     <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path>
                 </svg>
             </div>
+
             <div class="flex-1 min-w-0">
                 <div class="flex items-center gap-2 pl-4">
                     <h4 id="toastTitle" class="text-sm font-bold text-white">سیگنال جدید!</h4>
                     <span id="toastStrategyBadge" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300">NDS</span>
                 </div>
-                <p id="toastDesc" class="text-xs text-slate-300 font-mono mt-1 pl-4">...</p>
-                <p id="toastSub" class="text-[11px] text-slate-400 font-mono mt-1 pl-4">...</p>
+                <p id="toastDesc" class="text-xs text-slate-300 font-mono mt-1 pl-4 truncate">...</p>
+                <p id="toastSetup" class="text-[11px] text-cyan-200/90 mt-1 pl-4 line-clamp-2 leading-relaxed">...</p>
+                <p id="toastSub" class="text-[11px] text-slate-400 font-mono mt-1 pl-4 truncate">...</p>
             </div>
         </div>
     </div>
 
     <!-- 🎯 ویجت شناور آخرین سیگنال (گوشه پایین چپ) -->
     <div id="latestSignalWidget" class="fixed bottom-5 left-5 z-[90] hidden transition-all duration-500 ease-out">
-        <div id="widgetCard" class="bg-[#050812]/95 backdrop-blur-md border border-cyan-500/40 rounded-2xl p-4 shadow-[0_0_25px_rgba(0,243,255,0.15)] flex items-start gap-4 min-w-[320px]">
+        <div id="widgetCard" class="bg-[#050812]/95 backdrop-blur-md border border-cyan-500/40 rounded-2xl p-4 shadow-[0_0_25px_rgba(0,243,255,0.15)] flex items-start gap-4 min-w-[320px] max-w-[390px]">
             <div id="widgetIcon" class="w-12 h-12 rounded-xl flex items-center justify-center bg-cyan-500/10 border border-cyan-500/30 shrink-0 mt-0.5">
                 <svg class="w-6 h-6 text-cyan-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path>
@@ -2213,9 +2217,11 @@
                 </div>
 
                 <div class="flex items-center justify-between gap-2">
-                    <span id="widgetStatus" class="text-[11px] font-mono text-slate-400">در حال دریافت...</span>
-                    <span id="widgetTime" class="text-[10px] font-mono text-slate-500">--:--</span>
+                    <span id="widgetStatus" class="text-[11px] font-mono text-slate-400 truncate">در حال دریافت...</span>
+                    <span id="widgetTime" class="text-[10px] font-mono text-slate-500 shrink-0">--:--</span>
                 </div>
+
+                <p id="widgetSetup" class="text-[11px] text-slate-300/90 mt-1.5 truncate" title="">ستاپ: -</p>
 
                 <div class="grid grid-cols-2 gap-x-3 gap-y-1 mt-2 pt-2 border-t border-slate-800/80 text-[10px] font-mono text-slate-300">
                     <span id="widgetEntry">ورود: -</span>
@@ -3181,6 +3187,39 @@
                 return sig.timeframe ? `★ NDS · ${sig.timeframe}` : "★ NDS";
             }
 
+            function getSetupSummary(sig) {
+                const feat = (sig && typeof sig.features === "object" && sig.features !== null) ? sig.features : {};
+
+                if (typeof sig.setup_explanation === "string" && sig.setup_explanation.trim()) {
+                    return sig.setup_explanation.trim();
+                }
+                if (typeof feat.setup_explanation === "string" && feat.setup_explanation.trim()) {
+                    return feat.setup_explanation.trim();
+                }
+                if (Array.isArray(sig.notes) && sig.notes.length > 0) {
+                    return String(sig.notes[0]).trim();
+                }
+                if (Array.isArray(feat.notes) && feat.notes.length > 0) {
+                    return String(feat.notes[0]).trim();
+                }
+
+                const conf = (feat.confirmations && typeof feat.confirmations === "object") ? feat.confirmations : {};
+                const parts = [];
+                if (sig.hook_type || feat.hook_type) {
+                    parts.push(`هوک ${sig.hook_type || feat.hook_type}`);
+                }
+                if (conf.sequencing_123) parts.push("1-2-3");
+                if (conf.flag_f) parts.push("پرچم F");
+                if (conf.symmetry) parts.push("تقارن");
+                if (conf.hhrr_p_trend) parts.push("2 هوک + P(t)");
+                if (conf.n1_n6_s1_s6_seq) parts.push("دنباله N1-N6/S1-S6");
+
+                if (parts.length > 0) {
+                    return `ستاپ: ${parts.join(" · ")}`;
+                }
+                return isScalpSignal(sig) ? "ستاپ اسکلپ NDS (کمر فلگ)" : "ستاپ تحلیلی NDS";
+            }
+
             function formatVolumeOrRisk(sig) {
                 const volNum = Number(sig.calculated_volume);
                 if (!Number.isNaN(volNum) && volNum > 0) {
@@ -3237,6 +3276,7 @@
                 const badge = document.getElementById("toastStrategyBadge");
                 const title = document.getElementById("toastTitle");
                 const desc = document.getElementById("toastDesc");
+                const setupEl = document.getElementById("toastSetup");
                 const sub = document.getElementById("toastSub");
 
                 const isBuy = signal.action === "BUY";
@@ -3257,6 +3297,7 @@
 
                 const tp1Text = (!isScalp && Number(signal.tp1) > 0) ? ` | TP1: ${fmtPrice(signal.tp1)}` : "";
                 desc.innerText = `ورود: ${fmtPrice(signal.entry_price)} | SL: ${fmtPrice(signal.stop_loss)}${tp1Text} | TP: ${fmtPrice(signal.take_profit)}`;
+                setupEl.innerText = getSetupSummary(signal);
                 sub.innerText = `${formatVolumeOrRisk(signal)} | ${fmtAi(signal.ai_prob, signal.ai_approved)}`;
 
                 toast.classList.remove("translate-y-20", "opacity-0");
@@ -3321,8 +3362,8 @@
 
                         widget.classList.remove("hidden");
                         widgetCard.className = isScalp
-                            ? "bg-[#050812]/95 backdrop-blur-md border border-amber-400/50 rounded-2xl p-4 shadow-[0_0_20px_rgba(251,191,36,0.15)] flex items-start gap-4 min-w-[320px]"
-                            : "bg-[#050812]/95 backdrop-blur-md border-2 border-cyan-400/60 rounded-2xl p-4 shadow-[0_0_28px_rgba(0,243,255,0.22)] flex items-start gap-4 min-w-[320px]";
+                            ? "bg-[#050812]/95 backdrop-blur-md border border-amber-400/50 rounded-2xl p-4 shadow-[0_0_20px_rgba(251,191,36,0.15)] flex items-start gap-4 min-w-[320px] max-w-[390px]"
+                            : "bg-[#050812]/95 backdrop-blur-md border-2 border-cyan-400/60 rounded-2xl p-4 shadow-[0_0_28px_rgba(0,243,255,0.22)] flex items-start gap-4 min-w-[320px] max-w-[390px]";
 
                         document.getElementById("widgetSymbol").innerText = sig.symbol;
 
@@ -3343,6 +3384,11 @@
                         const statusEl = document.getElementById("widgetStatus");
                         statusEl.innerText = sig.notification_text;
                         statusEl.className = `text-[11px] font-mono ${sig.notification_color}`;
+
+                        const setupText = getSetupSummary(sig);
+                        const widgetSetupEl = document.getElementById("widgetSetup");
+                        widgetSetupEl.innerText = setupText;
+                        widgetSetupEl.title = setupText;
 
                         document.getElementById("widgetEntry").innerText = `ورود: ${fmtPrice(sig.entry_price)}`;
                         document.getElementById("widgetSl").innerText = `حد ضرر: ${fmtPrice(sig.stop_loss)}`;

@@ -674,6 +674,33 @@ class NDSSuperScalpBot:
         logger.info("[NDS 1M SCALP + NN] No clear trend detected based on N/S nodes.")
         return None, info
 
+    @staticmethod
+    def detect_hhrr_trend_from_p_model(
+        candles: list[Candle],
+        highs: list[Node],
+        lows: list[Node],
+        fractal_p_metrics: dict[str, float],
+    ) -> tuple[Direction | None, float]:
+        """
+        تشخیص جهت روند/رالی بعدی از سناریوی دو هوک پشت سر هم (HHRR) و فرمول ترکیبی P(t) = H1 + H2 + T:
+        - H_i = 0.14 * H_{i,initial} + H_{i,initial}
+        - T = T/3 + T/3 + T/3
+        """
+        p_total = float(fractal_p_metrics.get("P_combined_model", 0.0))
+        if p_total <= 0.0 or len(candles) < 2:
+            return None, p_total
+
+        # بررسی وجود حداقل دو هوک/نود متوالی در کف‌ها یا سقف‌ها برای سناریوی دو هوک پشت سر هم
+        has_two_low_hooks = len(lows) >= 2 and lows[-1].x_coord > lows[-2].x_coord
+        has_two_high_hooks = len(highs) >= 2 and highs[-1].x_coord > highs[-2].x_coord
+
+        net_move = float(candles[-1].close - candles[0].close)
+        if has_two_low_hooks and net_move >= 0.0:
+            return Direction.LONG, p_total
+        if has_two_high_hooks and net_move < 0.0:
+            return Direction.SHORT, p_total
+        return None, p_total
+
     def analyze_timeframe(
         self,
         symbol: str,
@@ -715,24 +742,16 @@ class NDSSuperScalpBot:
             active_candles, all_nodes_sorted, self.hybrid_nn
         )
         fractal_p_metrics = compute_recursive_fractal_and_p_model(active_candles, base_timeframe_minutes=1.0)
-        logger.info(f"[NDS 1M SCALP + NN] {symbol} | Scan last {scan_n} candles for analysis.")
-        logger.info(f"[NDS 1M SCALP + NN] {symbol} | ATR={atr:.5f}, Hurst H={hurst_h:.3f}, Fractal D={fractal_d:.3f}, "
-                    f"NN MSE={nn_mse:.6f}, NN Error Norm={self.hybrid_nn.last_error_norm:.3f}, "
-                    f"NN Next Projection={nn_proj_next:.5f}, Continuity Gap={continuity_gap:.5f}, "
-                    f"Segment Slopes Count={len(segment_slopes)}")
-
+        
         htf_bias: Direction | None = None
         seq_trend: Direction | None = None
         seq_info: dict[str, float | str] = {"sequence_stage": "NONE", "expected_next": "NONE"}
+        seq_trend, seq_info = self.detect_n1_n6_s1_s6_trend(htf_candles)
+        hhrr_p_direction, p_model_value = self.detect_hhrr_trend_from_p_model(
+            active_candles, highs, lows, fractal_p_metrics
+        )
         if htf_candles and len(htf_candles) >= 2:
-            seq_trend, seq_info = self.detect_n1_n6_s1_s6_trend(htf_candles)
-            logger.info(f"[NDS 1M SCALP + NN] {symbol} HTF trend detection: {seq_trend.value if seq_trend else 'NONE'} | "
-                        f"Stage={seq_info['sequence_stage']}, Expected={seq_info['expected_next']}")
-            if seq_trend is not None:
-                htf_bias = seq_trend
-            else:
-                htf_bias = Direction.LONG if htf_candles[-1].close >= htf_candles[-2].close else Direction.SHORT
-                logger.info(f"[NDS 1M SCALP + NN] {symbol} HTF bias inferred from last two closes: {htf_bias.value}")
+            htf_bias = Direction.LONG if htf_candles[-1].close >= htf_candles[-2].close else Direction.SHORT
 
         
         entry_price = active_candles[-1].close
@@ -761,6 +780,8 @@ class NDSSuperScalpBot:
                     "symmetry": sym_ok,
                     "hook_864": near_864_approx or bool(active_open_cycles),
                     "hhrr_hook_context": len(lows) >= 2,
+                    "hhrr_p_trend": hhrr_p_direction == Direction.LONG,
+                    "n1_n6_s1_s6_seq": seq_trend == Direction.LONG,
                     "hybrid_nn_alignment": nn_aligned_long,
                     "piecewise_continuity": is_continuous,
                 }
@@ -773,9 +794,6 @@ class NDSSuperScalpBot:
 
                 above_n1_n2 = max(n1.price, n2.price)
                 base_targets = [t for t in (above_n1_n2, flag_waist) if t > entry_price]
-                if not base_targets:
-                    logger.info(f"[NDS 1M SCALP + NN] {symbol} | No valid LONG targets above entry price {entry_price:.5f}.")
-                    return None
                 
                 # تارگت ترجیحی اسکلپ لانگ: مستقیماً روی کمر فلگ (flag_waist)
                 if flag_ok and flag_waist > entry_price:
@@ -810,6 +828,11 @@ class NDSSuperScalpBot:
                         "segment_slopes_count": float(len(segment_slopes)),
                         "ns_sequence_n_count": float(len(highs[-6:])), # گره های N پیدا شده در 6 کندل اخیر
                         "ns_sequence_s_count": float(len(lows[-6:])), # گره های S پیدا شده در 6 کندل اخیر
+                        "hhrr_p_model_value": p_model_value,
+                        "hhrr_p_aligned": 1.0 if (
+                            (hhrr_p_direction == Direction.LONG)  # در SHORT معادل Direction.SHORT است
+                        ) else 0.0,
+                        "n1_n6_s1_s6_aligned": 1.0 if (seq_trend == Direction.LONG) else 0.0,
                     }
                     metrics.update(fractal_p_metrics)
                     return ScalpSignal(
@@ -833,7 +856,8 @@ class NDSSuperScalpBot:
                         timestamp=active_candles[-1].timestamp,
                         notes=[
                             f"Dynamic scan={scan_n}; LONG target above open 1-2 / flag waist refined by Hybrid LS+NN.",
-                            f"30Min HTF bias={htf_bias.value if htf_bias else 'N/A'}.",
+                            f"HHRR + P(t) scenario: dir={hhrr_p_direction.value if hhrr_p_direction else 'NONE'}, P={p_model_value:.5f}.",
+                            f"30Min HTF bias={htf_bias.value if htf_bias else 'N/A'} | N1-N6/S1-S6 stage={seq_info.get('sequence_stage', 'NONE')}, next={seq_info.get('expected_next', 'NONE')}.",
                         ],
                     )
 
@@ -872,6 +896,8 @@ class NDSSuperScalpBot:
                     "hook_864": near_864_approx or bool(active_open_cycles),
                     "hhrr_hook_context": len(highs) >= 2,
                     "hybrid_nn_alignment": nn_aligned_short,
+                    "hhrr_p_trend": hhrr_p_direction == Direction.SHORT,
+                    "n1_n6_s1_s6_seq": seq_trend == Direction.SHORT,
                     "piecewise_continuity": is_continuous,
                 }
                 core_count = sum(
@@ -914,6 +940,13 @@ class NDSSuperScalpBot:
                         "hybrid_nn_error_norm": self.hybrid_nn.last_error_norm,
                         "continuity_gap": continuity_gap,
                         "segment_slopes_count": float(len(segment_slopes)),
+                        "ns_sequence_n_count": float(len(highs[-6:])), # گره های N پیدا شده در 6 کندل اخیر
+                        "ns_sequence_s_count": float(len(lows[-6:])), # گره های S پیدا شده در 6 کندل اخیر
+                        "hhrr_p_model_value": p_model_value,
+                        "hhrr_p_aligned": 1.0 if (
+                            (hhrr_p_direction == Direction.SHORT)  # در SHORT معادل Direction.SHORT است
+                        ) else 0.0,
+                        "n1_n6_s1_s6_aligned": 1.0 if (seq_trend == Direction.SHORT) else 0.0,
                     }
                     metrics.update(fractal_p_metrics)
                     return ScalpSignal(
@@ -937,7 +970,8 @@ class NDSSuperScalpBot:
                         timestamp=active_candles[-1].timestamp,
                         notes=[
                             f"Dynamic scan={scan_n}; SHORT toward 86.4% + Z (poly+exp) + Hybrid LS+NN.",
-                            f"30Min HTF bias={htf_bias.value if htf_bias else 'N/A'}.",
+                            f"HHRR + P(t) scenario: dir={hhrr_p_direction.value if hhrr_p_direction else 'NONE'}, P={p_model_value:.5f}.",
+                            f"30Min HTF bias={htf_bias.value if htf_bias else 'N/A'} | N1-N6/S1-S6 stage={seq_info.get('sequence_stage', 'NONE')}, next={seq_info.get('expected_next', 'NONE')}.",
                         ],
                     )
 

@@ -170,11 +170,11 @@ def run_market_ai_analysis_task(
             ltf_candles=ltf_candle_objs,
             htf_candles=htf_candle_objs or None,
         )
+        # ذخیره وضعیت مدل ترکیبی حتی وقتی سیگنالی صادر نشود (چون train_step داخل analyze_timeframe اجرا شده است)
+        bot.hybrid_nn.save_state(_MODEL_PATH)
+        
         if sig is None:
             return
-
-        # Save the state of the hybrid neural network after analysis
-        bot.hybrid_nn.save_state(_MODEL_PATH)
 
         log_entry = _persist_and_notify_signal(
             symbol=symbol,
