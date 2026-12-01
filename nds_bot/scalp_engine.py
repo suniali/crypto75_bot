@@ -559,7 +559,7 @@ def extract_nodes_and_open_cycles(candles: list[Candle]) -> tuple[list[Node], li
                     start_node=last_low,
                     extreme_node=last_high,
                     target_864=t864,
-                    is_closed=has_123_high_completed and near_864,
+                    is_closed=has_123_high_completed,
                 )
             )
         elif last_low.x_coord > last_high.x_coord and last_low.price < last_high.price:
@@ -571,7 +571,7 @@ def extract_nodes_and_open_cycles(candles: list[Candle]) -> tuple[list[Node], li
                     start_node=last_high,
                     extreme_node=last_low,
                     target_864=t864,
-                    is_closed=has_123_low_completed and near_864,
+                    is_closed=has_123_low_completed,
                 )
             )
 
