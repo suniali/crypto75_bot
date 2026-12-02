@@ -74,9 +74,10 @@ class DVAARRiskEngine:
         recovery_horizon_trades: int | None = None,
     ) -> float:
         stop_dist = abs(entry - stop_loss)
-        if stop_dist <= 0 or self.cfg.point_value_per_lot <= 0 or self.cfg.account_balance <= 0:
+        min_valid_stop = max(abs(entry) * 1e-4, 1e-5)
+        if stop_dist < min_valid_stop or self.cfg.point_value_per_lot <= 0 or self.cfg.account_balance <= 0:
             return 0.0
-
+        
         cur_dd = self.cfg.current_drawdown_pct if current_drawdown_pct is None else current_drawdown_pct
         max_dd = self.cfg.max_drawdown_pct if max_drawdown_pct is None else max_drawdown_pct
         rec_loss = self.cfg.loss_to_recover if loss_to_recover is None else loss_to_recover

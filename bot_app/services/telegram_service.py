@@ -109,109 +109,171 @@ def _fmt_bool_badge(val: bool | None) -> str:
     return "➖"
 
 
-def build_super_scalp_message(signal_data: dict) -> str:
-    """متن HTML اختصاصی سیگنال Super-Scalping برای تلگرام (چک‌لیست ۵گانه + کمر فلگ + AI مشورتی)."""
-    f = signal_data.get("features") or {}
-    chk = f.get("checklist") or {}
+def _resolve_ai_confidence_pct(signal_data: dict, f: dict, mm: dict) -> float | None:
+    """استخراج درصد کانفیدنس هوش مصنوعی (0 تا 100) از کلیدهای ممکن."""
+    raw_conf = None
+    for src in (signal_data, f, mm):
+        for key in ("ai_confidence", "confidence", "ai_conf", "ai_prob", "probability"):
+            if src.get(key) is not None:
+                raw_conf = src.get(key)
+                break
+        if raw_conf is not None:
+            break
 
-    symbol = html.escape(str(signal_data.get("symbol") or f.get("symbol") or "XAUUSD_l"))
-    side_raw = str(signal_data.get("action") or signal_data.get("side") or f.get("side") or "").upper()
+    if raw_conf is None:
+        return None
+
+    try:
+        val = float(raw_conf)
+        # اگر عدد بین 0 تا 1 باشد به درصد تبدیل می‌شود (مثلاً 0.84 -> 84.0)
+        return val * 100.0 if 0.0 <= val <= 1.0 else val
+    except (TypeError, ValueError):
+        return None
+
+
+def build_super_scalp_message(signal_data: dict) -> str:
+    """قالب کاربرپسند، خوانا و منظم سیگنال Super-Scalp NDS همراه با کانفیدنس AI."""
+    f = signal_data.get("features") or {}
+    conf = f.get("confirmations") or {}
+    chk = f.get("checklist") or {}
+    mm = f.get("math_metrics") or {}
+    dva = f.get("dva_risk") or {}
+
+    symbol = html.escape(str(signal_data.get("symbol") or f.get("symbol") or ""))
+    side_raw = str(
+        signal_data.get("action")
+        or f.get("side")
+        or f.get("nds_direction")
+        or ""
+    ).upper()
     if side_raw in ("BUY", "LONG", "1", "+1"):
-        side_label = "🟢 خرید اسکالپ (BUY)"
+        side_label = "🟢 خرید (BUY)"
     elif side_raw in ("SELL", "SHORT", "-1"):
-        side_label = "🔴 فروش اسکالپ (SELL)"
+        side_label = "🔴 فروش (SELL)"
     else:
         side_label = html.escape(side_raw or "N/A")
 
     timeframe = html.escape(str(signal_data.get("timeframe") or f.get("timeframe") or "M1"))
     htf = html.escape(str(f.get("htf") or "M30"))
 
-    entry = _fmt_price(signal_data.get("entry_price") or f.get("entry_price") or f.get("entry"))
-    sl = _fmt_price(signal_data.get("stop_loss") or f.get("stop_loss") or f.get("sl"))
-    tp = _fmt_price(signal_data.get("take_profit") or f.get("take_profit") or f.get("tp"))
-    waist = _fmt_price(f.get("waist_price"))
-    lvl_864 = _fmt_price(f.get("level_864"))
+    raw_entry = f.get("entry_price") if f.get("entry_price") is not None else f.get("entry")
+    raw_sl = f.get("stop_loss") if f.get("stop_loss") is not None else f.get("sl")
+    raw_tp = (
+        f.get("take_profit")
+        if f.get("take_profit") is not None
+        else (f.get("tp_z") if f.get("tp_z") is not None else f.get("tp"))
+    )
+
+    if raw_entry is None or raw_sl is None:
+        raise ValueError("سیگنال Super-Scalp فاقد Entry یا SL معتبر است و نباید ارسال شود.")
+
+    entry = _fmt_price(raw_entry)
+    sl = _fmt_price(raw_sl)
+    tp = _fmt_price(raw_tp)
     rr = _fmt_price(f.get("rr"))
 
-    m30_aligned = bool(f.get("m30_aligned", False))
-    m30_line = (
-        f"🧭 <b>هم‌راستایی روند ({htf}):</b> ✅ هم‌جهت (اعتبار بالاتر)"
-        if m30_aligned
-        else f"🧭 <b>هم‌راستایی روند ({htf}):</b> ℹ️ مستقل از روند {htf}"
+    waist_val = mm.get("flag_waist") if mm.get("flag_waist") is not None else f.get("waist_price")
+    lvl_864_val = mm.get("level_864") if mm.get("level_864") is not None else f.get("level_864")
+    waist = _fmt_price(waist_val)
+    lvl_864 = _fmt_price(lvl_864_val)
+
+    m30_aligned = bool(conf.get("m30_trend") or conf.get("m30_aligned") or f.get("m30_aligned", False))
+    m30_txt = f"هم‌جهت با {htf}" if m30_aligned else f"مستقل از {htf}"
+
+    flag_ok = chk.get("flag") if chk.get("flag") is not None else conf.get("flag_f")
+    seq_ok = chk.get("sequencing") if chk.get("sequencing") is not None else conf.get("sequencing")
+    fib_ok = chk.get("fib_864") if chk.get("fib_864") is not None else conf.get("fib_864")
+    sym_ok = chk.get("symmetry") if chk.get("symmetry") is not None else conf.get("symmetry")
+    hhrr_ok = (
+        chk.get("hhrr")
+        if chk.get("hhrr") is not None
+        else (conf.get("hhrr_p_trend") if conf.get("hhrr_p_trend") is not None else conf.get("hhrr"))
     )
 
-    score = f.get("checklist_score", sum(1 for v in chk.values() if v))
+    items = [flag_ok, seq_ok, fib_ok, sym_ok, hhrr_ok]
+    score = sum(1 for v in items if v is True)
     checklist_line = (
-        f"📋 <b>چک‌لیست اسکالپ ({html.escape(str(score))}/5):</b> "
-        f"Flag {_fmt_bool_badge(chk.get('flag'))} | "
-        f"Seq {_fmt_bool_badge(chk.get('sequencing'))} | "
-        f"86.4% {_fmt_bool_badge(chk.get('fib_864'))} | "
-        f"Sym {_fmt_bool_badge(chk.get('symmetry'))} | "
-        f"HHRR {_fmt_bool_badge(chk.get('hhrr'))}"
+        f"چک‌لیست ({score}/5): "
+        f"Flag {_fmt_bool_badge(flag_ok)} · "
+        f"Seq {_fmt_bool_badge(seq_ok)} · "
+        f"86.4% {_fmt_bool_badge(fib_ok)} · "
+        f"Sym {_fmt_bool_badge(sym_ok)} · "
+        f"HHRR {_fmt_bool_badge(hhrr_ok)}"
     )
 
-    atr_str = _fmt_price(f.get("atr"))
-    garch_raw = f.get("garch_vol")
-    try:
-        garch_str = f"{float(garch_raw):.6f}" if garch_raw is not None else "-"
-    except (TypeError, ValueError):
-        garch_str = html.escape(str(garch_raw))
+    atr_val = mm.get("atr") if mm.get("atr") is not None else f.get("atr")
+    atr_str = _fmt_price(atr_val)
 
-    sym_err = f.get("symmetry_error")
+    sym_err = mm.get("symmetry_error") if mm.get("symmetry_error") is not None else f.get("symmetry_error")
     try:
         sym_str = f"{float(sym_err):.2%}" if sym_err is not None else "-"
     except (TypeError, ValueError):
         sym_str = html.escape(str(sym_err))
 
-    ai_prob = signal_data.get("ai_prob") if signal_data.get("ai_prob") is not None else f.get("ai_prob")
-    ai_thr = signal_data.get("ai_threshold") if signal_data.get("ai_threshold") is not None else f.get("ai_threshold")
-    ai_approved = signal_data.get("ai_approved") if signal_data.get("ai_approved") is not None else f.get("ai_approved")
+    ai_approved = (
+        signal_data.get("ai_approved")
+        if signal_data.get("ai_approved") is not None
+        else (f.get("ai_approved") if f.get("ai_approved") is not None else mm.get("ai_approved"))
+    )
+    conf_pct = _resolve_ai_confidence_pct(signal_data, f, mm)
+    nn_steps = f.get("nn_trained_steps")
 
-    try:
-        prob_val = float(ai_prob)
-        if ai_approved is None and ai_thr is not None:
-            ai_approved = prob_val >= float(ai_thr)
-        if ai_approved is True:
-            verdict_text = "✅ تایید AI"
-        elif ai_approved is False:
-            verdict_text = "⚠️ رد AI (مشورتی)"
-        else:
-            verdict_text = "ℹ️ مشورتی"
-        thr_part = f" | حد: {float(ai_thr):.0%}" if ai_thr is not None else ""
-        ai_line = f"🤖 <b>نظر AI:</b> {verdict_text} (<code>{prob_val:.1%}{thr_part}</code>)"
-    except (TypeError, ValueError):
-        ai_line = "🤖 <b>نظر AI:</b> <code>مشورتی (بدون مدل فعال)</code>"
+    if ai_approved is True:
+        status_txt = "تایید"
+    elif ai_approved is False:
+        status_txt = "رد"
+    elif nn_steps is not None and int(nn_steps) > 0:
+        status_txt = "فعال"
+    else:
+        status_txt = "مشورتی"
 
-    risk_pct = f.get("risk_percentage", 0.5)
-    volume = _fmt_price(signal_data.get("calculated_volume") or f.get("calculated_volume"), default="0")
-    risk_usd = _fmt_price(signal_data.get("risk_amount_usd") or f.get("risk_amount_usd"), default="0")
+    if conf_pct is not None:
+        ai_txt = f"AI: {status_txt} | کانفیدنس {conf_pct:.1f}%"
+    else:
+        ai_txt = f"AI: {status_txt} | کانفیدنس -"
+
+    vol_raw = (
+        signal_data.get("calculated_volume")
+        if signal_data.get("calculated_volume") is not None
+        else (f.get("calculated_volume") if f.get("calculated_volume") is not None else dva.get("lot_size"))
+    )
+    volume = _fmt_price(vol_raw, default="0")
+
+    risk_usd_raw = (
+        signal_data.get("risk_amount_usd")
+        if signal_data.get("risk_amount_usd") is not None
+        else (f.get("risk_amount_usd") if f.get("risk_amount_usd") is not None else mm.get("risk_amount_usd"))
+    )
+    risk_usd = _fmt_price(risk_usd_raw, default="0")
+
+    risk_pct_raw = f.get("risk_percentage") if f.get("risk_percentage") is not None else mm.get("risk_percentage")
+    risk_txt = (
+        f"ریسک: <code>{html.escape(str(risk_pct_raw))}%</code> (<code>{risk_usd}</code>$)"
+        if risk_pct_raw is not None
+        else f"ریسک: <code>{risk_usd}</code>$"
+    )
+
     log_id = html.escape(str(signal_data.get("log_id") or signal_data.get("id") or "N/A"))
 
-    lines = [
-        f"⚡ <b>سیگنال Super-Scalp NDS — {symbol}</b> | {side_label}",
-        f"⏱ <b>تایم‌فریم:</b> <code>{timeframe}</code> | {m30_line}",
+    return "\n".join([
+        f"<b>{symbol}</b> • {side_label} • <code>{timeframe}</code> ({m30_txt})",
+        "────────────────────",
+        f"ورود: <code>{entry}</code>  |  حد ضرر: <code>{sl}</code>  |  حد سود: <code>{tp}</code>",
+        f"نسبت سود به ضرر (R:R): <code>{rr}</code>  |  کمر فلگ: <code>{waist}</code>  |  تراز 86.4%: <code>{lvl_864}</code>",
+        "────────────────────",
         checklist_line,
-        "",
-        "🎯 <b>سطوح معاملاتی (Heikin Ashi -> OHLC):</b>",
-        f"• ورود (Entry): <code>{entry}</code>",
-        f"• حد ضرر (SL پشت فلگ): <code>{sl}</code>",
-        f"• حد سود (TP کمر فلگ / نقاط ۱و۲ باز): <code>{tp}</code> (R:R = <code>{rr}</code>)",
-        f"• مرجع کمر فلگ: <code>{waist}</code> | تراز 86.4%: <code>{lvl_864}</code>",
-        "",
-        "📐 <b>نوسان و تقارن:</b>",
-        f"• ATR: <code>{atr_str}</code> | GARCH: <code>{garch_str}</code> | خطای تقارن: <code>{sym_str}</code>",
-        ai_line,
-        "",
-        f"📊 <b>حجم (ریسک {html.escape(str(risk_pct))}%):</b> <code>{volume}</code> لوت | 💵 <b>ریسک:</b> <code>{risk_usd}</code>$",
-        f"🔖 <i>شناسه لاگ: #{log_id}</i>",
-    ]
-    return "\n".join(lines)
-
+        f"نوسان (ATR): <code>{atr_str}</code>  |  خطای تقارن: <code>{sym_str}</code>",
+        f"🤖 <code>{html.escape(ai_txt)}</code>",
+        f"حجم: <code>{volume}</code> لوت  |  {risk_txt}  |  <code>#{log_id}</code>",
+    ])
 
 def try_send_super_scalp_signal(signal_data: dict) -> tuple:
     """ارسال سیگنال Super-Scalp به تلگرام با همان موتور Retry و کیبورد اصلی."""
     try:
         message = build_super_scalp_message(signal_data)
         return asyncio.run(_try_send_async(message, reply_markup=MAIN_KEYBOARD))
+    except ValueError as ve:
+        logger.warning("Skipped incomplete Super-Scalp signal: %s", ve)
+        return False, None, str(ve)
     except Exception as e:
         return False, None, f"asyncio wrapper error: {e}"
