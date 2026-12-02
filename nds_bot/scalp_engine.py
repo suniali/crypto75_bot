@@ -528,14 +528,50 @@ class KalmanLegEstimator:
 
 
 def extract_nodes_and_open_cycles(candles: list[Candle]) -> tuple[list[Node], list[Node], list[OpenCycleMarker]]:
-    """استخراج نودها با مختصات کارتزین (x=اندیس زمان، y=قیمت اکسترمم) و سایکل‌های باز."""
+    """
+    استخراج نودهای سقف و کف از اکسترمم کندل‌ها (با ادغام دابل‌تاپ/دابل‌باتم هم‌سطح به‌عنوان یک گره)
+    و استخراج سایکل‌های باز بر اساس اولویت تکمیل توالی 1-2-3 و تراز مرجع تقریبی 86.4%.
+    """
     highs: list[Node] = []
     lows: list[Node] = []
-    for i, c in enumerate(candles):
-        prev_h = candles[i - 1].high if i > 0 else c.high
-        next_h = candles[i + 1].high if i + 1 < len(candles) else c.high
-        if c.high >= prev_h and c.high >= next_h:
-            if not highs or not math.isclose(c.high, highs[-1].price, rel_tol=1e-6):
+    n_candles = len(candles)
+    if n_candles == 0:
+        return highs, lows, []
+
+    def _is_same_level(p1: float, p2: float) -> bool:
+        denom = max(abs(p1), abs(p2), 1e-9)
+        return abs(p1 - p2) / denom <= 1e-5
+
+    for i in range(1, n_candles - 1):
+        c = candles[i]
+        prev_c = candles[i - 1]
+        next_c = candles[i + 1]
+
+        # سقف اکسترمم: بدون توجه به بدنه کندل و با ادغام سقف‌های دوتایی هم‌سطح در یک گره
+        if c.high > prev_c.high and c.high >= next_c.high:
+            if not highs:
+                highs.append(
+                    Node(
+                        index=1,
+                        price=c.high,
+                        timestamp=c.timestamp,
+                        kind="HIGH",
+                        x_coord=float(i),
+                        y_coord=float(c.high),
+                    )
+                )
+            elif _is_same_level(c.high, highs[-1].price):
+                # سقف دوتایی هم‌سطح: یک گره واحد با حفظ بالاترین اکسترمم
+                if c.high > highs[-1].price:
+                    highs[-1] = Node(
+                        index=highs[-1].index,
+                        price=c.high,
+                        timestamp=c.timestamp,
+                        kind="HIGH",
+                        x_coord=float(i),
+                        y_coord=float(c.high),
+                    )
+            else:
                 highs.append(
                     Node(
                         index=len(highs) + 1,
@@ -547,10 +583,31 @@ def extract_nodes_and_open_cycles(candles: list[Candle]) -> tuple[list[Node], li
                     )
                 )
 
-        prev_l = candles[i - 1].low if i > 0 else c.low
-        next_l = candles[i + 1].low if i + 1 < len(candles) else c.low
-        if c.low <= prev_l and c.low <= next_l:
-            if not lows or not math.isclose(c.low, lows[-1].price, rel_tol=1e-6):
+        # کف اکسترمم: بدون توجه به بدنه کندل و با ادغام کف‌های دوتایی هم‌سطح در یک گره
+        if c.low < prev_c.low and c.low <= next_c.low:
+            if not lows:
+                lows.append(
+                    Node(
+                        index=1,
+                        price=c.low,
+                        timestamp=c.timestamp,
+                        kind="LOW",
+                        x_coord=float(i),
+                        y_coord=float(c.low),
+                    )
+                )
+            elif _is_same_level(c.low, lows[-1].price):
+                # کف دوتایی هم‌سطح: یک گره واحد با حفظ پایین‌ترین اکسترمم
+                if c.low < lows[-1].price:
+                    lows[-1] = Node(
+                        index=lows[-1].index,
+                        price=c.low,
+                        timestamp=c.timestamp,
+                        kind="LOW",
+                        x_coord=float(i),
+                        y_coord=float(c.low),
+                    )
+            else:
                 lows.append(
                     Node(
                         index=len(lows) + 1,
@@ -562,7 +619,6 @@ def extract_nodes_and_open_cycles(candles: list[Candle]) -> tuple[list[Node], li
                     )
                 )
 
-    # بررسی تکمیل سکانس 1-2-3 در محور کارتزین (x_coord)
     has_123_high_completed = (
         len(highs) >= 3
         and highs[-1].price > highs[-2].price > highs[-3].price
@@ -571,40 +627,61 @@ def extract_nodes_and_open_cycles(candles: list[Candle]) -> tuple[list[Node], li
         len(lows) >= 3
         and lows[-1].price < lows[-2].price < lows[-3].price
     )
-    last_close = candles[-1].close
-    tol = 0.02  # UNSPECIFIED_IN_SKILLS: تلرانس تقریبی حوالی سطح 86.4% در مهارت‌ها عددی نشده است.
+
     open_cycles: list[OpenCycleMarker] = []
 
-    if lows and highs:
-        last_low = lows[-1]
-        last_high = highs[-1]
-        if last_high.x_coord >= last_low.x_coord and last_high.price > last_low.price:
-            t864 = project_864_retracement(last_low.price, last_high.price, CyclePolarity.POSITIVE)
-            near_864 = abs(last_close - t864) / max(t864, 1e-9) <= tol
-            open_cycles.append(
-                OpenCycleMarker(
-                    polarity=CyclePolarity.POSITIVE,
-                    start_node=last_low,
-                    extreme_node=last_high,
-                    target_864=t864,
-                    is_closed=has_123_high_completed,
+    # ثبت سایکل‌ها و هوک‌های باز از زنجیره کف‌ها و سقف‌ها (اولویت با سکانس 1-2-3 و تقارن؛ 86.4% مرجع تقریبی)
+    if lows:
+        start_idx = max(0, len(lows) - 3)
+        for idx in range(start_idx, len(lows) - 1):
+            n_start = lows[idx]
+            n_next = lows[idx + 1]
+            if n_next.x_coord > n_start.x_coord:
+                t864 = project_864_retracement(n_start.price, n_next.price, CyclePolarity.POSITIVE)
+                is_closed = has_123_low_completed if n_next.price < n_start.price else has_123_high_completed
+                open_cycles.append(
+                    OpenCycleMarker(
+                        polarity=CyclePolarity.POSITIVE,
+                        start_node=n_start,
+                        extreme_node=n_next,
+                        target_864=t864,
+                        is_closed=is_closed,
+                    )
                 )
-            )
-        elif last_low.x_coord > last_high.x_coord and last_low.price < last_high.price:
-            t864 = project_864_retracement(last_high.price, last_low.price, CyclePolarity.NEGATIVE)
-            near_864 = abs(last_close - t864) / max(t864, 1e-9) <= tol
-            open_cycles.append(
-                OpenCycleMarker(
-                    polarity=CyclePolarity.NEGATIVE,
-                    start_node=last_high,
-                    extreme_node=last_low,
-                    target_864=t864,
-                    is_closed=has_123_low_completed,
+
+    if highs:
+        start_idx = max(0, len(highs) - 3)
+        for idx in range(start_idx, len(highs) - 1):
+            n_start = highs[idx]
+            n_next = highs[idx + 1]
+            if n_next.x_coord > n_start.x_coord:
+                t864 = project_864_retracement(n_start.price, n_next.price, CyclePolarity.NEGATIVE)
+                is_closed = has_123_high_completed if n_next.price > n_start.price else has_123_low_completed
+                open_cycles.append(
+                    OpenCycleMarker(
+                        polarity=CyclePolarity.NEGATIVE,
+                        start_node=n_start,
+                        extreme_node=n_next,
+                        target_864=t864,
+                        is_closed=is_closed,
+                    )
                 )
-            )
 
     return highs, lows, open_cycles
 
+
+def extract_htf_trend_context(
+    htf_candles: list[Candle] | None,
+    ) -> tuple[list[Node], list[Node], list[OpenCycleMarker], Direction | None]:
+    """استخراج گره‌ها، سایکل‌های باز و جهت روند تایم‌فریم بالاتر (مانند 30Min) به‌صورت مستقل از تایم ورود."""
+    if not htf_candles or len(htf_candles) < 2:
+        return [], [], [], None
+
+    htf_highs, htf_lows, htf_open_cycles = (htf_candles)
+    htf_bias: Direction | None = (
+        Direction.LONG if htf_candles[-1].close >= htf_candles[-2].close else Direction.SHORT
+    )
+    return htf_highs, htf_lows, htf_open_cycles, htf_bias
 
 def detect_flag_and_waist(
     candles: list[Candle],
@@ -754,6 +831,9 @@ class NDSSuperScalpBot:
         hhrr_p_direction: Direction | None,
         p_model_value: float,
         scan_n: int,
+        htf_highs: list[Node],
+        htf_lows: list[Node],
+        htf_open_cycles: list[OpenCycleMarker],
     ) -> ScalpSignal | None:
         # ستاپ LONG: تارگت بالای نود 1 و 2 باز یا کمر فلگ + ترکیب با مدل ترکیبی عصبی
         if len(lows) >= 3 and (htf_bias == Direction.LONG or seq_trend == Direction.LONG or hhrr_p_direction == Direction.LONG):
@@ -842,6 +922,9 @@ class NDSSuperScalpBot:
                             (hhrr_p_direction == Direction.LONG)  # در SHORT معادل Direction.SHORT است
                         ) else 0.0,
                         "n1_n6_s1_s6_aligned": 1.0 if (seq_trend == Direction.LONG) else 0.0,
+                        "htf_high_nodes_count": float(len(htf_highs)),
+                        "htf_low_nodes_count": float(len(htf_lows)),
+                        "htf_open_cycles_count": float(len(htf_open_cycles)),
                     }
                     metrics.update(fractal_p_metrics)
                     return ScalpSignal(
@@ -867,6 +950,7 @@ class NDSSuperScalpBot:
                             f"Dynamic scan={scan_n}; LONG target above open 1-2 / flag waist refined by Hybrid LS+NN.",
                             f"HHRR + P(t) scenario: dir={hhrr_p_direction.value if hhrr_p_direction else 'NONE'}, P={p_model_value:.5f}.",
                             f"30Min HTF bias={htf_bias.value if htf_bias else 'N/A'} | N1-N6/S1-S6 stage={seq_info.get('sequence_stage', 'NONE')}, next={seq_info.get('expected_next', 'NONE')}.",
+                            f"HTF nodes: highs={len(htf_highs)}, lows={len(htf_lows)}, open_cycles={len(htf_open_cycles)}.",
                         ],
                     )
                 
@@ -899,6 +983,9 @@ class NDSSuperScalpBot:
         hhrr_p_direction: Direction | None,
         p_model_value: float,
         scan_n: int,
+        htf_highs: list[Node],
+        htf_lows: list[Node],
+        htf_open_cycles: list[OpenCycleMarker],
     ) -> ScalpSignal | None:
         # ستاپ SHORT: بستن سایکل مثبت باز + ترکیب نقطه بازگشت Z (چندجمله‌ای+نمایی) و 86.4% و مدل ترکیبی عصبی
         if len(highs) >= 3 and ((htf_bias is None or htf_bias == Direction.SHORT) or (seq_trend is None or seq_trend == Direction.SHORT) or (hhrr_p_direction is None or hhrr_p_direction == Direction.SHORT)):
@@ -990,6 +1077,9 @@ class NDSSuperScalpBot:
                             (hhrr_p_direction == Direction.SHORT)  # در SHORT معادل Direction.SHORT است
                         ) else 0.0,
                         "n1_n6_s1_s6_aligned": 1.0 if (seq_trend == Direction.SHORT) else 0.0,
+                        "htf_high_nodes_count": float(len(htf_highs)),
+                        "htf_low_nodes_count": float(len(htf_lows)),
+                        "htf_open_cycles_count": float(len(htf_open_cycles)),
                     }
                     metrics.update(fractal_p_metrics)
                     return ScalpSignal(
@@ -1015,6 +1105,7 @@ class NDSSuperScalpBot:
                             f"Dynamic scan={scan_n}; SHORT toward 86.4% + Z (poly+exp) + Hybrid LS+NN.",
                             f"HHRR + P(t) scenario: dir={hhrr_p_direction.value if hhrr_p_direction else 'NONE'}, P={p_model_value:.5f}.",
                             f"30Min HTF bias={htf_bias.value if htf_bias else 'N/A'} | N1-N6/S1-S6 stage={seq_info.get('sequence_stage', 'NONE')}, next={seq_info.get('expected_next', 'NONE')}.",
+                            f"HTF nodes: highs={len(htf_highs)}, lows={len(htf_lows)}, open_cycles={len(htf_open_cycles)}.",
                         ],
                     )
         return None
@@ -1064,6 +1155,7 @@ class NDSSuperScalpBot:
         htf_bias: Direction | None = None
         seq_trend: Direction | None = None
         seq_info: dict[str, float | str] = {"sequence_stage": "NONE", "expected_next": "NONE"}
+        htf_highs, htf_lows, htf_open_cycles, htf_bias = extract_htf_trend_context(htf_candles)
         seq_trend, seq_info = self.detect_n1_n6_s1_s6_trend(htf_candles)
         hhrr_p_direction, p_model_value = self.detect_hhrr_trend_from_p_model(
             active_candles, highs, lows, fractal_p_metrics
@@ -1100,6 +1192,9 @@ class NDSSuperScalpBot:
             hhrr_p_direction=hhrr_p_direction,
             p_model_value=p_model_value,
             scan_n=scan_n,
+            htf_highs=htf_highs,
+            htf_lows=htf_lows,
+            htf_open_cycles=htf_open_cycles,
         )
 
         signals: list[ScalpSignal] = []
