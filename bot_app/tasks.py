@@ -38,6 +38,10 @@ def _get_nds_bot(model_path: str) -> NDSSuperScalpBot:
             account_balance=float(os.getenv("NDS_ACCOUNT_BALANCE", "100.0")),
             risk_per_trade_pct=float(os.getenv("NDS_RISK_PER_TRADE_PCT", "0.01")),
             point_value_per_lot=float(os.getenv("NDS_POINT_VALUE_PER_LOT", "1.0")),
+            current_drawdown_pct=float(os.getenv("NDS_CURRENT_DRAWDOWN_PCT", "0.0")),
+            max_drawdown_pct=float(os.getenv("NDS_MAX_DRAWDOWN_PCT", "0.10")),
+            loss_to_recover=float(os.getenv("NDS_LOSS_TO_RECOVER", "0.0")),
+            recovery_horizon_trades=int(os.getenv("NDS_RECOVERY_HORIZON_TRADES", "5")),
         )
         _BOT_INSTANCE = NDSSuperScalpBot(cfg=cfg, sinks=[])
         if _BOT_INSTANCE.hybrid_nn.load_state(model_path):
@@ -103,6 +107,14 @@ def _persist_and_notify_signal(
             "ltf_candles_used": ltf_count,
             "htf_candles_used": htf_count,
             "analysis_log": sig.notes,
+            "dva_risk": {
+                "lot_size": sig.lot_size,
+                "current_drawdown_pct": sig.math_metrics.get("dva_current_drawdown_pct", 0.0),
+                "max_drawdown_pct": sig.math_metrics.get("dva_max_drawdown_pct", 0.10),
+                "loss_to_recover": sig.math_metrics.get("dva_loss_to_recover", 0.0),
+                "recovery_horizon_trades": sig.math_metrics.get("dva_recovery_horizon", 5.0),
+                "circuit_breaker_active": bool(sig.math_metrics.get("dva_circuit_breaker_active", 0.0)),
+            },
         }
 
         log_entry = TradeDecisionLog.objects.create(

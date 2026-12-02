@@ -83,6 +83,13 @@ class NDSConfig:
     risk_per_trade_pct: float = 0.01
     point_value_per_lot: float = 1.0
 
+    # پارامترهای مدیریت ریسک DVA-AR
+    current_drawdown_pct: float = 0.0
+    max_drawdown_pct: float = 0.10
+    loss_to_recover: float = 0.0
+    recovery_horizon_trades: int = 5
+    tail_risk_atr_mult: float = 0.15
+
 
 @dataclass
 class ScalpSignal:
@@ -726,12 +733,69 @@ class NDSSuperScalpBot:
             learning_rate=cfg.nn_learning_rate,
         )
 
-    def _calc_position_size(self, entry: float, stop_loss: float) -> float:
+    def _calc_dva_position_size(
+        self,
+        entry: float,
+        stop_loss: float,
+        take_profit: float | None = None,
+        atr: float = 0.0,
+        current_drawdown_pct: float | None = None,
+        max_drawdown_pct: float | None = None,
+        loss_to_recover: float | None = None,
+        recovery_horizon_trades: int | None = None,
+    ) -> float:
         stop_dist = abs(entry - stop_loss)
-        if stop_dist <= 0 or self.cfg.point_value_per_lot <= 0:
+        if stop_dist <= 0 or self.cfg.point_value_per_lot <= 0 or self.cfg.account_balance <= 0:
             return 0.0
-        lot = (self.cfg.account_balance * self.cfg.risk_per_trade_pct) / (stop_dist * self.cfg.point_value_per_lot)
-        return round(lot, 2)
+
+        cur_dd = self.cfg.current_drawdown_pct if current_drawdown_pct is None else current_drawdown_pct
+        max_dd = self.cfg.max_drawdown_pct if max_drawdown_pct is None else max_drawdown_pct
+        rec_loss = self.cfg.loss_to_recover if loss_to_recover is None else loss_to_recover
+        rec_horizon = (
+            self.cfg.recovery_horizon_trades if recovery_horizon_trades is None else recovery_horizon_trades
+        )
+
+        # کلید قطع (Circuit Breaker): قفل حجم در صورت نقض سقف مجاز افت سرمایه
+        if max_dd > 0 and cur_dd >= max_dd:
+            return 0.0
+
+        # فیلتر نوسان (DVA)
+        vol_ref = atr if atr > 0 else stop_dist
+        vol_ratio = stop_dist / max(vol_ref, 1e-9)
+        vol_scale = float(np.clip(vol_ratio, 0.25, 1.5))
+
+        # محافظت در برابر ریسک دُم (Tail-Risk Buffer)
+        effective_stop_dist = stop_dist + (self.cfg.tail_risk_atr_mult * atr if atr > 0 else 0.0)
+        base_risk_budget = self.cfg.account_balance * self.cfg.risk_per_trade_pct * vol_scale
+
+        # بازیابی تطبیقی زیان (ADR) با میراسازی غیرخطی سهمی
+        adr_budget = 0.0
+        if rec_loss > 0 and rec_horizon > 0 and max_dd > 0:
+            dd_ratio = float(np.clip(cur_dd / max_dd, 0.0, 1.0))
+            damping = max(0.0, 1.0 - (dd_ratio ** 2))
+            adr_budget = (rec_loss / rec_horizon) * damping
+
+        # تعدیل نزدیکی به تارگت و نقطه میانی
+        target_proximity_scale = 1.0
+        if take_profit is not None:
+            total_move = abs(take_profit - entry)
+            if total_move > 0:
+                midpoint = entry + (take_profit - entry) * 0.5
+                if (take_profit > entry and entry >= midpoint) or (take_profit < entry and entry <= midpoint):
+                    target_proximity_scale = 0.5
+                else:
+                    dist_to_target = abs(take_profit - entry)
+                    gain_ratio = float(
+                        np.clip(1.0 - (dist_to_target / max(total_move + stop_dist, 1e-9)), 0.0, 0.85)
+                    )
+                    target_proximity_scale = max(0.25, 1.0 - gain_ratio)
+
+        total_risk_amount = max(0.0, (base_risk_budget + adr_budget) * target_proximity_scale)
+        raw_lot = total_risk_amount / (effective_stop_dist * self.cfg.point_value_per_lot)
+
+        if raw_lot < 0.01:
+            return 0.0
+        return round(raw_lot, 2)
 
     def _min_required_rr(self) -> float:
         return self.cfg.min_rr_strategy if self.cfg.enforce_rr_1_to_10 else self.cfg.min_rr_math
@@ -899,7 +963,12 @@ class NDSSuperScalpBot:
                 risk = entry_price - stop_loss
                 reward = tp_price - entry_price
                 rr = (reward / risk) if risk > 0 else 0.0
-                lot = self._calc_position_size(entry_price, stop_loss)
+                lot = self._calc_dva_position_size(
+                    entry=entry_price,
+                    stop_loss=stop_loss,
+                    take_profit=tp_price,
+                    atr=atr,
+                )
 
                 if checklist_ok and risk > 0 and reward > 0 and tp_price > entry_price:
                     metrics = {
@@ -925,6 +994,14 @@ class NDSSuperScalpBot:
                         "htf_high_nodes_count": float(len(htf_highs)),
                         "htf_low_nodes_count": float(len(htf_lows)),
                         "htf_open_cycles_count": float(len(htf_open_cycles)),
+                        "dva_current_drawdown_pct": float(self.cfg.current_drawdown_pct),
+                        "dva_max_drawdown_pct": float(self.cfg.max_drawdown_pct),
+                        "dva_loss_to_recover": float(self.cfg.loss_to_recover),
+                        "dva_recovery_horizon": float(self.cfg.recovery_horizon_trades),
+                        "dva_circuit_breaker_active": 1.0 if (
+                            self.cfg.max_drawdown_pct > 0 and self.cfg.current_drawdown_pct >= self.cfg.max_drawdown_pct
+                        ) else 0.0,
+                        "dva_lot_size": float(lot),
                     }
                     metrics.update(fractal_p_metrics)
                     return ScalpSignal(
@@ -951,6 +1028,7 @@ class NDSSuperScalpBot:
                             f"HHRR + P(t) scenario: dir={hhrr_p_direction.value if hhrr_p_direction else 'NONE'}, P={p_model_value:.5f}.",
                             f"30Min HTF bias={htf_bias.value if htf_bias else 'N/A'} | N1-N6/S1-S6 stage={seq_info.get('sequence_stage', 'NONE')}, next={seq_info.get('expected_next', 'NONE')}.",
                             f"HTF nodes: highs={len(htf_highs)}, lows={len(htf_lows)}, open_cycles={len(htf_open_cycles)}.",
+                            f"DVA-AR: lot={lot:.2f}, dd={self.cfg.current_drawdown_pct:.2%}/{self.cfg.max_drawdown_pct:.2%}, recover={self.cfg.loss_to_recover:.2f}.",
                         ],
                     )
                 
@@ -1053,7 +1131,12 @@ class NDSSuperScalpBot:
                 risk = stop_loss - entry_price
                 reward = entry_price - tp_price
                 rr = (reward / risk) if risk > 0 else 0.0
-                lot = self._calc_position_size(entry_price, stop_loss)
+                lot = self._calc_dva_position_size(
+                    entry=entry_price,
+                    stop_loss=stop_loss,
+                    take_profit=tp_price,
+                    atr=atr,
+                )
 
                 if checklist_ok and risk > 0 and reward > 0 and entry_price > tp_price:
                     metrics = {
@@ -1080,6 +1163,14 @@ class NDSSuperScalpBot:
                         "htf_high_nodes_count": float(len(htf_highs)),
                         "htf_low_nodes_count": float(len(htf_lows)),
                         "htf_open_cycles_count": float(len(htf_open_cycles)),
+                        "dva_current_drawdown_pct": float(self.cfg.current_drawdown_pct),
+                        "dva_max_drawdown_pct": float(self.cfg.max_drawdown_pct),
+                        "dva_loss_to_recover": float(self.cfg.loss_to_recover),
+                        "dva_recovery_horizon": float(self.cfg.recovery_horizon_trades),
+                        "dva_circuit_breaker_active": 1.0 if (
+                            self.cfg.max_drawdown_pct > 0 and self.cfg.current_drawdown_pct >= self.cfg.max_drawdown_pct
+                        ) else 0.0,
+                        "dva_lot_size": float(lot),
                     }
                     metrics.update(fractal_p_metrics)
                     return ScalpSignal(
@@ -1106,6 +1197,7 @@ class NDSSuperScalpBot:
                             f"HHRR + P(t) scenario: dir={hhrr_p_direction.value if hhrr_p_direction else 'NONE'}, P={p_model_value:.5f}.",
                             f"30Min HTF bias={htf_bias.value if htf_bias else 'N/A'} | N1-N6/S1-S6 stage={seq_info.get('sequence_stage', 'NONE')}, next={seq_info.get('expected_next', 'NONE')}.",
                             f"HTF nodes: highs={len(htf_highs)}, lows={len(htf_lows)}, open_cycles={len(htf_open_cycles)}.",
+                            f"DVA-AR: lot={lot:.2f}, dd={self.cfg.current_drawdown_pct:.2%}/{self.cfg.max_drawdown_pct:.2%}, recover={self.cfg.loss_to_recover:.2f}.",
                         ],
                     )
         return None

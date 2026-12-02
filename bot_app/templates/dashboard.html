@@ -2234,10 +2234,12 @@
                     <span id="widgetVolume">حجم: -</span>
                     <span id="widgetAi">AI: -</span>
                 </div>
+                <div id="widgetDvaMeta" class="mt-1 text-[10px] font-mono text-cyan-300/80 truncate">
+                    DVA-AR: -
+                </div>
             </div>
         </div>
     </div>
-
     <!-- اسکریپت رندر نمودارها -->
     <script>
         // تنظیم فونت سراسری برای تمامی نمودارها
@@ -3143,6 +3145,40 @@
                 }
             }, { once: true });
 
+            function getFeat(sig) {
+                return (sig && typeof sig.features === "object" && sig.features !== null) ? sig.features : {};
+            }
+
+            function getMetrics(sig) {
+                const feat = getFeat(sig);
+                if (feat.math_metrics && typeof feat.math_metrics === "object") {
+                    return feat.math_metrics;
+                }
+                return (sig && typeof sig.math_metrics === "object" && sig.math_metrics !== null) ? sig.math_metrics : {};
+            }
+
+            function getConfirmations(sig) {
+                const feat = getFeat(sig);
+                if (feat.confirmations && typeof feat.confirmations === "object") {
+                    return feat.confirmations;
+                }
+                return (sig && typeof sig.confirmations === "object" && sig.confirmations !== null) ? sig.confirmations : {};
+            }
+
+            function getDvaInfo(sig) {
+                const feat = getFeat(sig);
+                const metrics = getMetrics(sig);
+                const dvaObj = (feat.dva_risk && typeof feat.dva_risk === "object") ? feat.dva_risk : {};
+                return {
+                    lot: dvaObj.lot_size ?? sig.calculated_volume ?? feat.calculated_volume ?? metrics.dva_lot_size,
+                    curDd: dvaObj.current_drawdown_pct ?? metrics.dva_current_drawdown_pct,
+                    maxDd: dvaObj.max_drawdown_pct ?? metrics.dva_max_drawdown_pct,
+                    recover: dvaObj.loss_to_recover ?? metrics.dva_loss_to_recover,
+                    horizon: dvaObj.recovery_horizon_trades ?? metrics.dva_recovery_horizon,
+                    cbActive: Boolean(dvaObj.circuit_breaker_active ?? metrics.dva_circuit_breaker_active),
+                };
+            }
+
             function fmtPrice(val) {
                 if (val === null || val === undefined || val === "") return "-";
                 const num = Number(val);
@@ -3157,8 +3193,13 @@
                 return num.toFixed(2);
             }
 
-            function fmtAi(prob, approved) {
-                if (prob === null || prob === undefined || prob === "") return "AI: -";
+            function fmtAi(sig) {
+                const feat = getFeat(sig);
+                const prob = sig.ai_prob ?? feat.ai_prob;
+                const approved = sig.ai_approved ?? feat.ai_approved ?? getConfirmations(sig).hybrid_nn_alignment;
+                if (prob === null || prob === undefined || prob === "") {
+                    return approved === true ? "AI: هم‌راستا ✓" : (approved === false ? "AI: ناهماهنگ ✕" : "AI: -");
+                }
                 const num = Number(prob);
                 if (Number.isNaN(num)) return "AI: -";
                 const pct = num <= 1 ? (num * 100).toFixed(0) : num.toFixed(0);
@@ -3167,34 +3208,54 @@
             }
 
             function isScalpSignal(sig) {
-                return Boolean(sig.is_super_scalp || sig.strategy_type === "SUPER_SCALP");
+                const feat = getFeat(sig);
+                return Boolean(
+                    sig.is_super_scalp ||
+                    sig.strategy_type === "SUPER_SCALP" ||
+                    feat.strategy_type === "SUPER_SCALP"
+                );
             }
 
             function shouldPlayAlertSound(signal) {
                 if (!isScalpSignal(signal)) {
                     return true;
                 }
-                return signal.ai_approved === true;
+                const feat = getFeat(signal);
+                const approved = signal.ai_approved ?? feat.ai_approved;
+                if (approved === undefined || approved === null) {
+                    return true;
+                }
+                return approved === true;
             }
 
             function getStrategyLabel(sig) {
+                const feat = getFeat(sig);
+                const tf = sig.timeframe || feat.timeframe;
+                const htf = sig.htf || feat.htf;
+                const tfLabel = tf && htf ? `${tf}/${htf}` : (tf || "");
+
                 if (isScalpSignal(sig)) {
-                    return sig.timeframe ? `SCALP · ${sig.timeframe}` : "SCALP";
+                    return tfLabel ? `SCALP · ${tfLabel}` : "SCALP";
                 }
-                if (sig.is_reentry_864) {
-                    return sig.timeframe ? `★ NDS · ${sig.timeframe} · 86.4%` : "★ NDS · 86.4%";
+                if (sig.is_reentry_864 || feat.is_reentry_864) {
+                    return tfLabel ? `★ NDS · ${tfLabel} · 86.4%` : "★ NDS · 86.4%";
                 }
-                return sig.timeframe ? `★ NDS · ${sig.timeframe}` : "★ NDS";
+                return tfLabel ? `★ NDS · ${tfLabel}` : "★ NDS";
             }
 
             function getSetupSummary(sig) {
-                const feat = (sig && typeof sig.features === "object" && sig.features !== null) ? sig.features : {};
+                const feat = getFeat(sig);
+                const conf = getConfirmations(sig);
+                const metrics = getMetrics(sig);
 
                 if (typeof sig.setup_explanation === "string" && sig.setup_explanation.trim()) {
                     return sig.setup_explanation.trim();
                 }
                 if (typeof feat.setup_explanation === "string" && feat.setup_explanation.trim()) {
                     return feat.setup_explanation.trim();
+                }
+                if (Array.isArray(feat.analysis_log) && feat.analysis_log.length > 0) {
+                    return String(feat.analysis_log[0]).trim();
                 }
                 if (Array.isArray(sig.notes) && sig.notes.length > 0) {
                     return String(sig.notes[0]).trim();
@@ -3203,16 +3264,21 @@
                     return String(feat.notes[0]).trim();
                 }
 
-                const conf = (feat.confirmations && typeof feat.confirmations === "object") ? feat.confirmations : {};
                 const parts = [];
-                if (sig.hook_type || feat.hook_type) {
-                    parts.push(`هوک ${sig.hook_type || feat.hook_type}`);
-                }
+                const hook = sig.hook_type || feat.hook_type;
+                if (hook) parts.push(`هوک ${hook}`);
                 if (conf.sequencing_123) parts.push("1-2-3");
                 if (conf.flag_f) parts.push("پرچم F");
                 if (conf.symmetry) parts.push("تقارن");
+                if (conf.hybrid_nn_alignment) parts.push("مدل LS+NN");
                 if (conf.hhrr_p_trend) parts.push("2 هوک + P(t)");
                 if (conf.n1_n6_s1_s6_seq) parts.push("دنباله N1-N6/S1-S6");
+
+                const htfHighs = Number(metrics.htf_high_nodes_count ?? NaN);
+                const htfLows = Number(metrics.htf_low_nodes_count ?? NaN);
+                if (!Number.isNaN(htfHighs) && !Number.isNaN(htfLows)) {
+                    parts.push(`HTF نود: ${htfHighs}/${htfLows}`);
+                }
 
                 if (parts.length > 0) {
                     return `ستاپ: ${parts.join(" · ")}`;
@@ -3221,19 +3287,51 @@
             }
 
             function formatVolumeOrRisk(sig) {
-                const volNum = Number(sig.calculated_volume);
-                if (!Number.isNaN(volNum) && volNum > 0) {
-                    return `حجم: ${fmtLot(volNum)} لات`;
+                const feat = getFeat(sig);
+                const dva = getDvaInfo(sig);
+                if (dva.cbActive) {
+                    return "DVA: قفل (Circuit Breaker)";
                 }
-                const riskPct = Number(sig.risk_percentage);
+                const volNum = Number(dva.lot ?? NaN);
+                if (!Number.isNaN(volNum) && volNum > 0) {
+                    return `حجم DVA: ${fmtLot(volNum)} لات`;
+                }
+                const riskPct = Number(sig.risk_percentage ?? feat.risk_percentage ?? NaN);
                 if (!Number.isNaN(riskPct) && riskPct > 0) {
                     return `ریسک: ${fmtLot(riskPct)}%`;
                 }
-                const finalRr = Number(sig.final_rr);
+                const finalRr = Number(sig.final_rr ?? feat.rr ?? NaN);
                 if (!Number.isNaN(finalRr) && finalRr > 0) {
                     return `R:R: 1:${fmtLot(finalRr)}`;
                 }
                 return "حجم: تحلیلی";
+            }
+
+            function formatDvaMeta(sig) {
+                const dva = getDvaInfo(sig);
+                const curDdNum = Number(dva.curDd ?? 0);
+                const maxDdNum = Number(dva.maxDd ?? 0.10);
+                const recNum = Number(dva.recover ?? 0);
+                const curPct = (curDdNum <= 1 ? curDdNum * 100 : curDdNum).toFixed(1);
+                const maxPct = (maxDdNum <= 1 ? maxDdNum * 100 : maxDdNum).toFixed(1);
+                const statusTxt = dva.cbActive ? "Circuit Breaker فعال" : "نرمال";
+                const recTxt = recNum > 0 ? ` | بازیابی: ${recNum.toFixed(2)}` : "";
+                return `DVA-AR (${statusTxt}): DD ${curPct}%/${maxPct}%${recTxt}`;
+            }
+
+            function getTakeProfitValue(sig) {
+                const feat = getFeat(sig);
+                return sig.take_profit ?? feat.take_profit ?? feat.tp ?? feat.tp_z ?? sig.take_profit_z;
+            }
+
+            function getEntryValue(sig) {
+                const feat = getFeat(sig);
+                return sig.entry_price ?? feat.entry_price ?? feat.entry;
+            }
+
+            function getStopLossValue(sig) {
+                const feat = getFeat(sig);
+                return sig.stop_loss ?? feat.stop_loss ?? feat.sl;
             }
 
             function playAlertSound(isScalp = false) {
@@ -3279,7 +3377,7 @@
                 const setupEl = document.getElementById("toastSetup");
                 const sub = document.getElementById("toastSub");
 
-                const isBuy = signal.action === "BUY";
+                const isBuy = signal.action === "BUY" || signal.action === "LONG";
                 const isScalp = isScalpSignal(signal);
                 const actionColor = isBuy ? "text-emerald-400" : "text-rose-400";
                 const sideFa = isBuy ? "خرید (BUY)" : "فروش (SELL)";
@@ -3295,10 +3393,11 @@
 
                 title.innerHTML = `سیگنال <span class="${actionColor}">${sideFa}</span> — ${signal.symbol}`;
 
-                const tp1Text = (!isScalp && Number(signal.tp1) > 0) ? ` | TP1: ${fmtPrice(signal.tp1)}` : "";
-                desc.innerText = `ورود: ${fmtPrice(signal.entry_price)} | SL: ${fmtPrice(signal.stop_loss)}${tp1Text} | TP: ${fmtPrice(signal.take_profit)}`;
+                const tp1Val = signal.tp1 ?? getFeat(signal).tp1;
+                const tp1Text = (!isScalp && Number(tp1Val) > 0) ? ` | TP1: ${fmtPrice(tp1Val)}` : "";
+                desc.innerText = `ورود: ${fmtPrice(getEntryValue(signal))} | SL: ${fmtPrice(getStopLossValue(signal))}${tp1Text} | TP: ${fmtPrice(getTakeProfitValue(signal))}`;
                 setupEl.innerText = getSetupSummary(signal);
-                sub.innerText = `${formatVolumeOrRisk(signal)} | ${fmtAi(signal.ai_prob, signal.ai_approved)}`;
+                sub.innerText = `${formatVolumeOrRisk(signal)} | ${fmtAi(signal)} | ${formatDvaMeta(signal)}`;
 
                 toast.classList.remove("translate-y-20", "opacity-0");
                 toast.classList.add("translate-y-0", "opacity-100");
@@ -3357,7 +3456,8 @@
                         }
 
                         const sig = data.signal;
-                        const isBuy = sig.action === "BUY";
+                        const feat = getFeat(sig);
+                        const isBuy = sig.action === "BUY" || sig.action === "LONG";
                         const isScalp = isScalpSignal(sig);
 
                         widget.classList.remove("hidden");
@@ -3382,29 +3482,31 @@
                             : "text-xs font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-400";
 
                         const statusEl = document.getElementById("widgetStatus");
-                        statusEl.innerText = sig.notification_text;
-                        statusEl.className = `text-[11px] font-mono ${sig.notification_color}`;
+                        statusEl.innerText = sig.notification_text || (sig.notification_status === "sent" ? "ارسال شده" : "در صف ارسال");
+                        statusEl.className = `text-[11px] font-mono ${sig.notification_color || "text-cyan-300"}`;
 
                         const setupText = getSetupSummary(sig);
                         const widgetSetupEl = document.getElementById("widgetSetup");
                         widgetSetupEl.innerText = setupText;
                         widgetSetupEl.title = setupText;
 
-                        document.getElementById("widgetEntry").innerText = `ورود: ${fmtPrice(sig.entry_price)}`;
-                        document.getElementById("widgetSl").innerText = `حد ضرر: ${fmtPrice(sig.stop_loss)}`;
+                        document.getElementById("widgetEntry").innerText = `ورود: ${fmtPrice(getEntryValue(sig))}`;
+                        document.getElementById("widgetSl").innerText = `حد ضرر: ${fmtPrice(getStopLossValue(sig))}`;
 
+                        const tp1Val = sig.tp1 ?? feat.tp1;
                         const tp1El = document.getElementById("widgetTp1");
-                        if (isScalp || Number(sig.tp1) <= 0) {
+                        if (isScalp || Number(tp1Val) <= 0) {
                             tp1El.innerText = "TP1: تک‌تارگت";
                             tp1El.className = "text-slate-500";
                         } else {
-                            tp1El.innerText = `TP1 (1/3): ${fmtPrice(sig.tp1)}`;
+                            tp1El.innerText = `TP1 (1/3): ${fmtPrice(tp1Val)}`;
                             tp1El.className = "text-amber-300";
                         }
 
-                        document.getElementById("widgetTpFinal").innerText = `هدف نهایی: ${fmtPrice(sig.take_profit)}`;
+                        document.getElementById("widgetTpFinal").innerText = `هدف نهایی: ${fmtPrice(getTakeProfitValue(sig))}`;
                         document.getElementById("widgetVolume").innerText = formatVolumeOrRisk(sig);
-                        document.getElementById("widgetAi").innerText = fmtAi(sig.ai_prob, sig.ai_approved);
+                        document.getElementById("widgetAi").innerText = fmtAi(sig);
+                        document.getElementById("widgetDvaMeta").innerText = formatDvaMeta(sig);
 
                         const iconEl = document.getElementById("widgetIcon");
                         if (isBuy) {
