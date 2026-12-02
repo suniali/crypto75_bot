@@ -22,6 +22,45 @@ class DVAARRiskEngine:
     def __init__(self, cfg: DVAARConfig) -> None:
         self.cfg = cfg
 
+    def calculate_risk_amount(
+        self,
+        base_risk_amount: float | None = None,
+        vol_scale: float = 1.0,
+        target_proximity_scale: float = 1.0,
+        current_drawdown_pct: float | None = None,
+        max_drawdown_pct: float | None = None,
+        loss_to_recover: float | None = None,
+        recovery_horizon_trades: int | None = None,
+    ) -> float:
+        """محاسبه مبلغ ریسک مجاز با منطق DVA-AR (Circuit Breaker + DVA + ADR با میراسازی سهمی)."""
+        cur_dd = self.cfg.current_drawdown_pct if current_drawdown_pct is None else current_drawdown_pct
+        max_dd = self.cfg.max_drawdown_pct if max_drawdown_pct is None else max_drawdown_pct
+        rec_loss = self.cfg.loss_to_recover if loss_to_recover is None else loss_to_recover
+        rec_horizon = (
+            self.cfg.recovery_horizon_trades if recovery_horizon_trades is None else recovery_horizon_trades
+        )
+
+        # کلید قطع (Circuit Breaker): قفل ریسک در صورت رسیدن یا عبور از حداکثر افت سرمایه مجاز
+        if max_dd > 0 and cur_dd >= max_dd:
+            return 0.0
+
+        raw_base = (
+            self.cfg.account_balance * self.cfg.risk_per_trade_pct
+            if base_risk_amount is None
+            else float(base_risk_amount)
+        )
+        base_risk_budget = max(0.0, raw_base) * float(np.clip(vol_scale, 0.25, 1.5))
+
+        # بازیابی تطبیقی زیان (ADR) با میراسازی غیرخطی سهمی
+        adr_budget = 0.0
+        if rec_loss > 0 and rec_horizon > 0 and max_dd > 0:
+            dd_ratio = float(np.clip(cur_dd / max_dd, 0.0, 1.0))
+            damping = max(0.0, 1.0 - (dd_ratio ** 2))
+            adr_budget = (float(rec_loss) / float(rec_horizon)) * damping
+
+        prox_scale = float(np.clip(target_proximity_scale, 0.25, 1.0))
+        return max(0.0, (base_risk_budget + adr_budget) * prox_scale)
+    
     def calculate_position_size(
         self,
         entry: float,

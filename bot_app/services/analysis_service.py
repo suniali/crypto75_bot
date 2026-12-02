@@ -32,6 +32,7 @@ from bot_app.services.mt5_service import get_rates_data
 from bot_app.utils.math_helpers import calculate_symbol_breakdown
 from bot_app.utils.month_calender_data import get_monthly_calendar_data,calculate_streaks
 from bot_app.utils.ai_modules import AI_MODULES
+from nds_bot.dva_ar_engine import DVAARConfig, DVAARRiskEngine
 
 from bot_app.models import TradeJournal, TelegramUser
 
@@ -415,6 +416,53 @@ def defensive_risk(base_risk, level_risk, total_net_profit, streak_steps=0):
         reason = 'streak'
     return risk, steps, reason
 
+def _resolve_dva_risk(
+    user,
+    base_risk: Decimal,
+    defensive_val: Decimal,
+    total_net_profit: Decimal,
+    first_stage_target: Decimal,
+) -> Decimal:
+    account_bal = float(
+        (getattr(user, "initial_balance", None) or Decimal("100.0")) + total_net_profit
+    )
+    max_dd_pct = 0.10
+    cur_dd_pct = (
+        float(min(Decimal("1.0"), abs(total_net_profit) / first_stage_target))
+        if total_net_profit < 0 and first_stage_target > 0
+        else 0.0
+    )
+    loss_to_recover = float(abs(total_net_profit)) if total_net_profit < 0 else 0.0
+
+    engine = DVAARRiskEngine(
+        DVAARConfig(
+            account_balance=max(account_bal, 0.0),
+            risk_per_trade_pct=float(base_risk / Decimal(str(max(account_bal, 1.0)))),
+            point_value_per_lot=1.0,
+            current_drawdown_pct=cur_dd_pct,
+            max_drawdown_pct=max_dd_pct,
+            loss_to_recover=loss_to_recover,
+            recovery_horizon_trades=5,
+        )
+    )
+    dva_amount = Decimal(
+        str(
+            engine.calculate_risk_amount(
+                base_risk_amount=float(defensive_val),
+                vol_scale=1.0,
+                target_proximity_scale=1.0,
+                current_drawdown_pct=cur_dd_pct,
+                max_drawdown_pct=max_dd_pct,
+                loss_to_recover=loss_to_recover,
+                recovery_horizon_trades=5,
+            )
+        )
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    if total_net_profit < 0:
+        return min(defensive_val, dva_amount) if dva_amount > 0 else defensive_val
+    return dva_amount if dva_amount > 0 else defensive_val
+
 def get_user_progression_plan(user):
     all_trades = list(
         TradeJournal.active_objects
@@ -478,8 +526,15 @@ def get_user_progression_plan(user):
 
          # ریسک دفاعی (زیر ریسک پایه)
         normal_risk = current_level['risk_per_trade']
-        current_risk, defense_steps, defense_reason = defensive_risk(
+        raw_def_risk, defense_steps, defense_reason = defensive_risk(
             base_risk, normal_risk, total_net_profit, streak_steps
+        )
+        current_risk = _resolve_dva_risk(
+            user=user,
+            base_risk=base_risk,
+            defensive_val=raw_def_risk,
+            total_net_profit=total_net_profit,
+            first_stage_target=first_stage_target,
         )
 
        # قلب‌های جبران بر اساس ریسک دفاعی فعلی
@@ -501,9 +556,17 @@ def get_user_progression_plan(user):
 
         current_level = levels[active_level_idx]
         normal_risk = current_level['risk_per_trade']
-        current_risk, defense_steps, defense_reason = defensive_risk(
+        raw_def_risk, defense_steps, defense_reason = defensive_risk(
             base_risk, normal_risk, total_net_profit, streak_steps
         )
+        current_risk = _resolve_dva_risk(
+            user=user,
+            base_risk=base_risk,
+            defensive_val=raw_def_risk,
+            total_net_profit=total_net_profit,
+            first_stage_target=levels[0]['cumulative_profit'],
+        )
+        
         next_4_levels = levels[active_level_idx: active_level_idx + 4]
 
         prev_cumulative = (levels[active_level_idx - 1]['cumulative_profit']
