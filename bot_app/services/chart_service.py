@@ -700,6 +700,13 @@ def build_signal_chart_png(signal_data: dict[str, Any]) -> bytes | None:
 
     # رسم باکس توخالی تقارن بر اساس تحلیل ارسال‌شده در chart_annotations (و در صورت نبود آن، fallback به 1-2-3)
     sym_box_data = ann.get("symmetry_box") if isinstance(ann.get("symmetry_box"), dict) else None
+    sym_dev_val = _to_float(
+        sym_box_data.get("symmetry_deviation_st") if sym_box_data else None
+    )
+    if sym_dev_val is None:
+        sym_dev_val = _to_float(
+            mm.get("symmetry_deviation_st") if mm.get("symmetry_deviation_st") is not None else mm.get("symmetry_error")
+        )
 
     if sym_box_data:
         sx0 = _to_float(sym_box_data.get("x_start"))
@@ -707,25 +714,41 @@ def build_signal_chart_png(signal_data: dict[str, Any]) -> bytes | None:
         sy0 = _to_float(sym_box_data.get("y_low"))
         sy1 = _to_float(sym_box_data.get("y_high"))
         if None not in (sx0, sx1, sy0, sy1):
-            shift = max(0, len(candles) - 100)
+            win_len = _to_float(sym_box_data.get("window_len"))
+            base_len = int(win_len) if win_len and win_len > 0 else len(candles)
+            shift = max(0, len(candles) - base_len)
             x0_plot = max(0.0, min(float(len(candles) - 1), sx0 + shift))
             x1_plot = max(x0_plot + 1.0, min(float(len(candles) - 1), sx1 + shift))
             y0_plot = min(sy0, sy1)
             y1_plot = max(sy0, sy1)
             if abs(y1_plot - y0_plot) > 0:
+                box_col = "#e879f9" if is_buy else "#22d3ee"
                 ax.add_patch(
                     Rectangle(
                         (x0_plot, y0_plot),
                         max(x1_plot - x0_plot, 1.0),
                         y1_plot - y0_plot,
                         fill=False,
-                        edgecolor="#e879f9" if is_buy else "#22d3ee",
+                        edgecolor=box_col,
                         linestyle="--",
                         linewidth=1.4,
                         alpha=0.95,
                         label="Symmetry Box",
                         zorder=5,
                     )
+                )
+                sym_lbl = f"Sym (N3) | err:{sym_dev_val:.1%}" if sym_dev_val is not None else "Sym (N3)"
+                ax.text(
+                    x0_plot,
+                    y1_plot,
+                    sym_lbl,
+                    ha="left",
+                    va="bottom",
+                    fontsize=7.5,
+                    fontweight="bold",
+                    color="#fdf4ff",
+                    bbox={"boxstyle": "round,pad=0.18", "facecolor": "#86198f", "edgecolor": box_col, "linewidth": 0.6, "alpha": 0.9},
+                    zorder=8,
                 )
     else:
         sym_box_added = False

@@ -996,14 +996,14 @@ class NDSSuperScalpBot:
                             },
                             "symmetry_box": {
                                 "x_start": float(n3.x_coord),
-                                "x_end": float(min(len(active_candles) - 1, n3.x_coord + max(abs(n2.x_coord - n1.x_coord), 1.0))),
+                                "x_end": float(min(len(active_candles) - 1, n3.x_coord + max(abs(n3.x_coord - n2.x_coord), 1.0))),
                                 "y_low": float(min(n3.price, n3.price + kalman_l)),
                                 "y_high": float(max(n3.price, n3.price + kalman_l)),
                                 "leg1": float(leg1),
                                 "leg2": float(leg2),
                                 "kalman_leg_est": float(kalman_l),
                                 "symmetry_deviation_st": float(sym_dev),
-                                "label": "Symmetry Box",
+                                "label": "Symmetry Box (From N3)",
                             },
                     }
                     return ScalpSignal(
@@ -1199,14 +1199,14 @@ class NDSSuperScalpBot:
                             },
                             "symmetry_box": {
                                 "x_start": float(n3.x_coord),
-                                "x_end": float(min(len(active_candles) - 1, n3.x_coord + max(abs(n2.x_coord - n1.x_coord), 1.0))),
+                                "x_end": float(min(len(active_candles) - 1, n3.x_coord + max(abs(n3.x_coord - n2.x_coord), 1.0))),
                                 "y_low": float(min(n3.price - kalman_l, n3.price)),
                                 "y_high": float(max(n3.price - kalman_l, n3.price)),
                                 "leg1": float(leg1),
                                 "leg2": float(leg2),
                                 "kalman_leg_est": float(kalman_l),
                                 "symmetry_deviation_st": float(sym_dev),
-                                "label": "Symmetry Box",
+                                "label": "Symmetry Box (From N3)",
                             },
                     },
                     return ScalpSignal(
