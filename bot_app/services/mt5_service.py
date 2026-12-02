@@ -323,6 +323,48 @@ def get_forex_price(symbol: str) -> float | None:
 
         return float(tick.bid)
 
+_broker_spread_cache: dict[str, float] = {}
+
+def clear_broker_spread_cache(symbol: str | None = None) -> None:
+    """پاک‌سازی کش اسپرد نماد خاص یا کل کش در صورت نیاز."""
+    if symbol:
+        _broker_spread_cache.pop(symbol.strip().upper(), None)
+    else:
+        _broker_spread_cache.clear()
+
+
+def _get_broker_spread_price(symbol: str) -> float:
+    """دریافت اسپرد لحظه‌ای نماد از MT5 به واحد قیمت و کش کردن آن تا فقط یک بار دریافت شود."""
+    sym_key = symbol
+    if sym_key in _broker_spread_cache:
+        return _broker_spread_cache[sym_key]
+
+    spread_price = 0.0
+    with mt5_session() as ok:
+        if not ok:
+            return 0.0
+
+        resolved_symbol = get_or_find_symbol(symbol)
+        symbol_info = mt5.symbol_info(resolved_symbol)
+        if symbol_info is None:
+            return 0.0
+
+        if not symbol_info.visible and not mt5.symbol_select(resolved_symbol, True):
+            return 0.0
+
+        tick = mt5.symbol_info_tick(resolved_symbol)
+        point = float(getattr(symbol_info, "point", 0.0) or 0.0)
+        spread_points = getattr(symbol_info, "spread", None)
+
+        if tick is not None and getattr(tick, "ask", 0.0) and getattr(tick, "bid", 0.0):
+            diff = float(tick.ask) - float(tick.bid)
+            if diff > 0:
+                spread_price = diff
+        elif spread_points is not None and point > 0:
+            spread_price = max(float(spread_points) * point, 0.0)
+
+    _broker_spread_cache[sym_key] = spread_price
+    return spread_price
 
 def get_or_find_symbol(target_symbol):
     """پیدا کردن نام صحیح نماد با استفاده از مارکت واچ"""

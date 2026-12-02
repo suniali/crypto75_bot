@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import logging
-import asyncio
+import math
+import numpy as np
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Protocol
-import math
-import numpy as np
+
+from bot_app.services.mt5_service import _get_broker_spread_price
 
 logger = logging.getLogger(__name__)
 
@@ -734,6 +735,7 @@ class NDSSuperScalpBot:
         stop_loss: float,
         take_profit: float | None = None,
         atr: float = 0.0,
+        spread_price: float = 0.0,
         current_drawdown_pct: float | None = None,
         max_drawdown_pct: float | None = None,
         loss_to_recover: float | None = None,
@@ -759,8 +761,9 @@ class NDSSuperScalpBot:
         vol_ratio = stop_dist / max(vol_ref, 1e-9)
         vol_scale = float(np.clip(vol_ratio, 0.25, 1.5))
 
-        # محافظت در برابر ریسک دُم (Tail-Risk Buffer)
-        effective_stop_dist = stop_dist + (self.cfg.tail_risk_atr_mult * atr if atr > 0 else 0.0)
+        # محافظت در برابر ریسک دُم (Tail-Risk Buffer) + اسپرد زنده نماد از بروکر
+        effective_spread = max(float(spread_price), 0.0)
+        effective_stop_dist = stop_dist + effective_spread + (self.cfg.tail_risk_atr_mult * atr if atr > 0 else 0.0)
         base_risk_budget = self.cfg.account_balance * self.cfg.risk_per_trade_pct * vol_scale
 
         # بازیابی تطبیقی زیان (ADR) با میراسازی غیرخطی سهمی
@@ -958,11 +961,13 @@ class NDSSuperScalpBot:
                 risk = entry_price - stop_loss
                 reward = tp_price - entry_price
                 rr = (reward / risk) if risk > 0 else 0.0
+                spread_price = _get_broker_spread_price(symbol)
                 lot = self._calc_dva_position_size(
                     entry=entry_price,
                     stop_loss=stop_loss,
                     take_profit=tp_price,
                     atr=atr,
+                    spread_price=spread_price,
                 )
 
                 if checklist_ok and risk > 0 and reward > 0 and tp_price > entry_price:
@@ -1126,11 +1131,13 @@ class NDSSuperScalpBot:
                 risk = stop_loss - entry_price
                 reward = entry_price - tp_price
                 rr = (reward / risk) if risk > 0 else 0.0
+                spread_price = _get_broker_spread_price(symbol)
                 lot = self._calc_dva_position_size(
                     entry=entry_price,
                     stop_loss=stop_loss,
                     take_profit=tp_price,
                     atr=atr,
+                    spread_price=spread_price
                 )
 
                 if checklist_ok and risk > 0 and reward > 0 and entry_price > tp_price:
