@@ -817,7 +817,12 @@ class NDSSuperScalpBot:
                     for k in ("flag_f", "sequencing_123", "symmetry", "hook_864", "hhrr_hook_context")
                     if confirmations[k]
                 )
-                checklist_ok = (core_count == 5 if self.cfg.require_all_five_confirmations else core_count >= 3) and nn_aligned_long
+                checklist_ok = (
+                    (core_count == 5 and nn_aligned_long)
+                    if self.cfg.require_all_five_confirmations
+                    else (core_count >= 3)
+                ) 
+                # and nn_aligned_long # with AI
 
                 above_n1_n2 = max(n1.price, n2.price)
                 long_tp_candidates: list[float] = []
@@ -927,7 +932,12 @@ class NDSSuperScalpBot:
                     for k in ("flag_f", "sequencing_123", "symmetry", "hook_864", "hhrr_hook_context")
                     if confirmations[k]
                 )
-                checklist_ok = (core_count == 5 if self.cfg.require_all_five_confirmations else core_count >= 3) and nn_aligned_short
+                checklist_ok = (
+                    (core_count == 5 and nn_aligned_short)
+                    if self.cfg.require_all_five_confirmations
+                    else (core_count >= 3)
+                ) 
+                # and nn_aligned_short # with AI
 
                 # ترکیب سطح 86.4%، نقطه بازگشت چندجمله‌ای+نمایی Z، کمر پرچم و پیش‌بینی مدل ترکیبی NN
                 short_tp_candidates: list[float] = []
