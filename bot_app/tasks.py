@@ -136,7 +136,7 @@ def run_market_ai_analysis_task(
     ltf_candles: Optional[int] = None,
     htf_candles: Optional[int] = None,
 ):
-    model_path = f"models/nds_hybrid_nn_{symbol}_state.npz",
+    model_path = f"models/nds_hybrid_nn_{symbol}_state.npz"
 
     close_old_connections()
     ltf = norm_tf(time_frame)
