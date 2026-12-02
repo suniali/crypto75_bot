@@ -362,6 +362,9 @@ def finalize_closed_trade_in_db(chat_id: int, deal: dict, chart_buf=None):
         trade_obj.result = result
 
         if chart_buf:
+            if trade_obj.image and trade_obj.image.name:
+                trade_obj.image.delete(save=False)
+
             chart_buf.seek(0)
             filename = f"chart_{position_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
             trade_obj.image.save(filename, ContentFile(chart_buf.read()), save=False)
