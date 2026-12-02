@@ -30,19 +30,7 @@ _BOT_INSTANCE: Optional[NDSSuperScalpBot] = None
 def _get_nds_bot(model_path: str) -> NDSSuperScalpBot:
     global _BOT_INSTANCE
     if _BOT_INSTANCE is None:
-        cfg = NDSConfig(
-            scalp_timeframe="1Min",
-            trend_timeframe="30Min",
-            require_all_five_confirmations=True,
-            enforce_rr_1_to_10=False,
-            account_balance=float(os.getenv("NDS_ACCOUNT_BALANCE", "100.0")),
-            risk_per_trade_pct=float(os.getenv("NDS_RISK_PER_TRADE_PCT", "0.01")),
-            point_value_per_lot=float(os.getenv("NDS_POINT_VALUE_PER_LOT", "1.0")),
-            current_drawdown_pct=float(os.getenv("NDS_CURRENT_DRAWDOWN_PCT", "0.0")),
-            max_drawdown_pct=float(os.getenv("NDS_MAX_DRAWDOWN_PCT", "0.10")),
-            loss_to_recover=float(os.getenv("NDS_LOSS_TO_RECOVER", "0.0")),
-            recovery_horizon_trades=int(os.getenv("NDS_RECOVERY_HORIZON_TRADES", "5")),
-        )
+        cfg = NDSConfig()
         _BOT_INSTANCE = NDSSuperScalpBot(cfg=cfg, sinks=[])
         if _BOT_INSTANCE.hybrid_nn.load_state(model_path):
             logger.info("📂 Loaded NDS Hybrid NN state from %s (steps=%d)", model_path, _BOT_INSTANCE.hybrid_nn.trained_steps)
