@@ -119,8 +119,9 @@ async def delete_watchlist_handler(update: Update, context: ContextTypes.DEFAULT
     query = update.callback_query
     if query:
         await query.answer()
-    
-    _, _, symbol, market_type = query.data.split('_')
+
+    print(f"Callback data received for deletion: {query.data}")
+    _, _, symbol, _ ,market_type = query.data.split('_')
     
     keyboard = InlineKeyboardMarkup([
         [
