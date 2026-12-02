@@ -1,6 +1,7 @@
 import io
 import json
 import logging
+from typing import Any
 import pandas as pd
 import numpy as np
 import matplotlib
@@ -8,10 +9,12 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import mplfinance as mpf
 import matplotlib.gridspec as gridspec
-from matplotlib.patches import Patch
+from matplotlib.patches import Patch,Rectangle
 from datetime import datetime
 
 from decouple import config
+
+from bot_app.models import MarketCandle
 
 
 logger = logging.getLogger(__name__)
@@ -481,3 +484,347 @@ def create_journal_heikin_ashi_chart(
     plt.close(fig)
     buf.seek(0)
     return buf
+
+def _to_float(val: Any) -> float | None:
+    if val is None or val == "":
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def _load_recent_candles(symbol: str, timeframe: str, limit: int = 80) -> list[dict[str, Any]]:
+    if not symbol:
+        return []
+    qs = (
+        MarketCandle.objects.filter(symbol=symbol, timeframe=timeframe)
+        .order_by("-open_time")[:limit]
+    )
+    rows = list(qs)
+    if not rows:
+        return []
+    rows.reverse()
+    return [
+        {
+            "timestamp": r.open_time,
+            "open": float(r.open_price),
+            "high": float(r.high_price),
+            "low": float(r.low_price),
+            "close": float(r.close_price),
+        }
+        for r in rows
+    ]
+
+
+def _find_candle_index_by_iso(candles: list[dict[str, Any]], iso_ts: str | None) -> int | None:
+    if not iso_ts or not candles:
+        return None
+    try:
+        target_dt = datetime.fromisoformat(str(iso_ts))
+    except ValueError:
+        return None
+
+    best_idx = None
+    best_diff = None
+    for idx, c in enumerate(candles):
+        c_dt = c.get("timestamp")
+        if c_dt is None:
+            continue
+        if c_dt.tzinfo is not None and target_dt.tzinfo is None:
+            c_dt = c_dt.replace(tzinfo=None)
+        elif c_dt.tzinfo is None and target_dt.tzinfo is not None:
+            target_dt = target_dt.replace(tzinfo=None)
+        diff = abs((c_dt - target_dt).total_seconds())
+        if best_diff is None or diff < best_diff:
+            best_diff = diff
+            best_idx = idx
+    return best_idx
+
+
+def _extract_123_sequence(
+    candles: list[dict[str, Any]],
+    kind: str,
+) -> list[tuple[int, float, int]]:
+    """
+    استخراج توالی نودهای 1-2-3 بر اساس اکسترمم کندل‌ها (HIGH یا LOW) بدون توجه به بدنه کندل.
+    خروجی: لیست تاپل‌های (شماره_نود_1_تا_3, قیمت, ایندکس_کندل).
+    """
+    extrema: list[tuple[int, float]] = []
+    for i in range(1, len(candles) - 1):
+        prev_c = candles[i - 1]
+        cur_c = candles[i]
+        next_c = candles[i + 1]
+        if kind == "HIGH":
+            if cur_c["high"] > prev_c["high"] and cur_c["high"] >= next_c["high"]:
+                extrema.append((i, float(cur_c["high"])))
+        else:
+            if cur_c["low"] < prev_c["low"] and cur_c["low"] <= next_c["low"]:
+                extrema.append((i, float(cur_c["low"])))
+
+    if len(extrema) < 3:
+        return []
+
+    last_three = extrema[-3:]
+    return [
+        (1, last_three[0][1], last_three[0][0]),
+        (2, last_three[1][1], last_three[1][0]),
+        (3, last_three[2][1], last_three[2][0]),
+    ]
+
+
+def build_signal_chart_png(signal_data: dict[str, Any]) -> bytes | None:
+    """
+    تولید تصویر PNG چارت کندلی همراه با:
+    - خط‌چین‌های Entry / SL / TP
+    - نودهای 1-2-3 و Flag (F) روی کندل‌ها و ترازهای افقی محور Y
+    - باکس‌های توخالی تقارن (Symmetry Boxes) روی محورهای X و Y
+    """
+    f = signal_data.get("features") or {}
+    conf = f.get("confirmations") or {}
+    mm = f.get("math_metrics") or {}
+    dva = f.get("dva_risk") or {}
+    ann = f.get("chart_annotations") or {}
+
+    symbol = str(signal_data.get("symbol") or f.get("symbol") or "").strip()
+    timeframe = str(signal_data.get("timeframe") or f.get("timeframe") or "M1").strip()
+    side_raw = str(signal_data.get("action") or f.get("side") or f.get("nds_direction") or "").upper()
+    is_buy = side_raw in ("BUY", "LONG", "1", "+1")
+    side_txt = "BUY (LONG)" if is_buy else ("SELL (SHORT)" if side_raw in ("SELL", "SHORT", "-1") else side_raw)
+
+    entry = _to_float(f.get("entry_price") if f.get("entry_price") is not None else f.get("entry"))
+    sl = _to_float(f.get("stop_loss") if f.get("stop_loss") is not None else f.get("sl"))
+    tp = _to_float(
+        f.get("take_profit")
+        if f.get("take_profit") is not None
+        else (f.get("tp_z") if f.get("tp_z") is not None else f.get("tp"))
+    )
+    if entry is None or sl is None:
+        return None
+
+    candles = _load_recent_candles(symbol=symbol, timeframe=timeframe, limit=100)
+    if not candles:
+        return None
+
+    fig, ax = plt.subplots(figsize=(12, 6.5), dpi=140)
+    fig.patch.set_facecolor("#0f172a")
+    ax.set_facecolor("#111827")
+
+    for idx, c in enumerate(candles):
+        o, h, l, cl = c["open"], c["high"], c["low"], c["close"]
+        bull = cl >= o
+        color = "#22c55e" if bull else "#ef4444"
+        ax.plot([idx, idx], [l, h], color=color, linewidth=1.0, zorder=2)
+        body_low = min(o, cl)
+        body_h = max(abs(cl - o), 1e-6)
+        rect = Rectangle((idx - 0.35, body_low), 0.7, body_h, facecolor=color, edgecolor=color, zorder=3)
+        ax.add_patch(rect)
+
+    # خط‌چین‌های افقی ورود، حد ضرر و تارگت (بدون نقطه scatter)
+    ax.axhline(entry, color="#38bdf8", linestyle="--", linewidth=1.5, label=f"Entry: {entry}")
+    ax.axhline(sl, color="#ef4444", linestyle="--", linewidth=1.5, label=f"SL: {sl}")
+    if tp is not None:
+        ax.axhline(tp, color="#22c55e", linestyle="--", linewidth=1.5, label=f"TP (Z): {tp}")
+
+    lvl_864 = _to_float(mm.get("level_864") if mm.get("level_864") is not None else f.get("level_864"))
+    flag_info = ann.get("flag") or {}
+    waist = _to_float(
+        flag_info.get("waist")
+        if flag_info.get("waist") is not None
+        else (mm.get("flag_waist") if mm.get("flag_waist") is not None else f.get("waist_price"))
+    )
+    if lvl_864 is not None:
+        ax.axhline(lvl_864, color="#f59e0b", linestyle=":", linewidth=1.0, alpha=0.8, label=f"86.4% Level: {lvl_864}")
+    if waist is not None and waist > 0:
+        ax.axhline(waist, color="#a855f7", linestyle=":", linewidth=1.0, alpha=0.8, label=f"Flag Waist: {waist}")
+
+    # استخراج نودهای 1-2-3 سقف و کف روی چارت و نمایش ترازهای افقی محور Y
+    high_123 = _extract_123_sequence(candles, "HIGH")
+    low_123 = _extract_123_sequence(candles, "LOW")
+
+    for ann_key, badge_color, lbl_default, y_off in (
+        ("node_1", "#facc15", "N1", 12),
+        ("node_2", "#fb923c", "N2", -14),
+        ("node_3", "#f43f5e", "N3", 12),
+    ):
+        nd_item = ann.get(ann_key)
+        if isinstance(nd_item, dict):
+            nd_price = _to_float(nd_item.get("price"))
+            nd_idx = _find_candle_index_by_iso(candles, nd_item.get("timestamp"))
+            if nd_price is not None and nd_idx is not None:
+                ax.annotate(
+                    str(nd_item.get("label") or lbl_default),
+                    xy=(nd_idx, nd_price),
+                    xytext=(0, y_off),
+                    textcoords="offset points",
+                    ha="center",
+                    va="bottom" if y_off > 0 else "top",
+                    fontsize=8,
+                    fontweight="bold",
+                    color="#0f172a",
+                    bbox={"boxstyle": "round,pad=0.2", "facecolor": badge_color, "edgecolor": "#ffffff", "linewidth": 0.7},
+                    zorder=8,
+                )
+
+    for num, price_val, x_idx in high_123:
+        ax.axhline(price_val, color="#f472b6", linestyle=":", linewidth=0.75, alpha=0.45, zorder=1)
+        ax.annotate(
+            f"H{num}",
+            xy=(x_idx, price_val),
+            xytext=(0, 10),
+            textcoords="offset points",
+            ha="center",
+            va="bottom",
+            fontsize=8,
+            fontweight="bold",
+            color="#fdf2f8",
+            bbox={"boxstyle": "round,pad=0.2", "facecolor": "#be185d", "edgecolor": "#f9a8d4", "linewidth": 0.7},
+            zorder=7,
+        )
+
+    for num, price_val, x_idx in low_123:
+        ax.axhline(price_val, color="#38bdf8", linestyle=":", linewidth=0.75, alpha=0.45, zorder=1)
+        ax.annotate(
+            f"L{num}",
+            xy=(x_idx, price_val),
+            xytext=(0, -14),
+            textcoords="offset points",
+            ha="center",
+            va="top",
+            fontsize=8,
+            fontweight="bold",
+            color="#0f172a",
+            bbox={"boxstyle": "round,pad=0.2", "facecolor": "#38bdf8", "edgecolor": "#bae6fd", "linewidth": 0.7},
+            zorder=7,
+        )
+
+    # رسم باکس توخالی تقارن بر اساس تحلیل ارسال‌شده در chart_annotations (و در صورت نبود آن، fallback به 1-2-3)
+    sym_box_data = ann.get("symmetry_box") if isinstance(ann.get("symmetry_box"), dict) else None
+
+    if sym_box_data:
+        sx0 = _to_float(sym_box_data.get("x_start"))
+        sx1 = _to_float(sym_box_data.get("x_end"))
+        sy0 = _to_float(sym_box_data.get("y_low"))
+        sy1 = _to_float(sym_box_data.get("y_high"))
+        if None not in (sx0, sx1, sy0, sy1):
+            shift = max(0, len(candles) - 100)
+            x0_plot = max(0.0, min(float(len(candles) - 1), sx0 + shift))
+            x1_plot = max(x0_plot + 1.0, min(float(len(candles) - 1), sx1 + shift))
+            y0_plot = min(sy0, sy1)
+            y1_plot = max(sy0, sy1)
+            if abs(y1_plot - y0_plot) > 0:
+                ax.add_patch(
+                    Rectangle(
+                        (x0_plot, y0_plot),
+                        max(x1_plot - x0_plot, 1.0),
+                        y1_plot - y0_plot,
+                        fill=False,
+                        edgecolor="#e879f9" if is_buy else "#22d3ee",
+                        linestyle="--",
+                        linewidth=1.4,
+                        alpha=0.95,
+                        label="Symmetry Box",
+                        zorder=5,
+                    )
+                )
+    else:
+        sym_box_added = False
+        for seq_nodes, box_color in ((high_123, "#e879f9"), (low_123, "#22d3ee")):
+            if len(seq_nodes) == 3:
+                _, p1, x1 = seq_nodes[0]
+                _, p2, x2 = seq_nodes[1]
+                _, p3, x3 = seq_nodes[2]
+                leg1_x = max(abs(x2 - x1), 1.0)
+                leg1_y = max(abs(p2 - p1), 1e-6)
+                proj_x_end = min(len(candles) - 1, x3 + leg1_x)
+                box_w = max(proj_x_end - x3, 1.0)
+                box_y0 = min(p3, p3 + (leg1_y if p2 >= p1 else -leg1_y))
+                ax.add_patch(
+                    Rectangle(
+                        (x3, box_y0),
+                        box_w,
+                        leg1_y,
+                        fill=False,
+                        edgecolor=box_color,
+                        linestyle="--",
+                        linewidth=1.3,
+                        alpha=0.9,
+                        label="Symmetry Box" if not sym_box_added else None,
+                        zorder=5,
+                    )
+                )
+                sym_box_added = True
+
+    # نمایش برچسب Flag (F) در صورت تشخیص
+    flag_price = _to_float(flag_info.get("price"))
+    if flag_info.get("detected") and flag_price is not None:
+        last_x = len(candles) - 1
+        ax.annotate(
+            "Flag (F)",
+            xy=(last_x, flag_price),
+            xytext=(-10, 14 if not is_buy else -16),
+            textcoords="offset points",
+            ha="center",
+            va="bottom" if not is_buy else "top",
+            fontsize=8.5,
+            fontweight="bold",
+            color="#0f172a",
+            bbox={"boxstyle": "round,pad=0.25", "facecolor": "#c084fc", "edgecolor": "#ffffff", "linewidth": 0.7},
+            arrowprops={"arrowstyle": "->", "color": "#c084fc", "lw": 1.1},
+            zorder=7,
+        )
+
+    cycle_pol = str(f.get("cycle_polarity") or "-")
+    hook_type = str(f.get("hook_type") or "-")
+    rr_val = _to_float(f.get("rr"))
+    rr_txt = f"{rr_val:.2f}" if rr_val is not None else "-"
+    sym_dev = _to_float(mm.get("symmetry_deviation_st") if mm.get("symmetry_deviation_st") is not None else mm.get("symmetry_error"))
+    sym_txt = f"{sym_dev:.2%}" if sym_dev is not None else "-"
+    atr_val = _to_float(mm.get("atr") if mm.get("atr") is not None else f.get("atr"))
+    atr_txt = f"{atr_val:.4f}" if atr_val is not None else "-"
+    hurst_val = _to_float(mm.get("hurst_h"))
+    hurst_txt = f"{hurst_val:.2f}" if hurst_val is not None else "-"
+    vol_val = _to_float(signal_data.get("calculated_volume") if signal_data.get("calculated_volume") is not None else dva.get("lot_size"))
+    vol_txt = f"{vol_val:.2f}" if vol_val is not None else "0.00"
+
+    chk_map = {
+        "Flag": bool(conf.get("flag_f")),
+        "Seq123": bool(conf.get("sequencing_123") or conf.get("sequencing")),
+        "86.4%": bool(conf.get("hook_864") or conf.get("fib_864")),
+        "Sym": bool(conf.get("symmetry")),
+        "HHRR": bool(conf.get("hhrr_hook_context") or conf.get("hhrr_p_trend") or conf.get("hhrr")),
+    }
+    chk_txt = " | ".join(f"{k}:{'OK' if v else 'NO'}" for k, v in chk_map.items())
+
+    summary_box = (
+        f"NDS Cycle: {cycle_pol} | Hook: {hook_type}\n"
+        f"R:R: {rr_txt} | Vol: {vol_txt} lot | Hurst: {hurst_txt}\n"
+        f"ATR: {atr_txt} | SymDev: {sym_txt}\n"
+        f"{chk_txt}"
+    )
+    ax.text(
+        0.015,
+        0.97,
+        summary_box,
+        transform=ax.transAxes,
+        fontsize=8.5,
+        va="top",
+        ha="left",
+        color="#e2e8f0",
+        bbox={"boxstyle": "round,pad=0.45", "facecolor": "#1e293b", "edgecolor": "#475569", "alpha": 0.92},
+        zorder=8,
+    )
+
+    ax.set_title(f"{symbol} [{timeframe}] — NDS {side_txt}", color="#f8fafc", fontsize=11, pad=10)
+    ax.tick_params(colors="#cbd5e1", labelsize=8)
+    for spine in ax.spines.values():
+        spine.set_color("#334155")
+    ax.grid(True, color="#1e293b", linestyle="--", linewidth=0.6, alpha=0.8)
+    ax.legend(loc="lower left", facecolor="#1e293b", edgecolor="#475569", labelcolor="#f8fafc", fontsize=8)
+
+    plt.tight_layout()
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png")
+    plt.close(fig)
+    buf.seek(0)
+    return buf.getvalue()

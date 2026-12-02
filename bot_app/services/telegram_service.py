@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import html
+import io
 
 from decouple import config
 
@@ -9,8 +10,11 @@ from telegram.ext import ContextTypes
 from telegram.request import HTTPXRequest
 
 from bot_app.utils.keyboard_helper import MAIN_KEYBOARD
-from bot_app.models import TelegramUser
+
 from nds_bot.scalp_engine import ScalpSignal,Direction
+from bot_app.services.chart_service import build_signal_chart_png
+
+from bot_app.models import TelegramUser
 
 logger = logging.getLogger(__name__)
 
@@ -109,30 +113,9 @@ def _fmt_bool_badge(val: bool | None) -> str:
     return "➖"
 
 
-def _resolve_ai_confidence_pct(signal_data: dict, f: dict, mm: dict) -> float | None:
-    """استخراج درصد کانفیدنس هوش مصنوعی (0 تا 100) از کلیدهای ممکن."""
-    raw_conf = None
-    for src in (signal_data, f, mm):
-        for key in ("ai_confidence", "confidence", "ai_conf", "ai_prob", "probability"):
-            if src.get(key) is not None:
-                raw_conf = src.get(key)
-                break
-        if raw_conf is not None:
-            break
-
-    if raw_conf is None:
-        return None
-
-    try:
-        val = float(raw_conf)
-        # اگر عدد بین 0 تا 1 باشد به درصد تبدیل می‌شود (مثلاً 0.84 -> 84.0)
-        return val * 100.0 if 0.0 <= val <= 1.0 else val
-    except (TypeError, ValueError):
-        return None
-
 
 def build_super_scalp_message(signal_data: dict) -> str:
-    """قالب کاربرپسند، خوانا و منظم سیگنال Super-Scalp NDS همراه با کانفیدنس AI."""
+    """قالب کاربرپسند، خوانا و منظم سیگنال Super-Scalp NDS همراه با کانفیدنس AI و خلاصه تحلیل."""
     f = signal_data.get("features") or {}
     conf = f.get("confirmations") or {}
     chk = f.get("checklist") or {}
@@ -181,13 +164,25 @@ def build_super_scalp_message(signal_data: dict) -> str:
     m30_txt = f"هم‌جهت با {htf}" if m30_aligned else f"مستقل از {htf}"
 
     flag_ok = chk.get("flag") if chk.get("flag") is not None else conf.get("flag_f")
-    seq_ok = chk.get("sequencing") if chk.get("sequencing") is not None else conf.get("sequencing")
-    fib_ok = chk.get("fib_864") if chk.get("fib_864") is not None else conf.get("fib_864")
+    seq_ok = (
+        chk.get("sequencing")
+        if chk.get("sequencing") is not None
+        else (conf.get("sequencing_123") if conf.get("sequencing_123") is not None else conf.get("sequencing"))
+    )
+    fib_ok = (
+        chk.get("fib_864")
+        if chk.get("fib_864") is not None
+        else (conf.get("hook_864") if conf.get("hook_864") is not None else conf.get("fib_864"))
+    )
     sym_ok = chk.get("symmetry") if chk.get("symmetry") is not None else conf.get("symmetry")
     hhrr_ok = (
         chk.get("hhrr")
         if chk.get("hhrr") is not None
-        else (conf.get("hhrr_p_trend") if conf.get("hhrr_p_trend") is not None else conf.get("hhrr"))
+        else (
+            conf.get("hhrr_hook_context")
+            if conf.get("hhrr_hook_context") is not None
+            else (conf.get("hhrr_p_trend") if conf.get("hhrr_p_trend") is not None else conf.get("hhrr"))
+        )
     )
 
     items = [flag_ok, seq_ok, fib_ok, sym_ok, hhrr_ok]
@@ -201,8 +196,8 @@ def build_super_scalp_message(signal_data: dict) -> str:
         f"HHRR {_fmt_bool_badge(hhrr_ok)}"
     )
 
-    atr_val = mm.get("atr") if mm.get("atr") is not None else f.get("atr")
-    atr_str = _fmt_price(atr_val)
+    # atr_val = mm.get("atr") if mm.get("atr") is not None else f.get("atr")
+    # atr_str = _fmt_price(atr_val)
 
     sym_err = mm.get("symmetry_error") if mm.get("symmetry_error") is not None else f.get("symmetry_error")
     try:
@@ -215,7 +210,6 @@ def build_super_scalp_message(signal_data: dict) -> str:
         if signal_data.get("ai_approved") is not None
         else (f.get("ai_approved") if f.get("ai_approved") is not None else mm.get("ai_approved"))
     )
-    conf_pct = _resolve_ai_confidence_pct(signal_data, f, mm)
     nn_steps = f.get("nn_trained_steps")
 
     if ai_approved is True:
@@ -227,10 +221,7 @@ def build_super_scalp_message(signal_data: dict) -> str:
     else:
         status_txt = "مشورتی"
 
-    if conf_pct is not None:
-        ai_txt = f"AI: {status_txt} | کانفیدنس {conf_pct:.1f}%"
-    else:
-        ai_txt = f"AI: {status_txt} | کانفیدنس -"
+    ai_txt = f"{status_txt} (مدل ترکیبی LS+NN: {nn_steps} مرحله آموزش دیده)" if nn_steps is not None else status_txt
 
     vol_raw = (
         signal_data.get("calculated_volume")
@@ -253,6 +244,11 @@ def build_super_scalp_message(signal_data: dict) -> str:
         else f"ریسک: <code>{risk_usd}</code>$"
     )
 
+    cycle_pol = html.escape(str(f.get("cycle_polarity") or "-"))
+    hook_type = html.escape(str(f.get("hook_type") or "-"))
+    notes_list = f.get("analysis_log") or []
+    summary_note = html.escape(str(notes_list[0])) if isinstance(notes_list, list) and notes_list else "-"
+
     log_id = html.escape(str(signal_data.get("log_id") or signal_data.get("id") or "N/A"))
 
     return "\n".join([
@@ -262,15 +258,40 @@ def build_super_scalp_message(signal_data: dict) -> str:
         f"نسبت سود به ضرر (R:R): <code>{rr}</code>  |  کمر فلگ: <code>{waist}</code>  |  تراز 86.4%: <code>{lvl_864}</code>",
         "────────────────────",
         checklist_line,
-        f"نوسان (ATR): <code>{atr_str}</code>  |  خطای تقارن: <code>{sym_str}</code>",
+        f"چرخه: <code>{cycle_pol}</code>  |  هوک: <code>{hook_type}</code>",
+        f"خطای تقارن: <code>{sym_str}</code>",
         f"🤖 <code>{html.escape(ai_txt)}</code>",
         f"حجم: <code>{volume}</code> لوت  |  {risk_txt}  |  <code>#{log_id}</code>",
+        f"📝 <i>تحلیل: {summary_note}</i>",
     ])
 
+async def _try_send_photo_async(photo_bytes: bytes, caption: str, reply_markup=None) -> tuple:
+    """ارسال عکس چارت همراه کپشن سیگنال به تلگرام و بازگرداندن (موفقیت، message_id، خطا)."""
+    try:
+        user = await TelegramUser.objects.filter(is_blocked=False).afirst()
+        if not user:
+            return False, None, "No active user found"
+
+        bio = io.BytesIO(photo_bytes)
+        bio.name = "nds_signal_chart.png"
+        msg = await bot.send_photo(
+            chat_id=user.chat_id,
+            photo=bio,
+            caption=caption,
+            parse_mode="HTML",
+            reply_markup=reply_markup,
+        )
+        return True, msg.message_id, None
+    except Exception as e:
+        return False, None, str(e)
+    
 def try_send_super_scalp_signal(signal_data: dict) -> tuple:
-    """ارسال سیگنال Super-Scalp به تلگرام با همان موتور Retry و کیبورد اصلی."""
+    """ارسال سیگنال Super-Scalp به تلگرام همراه با عکس چارت تحلیل در صورت امکان."""
     try:
         message = build_super_scalp_message(signal_data)
+        chart_bytes = build_signal_chart_png(signal_data)
+        if chart_bytes:
+            return asyncio.run(_try_send_photo_async(chart_bytes, caption=message, reply_markup=MAIN_KEYBOARD))
         return asyncio.run(_try_send_async(message, reply_markup=MAIN_KEYBOARD))
     except ValueError as ve:
         logger.warning("Skipped incomplete Super-Scalp signal: %s", ve)

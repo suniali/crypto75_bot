@@ -105,6 +105,7 @@ def _persist_and_notify_signal(
                 "recovery_horizon_trades": sig.math_metrics.get("dva_recovery_horizon", 5.0),
                 "circuit_breaker_active": bool(sig.math_metrics.get("dva_circuit_breaker_active", 0.0)),
             },
+            "chart_annotations": sig.chart_annotations,
         }
 
         log_entry = TradeDecisionLog.objects.create(

@@ -6,7 +6,7 @@ import numpy as np
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Protocol
+from typing import Protocol,Any
 
 from bot_app.services.mt5_service import _get_broker_spread_price
 from nds_bot.dva_ar_engine import DVAARConfig, DVAARRiskEngine
@@ -107,6 +107,7 @@ class ScalpSignal:
     math_metrics: dict[str, float]
     timestamp: datetime
     notes: list[str] = field(default_factory=list)
+    chart_annotations: dict[str, Any] = field(default_factory=dict)
 
 
 class HybridNeuralNDSModel:
@@ -976,6 +977,35 @@ class NDSSuperScalpBot:
                         "dva_lot_size": float(lot),
                     }
                     metrics.update(fractal_p_metrics)
+                    chart_annotations={
+                            "node_1": {"timestamp": n1.timestamp.isoformat(), "price": float(n1.price), "label": "Node 1"},
+                            "node_2": {"timestamp": n2.timestamp.isoformat(), "price": float(n2.price), "label": "Node 2"},
+                            "node_3": {"timestamp": n3.timestamp.isoformat(), "price": float(n3.price), "label": "Node 3"},
+                            "flag": {
+                                "timestamp": active_candles[-1].timestamp.isoformat(),
+                                "price": float(flag_ext if flag_ok else n3.price),
+                                "waist": float(flag_waist) if flag_ok else None,
+                                "detected": bool(flag_ok),
+                                "label": "Flag (F)" if flag_ok else "Node 3 / Zone",
+                            },
+                            "hook_864": {
+                                "timestamp": active_candles[-1].timestamp.isoformat(),
+                                "price": float(level_864),
+                                "detected": bool(active_open_cycles),
+                                "label": "Hook 86.4% (H)",
+                            },
+                            "symmetry_box": {
+                                "x_start": float(n3.x_coord),
+                                "x_end": float(min(len(active_candles) - 1, n3.x_coord + max(abs(n2.x_coord - n1.x_coord), 1.0))),
+                                "y_low": float(min(n3.price, n3.price + kalman_l)),
+                                "y_high": float(max(n3.price, n3.price + kalman_l)),
+                                "leg1": float(leg1),
+                                "leg2": float(leg2),
+                                "kalman_leg_est": float(kalman_l),
+                                "symmetry_deviation_st": float(sym_dev),
+                                "label": "Symmetry Box",
+                            },
+                    }
                     return ScalpSignal(
                         symbol=symbol,
                         timeframe=timeframe,
@@ -1002,6 +1032,7 @@ class NDSSuperScalpBot:
                             f"HTF nodes: highs={len(htf_highs)}, lows={len(htf_lows)}, open_cycles={len(htf_open_cycles)}.",
                             f"DVA-AR: lot={lot:.2f}, dd={self.cfg.current_drawdown_pct:.2%}/{self.cfg.max_drawdown_pct:.2%}, recover={self.cfg.loss_to_recover:.2f}.",
                         ],
+                        chart_annotations=chart_annotations
                     )
                 
         return None
@@ -1149,6 +1180,35 @@ class NDSSuperScalpBot:
                         "dva_lot_size": float(lot),
                     }
                     metrics.update(fractal_p_metrics)
+                    chart_annotations={
+                            "node_1": {"timestamp": n1.timestamp.isoformat(), "price": float(n1.price), "label": "Node 1"},
+                            "node_2": {"timestamp": n2.timestamp.isoformat(), "price": float(n2.price), "label": "Node 2"},
+                            "node_3": {"timestamp": n3.timestamp.isoformat(), "price": float(n3.price), "label": "Node 3"},
+                            "flag": {
+                                "timestamp": active_candles[-1].timestamp.isoformat(),
+                                "price": float(flag_ext if flag_ok else n3.price),
+                                "waist": float(flag_waist) if flag_ok else None,
+                                "detected": bool(flag_ok),
+                                "label": "Flag (F)" if flag_ok else "Node 3 / Zone",
+                            },
+                            "hook_864": {
+                                "timestamp": active_candles[-1].timestamp.isoformat(),
+                                "price": float(level_864),
+                                "detected": bool(active_open_cycles),
+                                "label": "Hook 86.4% (H)",
+                            },
+                            "symmetry_box": {
+                                "x_start": float(n3.x_coord),
+                                "x_end": float(min(len(active_candles) - 1, n3.x_coord + max(abs(n2.x_coord - n1.x_coord), 1.0))),
+                                "y_low": float(min(n3.price - kalman_l, n3.price)),
+                                "y_high": float(max(n3.price - kalman_l, n3.price)),
+                                "leg1": float(leg1),
+                                "leg2": float(leg2),
+                                "kalman_leg_est": float(kalman_l),
+                                "symmetry_deviation_st": float(sym_dev),
+                                "label": "Symmetry Box",
+                            },
+                    },
                     return ScalpSignal(
                         symbol=symbol,
                         timeframe=timeframe,
@@ -1175,6 +1235,7 @@ class NDSSuperScalpBot:
                             f"HTF nodes: highs={len(htf_highs)}, lows={len(htf_lows)}, open_cycles={len(htf_open_cycles)}.",
                             f"DVA-AR: lot={lot:.2f}, dd={self.cfg.current_drawdown_pct:.2%}/{self.cfg.max_drawdown_pct:.2%}, recover={self.cfg.loss_to_recover:.2f}.",
                         ],
+                        chart_annotations=chart_annotations
                     )
         return None
 
