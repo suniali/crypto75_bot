@@ -317,12 +317,23 @@ def finalize_closed_trade_in_db(chat_id: int, deal: dict, chart_buf=None):
         user_plan = get_user_progression_plan(user_obj)
         be_threshold = user_plan.get("current_risk", 0.0) if user_plan else 0.0
 
-        if 0 <= net_profit <= be_threshold: 
-            result = 'BE'
-        elif net_profit >= be_threshold:
-            result = 'WIN'
+        # اگر be_threshold تعریف شده باشد:
+        # بازه [-be_threshold, +be_threshold) به عنوان BE در نظر گرفته می‌شود
+        # تا کمیسیون/هزینه بریک‌ایون باعث LOSS نشود و سودهای کمتر از 1R هم WIN نشوند.
+        if be_threshold > 0:
+            if -be_threshold <= net_profit < be_threshold:
+                result = "BE"
+            elif net_profit >= be_threshold:
+                result = "WIN"
+            else:
+                result = "LOSS"
         else:
-            result = 'LOSS'
+            if net_profit > 0:
+                result = "WIN"
+            elif net_profit == 0:
+                result = "BE"
+            else:
+                result = "LOSS"
 
         exit_timestamp = deal.get("time", 0)
         if exit_timestamp > 0:
