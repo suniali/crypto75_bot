@@ -66,13 +66,10 @@ class NDSConfig:
     enforce_rr_1_to_10: bool = False
     require_all_five_confirmations: bool = False
 
-    # بدون سقف ثابت برای تعداد کندل؛ بازه اسکن بر اساس نوسان و حجم تعیین می‌شود
-    # UNSPECIFIED_IN_SKILLS: آستانه عددی نوسان/حجم و تلرانس تقارن/86.4% در مهارت‌ها صریح نیامده است.
-    min_dynamic_window: int = 8
-    max_dynamic_window: int = 2000
     low_volume_ratio_max: float = 0.6
     level_tolerance_pct: float = 0.02
     max_symmetry_deviation: float = 0.075
+    volatility_volume_window_enabled: bool = True # بازه تحلیل بدون سقف و کف ثابتِ تعداد کندل؛ وابسته به نوسان و حجم بازار
 
     # پارامترهای مدل ترکیبی چندجمله‌ای (Least Squares) + شبکه عصبی (Backpropagation)
     poly_degree: int = 3
@@ -431,9 +428,6 @@ def compute_recursive_fractal_and_p_model(
 
 
 def compute_dynamic_scan_count(candles: list[Candle], cfg: NDSConfig) -> int:
-    if len(candles) <= cfg.min_dynamic_window:
-        return len(candles)
-
     trs = [
         max(
             candles[i].high - candles[i].low,
@@ -452,7 +446,8 @@ def compute_dynamic_scan_count(candles: list[Candle], cfg: NDSConfig) -> int:
     activity_factor = (recent_vol / base_vol) if base_vol > 0 else 1.0
     combined = max(0.25, (vol_factor + activity_factor) / 2.0)
 
-    dyn_count = int(round(min(cfg.max_dynamic_window, max(cfg.min_dynamic_window, len(candles) / combined))))
+    safe_combined = max(float(combined), 1e-9)
+    dyn_count = max(1, int(round(len(candles) / safe_combined)))
     return min(len(candles), dyn_count)
 
 
