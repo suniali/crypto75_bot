@@ -79,11 +79,13 @@ def _persist_and_notify_signal(
     sigs: list[ScalpSignal],
     ltf_count: int,
     htf_count: int,
+    model_path: Optional[str] = None,
 ):
     for sig in sigs:
         action = "BUY" if sig.direction == Direction.LONG else "SELL"
         sym_dev = float(sig.math_metrics.get("symmetry_deviation_st", 0.0))
         confidence = float(np.clip(1.0 - sym_dev, 0.05, 0.99))
+        bot=_get_nds_bot(model_path=model_path)
 
         snapshot = {
             "strategy_type": "SUPER_SCALP",
@@ -103,7 +105,7 @@ def _persist_and_notify_signal(
             "hook_type": sig.hook_type.value if sig.hook_type else None,
             "confirmations": sig.confirmations,
             "math_metrics": sig.math_metrics,
-            "nn_trained_steps": _get_nds_bot().hybrid_nn.trained_steps,
+            "nn_trained_steps": bot.hybrid_nn.trained_steps,
             "ltf_candles_used": ltf_count,
             "htf_candles_used": htf_count,
             "analysis_log": sig.notes,
@@ -125,7 +127,6 @@ def _persist_and_notify_signal(
             notification_status="pending",
         )
         enqueue_signal_for_notification(log_entry.id)
-        bot = _get_nds_bot()
         if bot.sinks:
             try:
                 asyncio.run(bot.dispatch_signal(sig))
@@ -202,6 +203,7 @@ def run_market_ai_analysis_task(
             sigs=sigs,
             ltf_count=len(ltf_candle_objs),
             htf_count=len(htf_candle_objs),
+            model_path=model_path
         )
     except Exception as e:
         logger.exception("❌ Error in run_market_ai_analysis_task (%s, %s): %s", symbol, time_frame, e)
