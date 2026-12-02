@@ -955,15 +955,16 @@ class NDSSuperScalpBot:
                     else float(np.mean(long_tp_candidates))
                 )
                 stop_loss = flag_ext if (flag_ok and flag_ext < entry_price) else n3.price
-                if stop_loss >= entry_price or tp_price <= entry_price:
+                spread_price = _get_broker_spread_price(symbol)
+                effective_entry = entry_price + max(float(spread_price), 0.0)
+                if stop_loss >= effective_entry or tp_price <= effective_entry:
                     return None
 
-                risk = entry_price - stop_loss
-                reward = tp_price - entry_price
+                risk = effective_entry - stop_loss
+                reward = tp_price - effective_entry
                 rr = (reward / risk) if risk > 0 else 0.0
-                spread_price = _get_broker_spread_price(symbol)
                 lot = self._calc_dva_position_size(
-                    entry=entry_price,
+                    entry=effective_entry,
                     stop_loss=stop_loss,
                     take_profit=tp_price,
                     atr=atr,
@@ -1125,19 +1126,21 @@ class NDSSuperScalpBot:
                     else float(np.mean(short_tp_candidates))
                 )
                 stop_loss = flag_ext if (flag_ok and flag_ext > entry_price) else n3.price
-                if stop_loss <= entry_price or tp_price >= entry_price:
+                spread_price = _get_broker_spread_price(symbol)
+                eff_spread = max(float(spread_price), 0.0)
+                effective_sl = stop_loss - eff_spread
+                if effective_sl <= entry_price or tp_price >= entry_price:
                     return None
 
-                risk = stop_loss - entry_price
+                risk = effective_sl - entry_price
                 reward = entry_price - tp_price
                 rr = (reward / risk) if risk > 0 else 0.0
-                spread_price = _get_broker_spread_price(symbol)
                 lot = self._calc_dva_position_size(
                     entry=entry_price,
-                    stop_loss=stop_loss,
+                    stop_loss=effective_sl,
                     take_profit=tp_price,
                     atr=atr,
-                    spread_price=spread_price
+                    spread_price=eff_spread,
                 )
 
                 if checklist_ok and risk > 0 and reward > 0 and entry_price > tp_price:
