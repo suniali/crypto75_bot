@@ -877,7 +877,7 @@ class NDSSuperScalpBot:
                         take_profit_z=tp_price,
                         risk_reward=rr,
                         lot_size=lot,
-                        cycle_polarity=CyclePolarity.NEGATIVE,
+                        cycle_polarity=CyclePolarity.POSITIVE,
                         hook_type=(
                             HookType.TYPE_A
                             if (len(highs) >= 3 and highs[-1].price > highs[-2].price > highs[-3].price)
