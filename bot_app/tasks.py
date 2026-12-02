@@ -72,56 +72,62 @@ def _persist_and_notify_signal(
     symbol: str,
     ltf: str,
     htf: Optional[str],
-    sig: ScalpSignal,
+    sigs: list[ScalpSignal],
     ltf_count: int,
     htf_count: int,
-) -> TradeDecisionLog:
-    action = "BUY" if sig.direction == Direction.LONG else "SELL"
-    sym_dev = float(sig.math_metrics.get("symmetry_deviation_st", 0.0))
-    confidence = float(np.clip(1.0 - sym_dev, 0.05, 0.99))
+):
+    for sig in sigs:
+        action = "BUY" if sig.direction == Direction.LONG else "SELL"
+        sym_dev = float(sig.math_metrics.get("symmetry_deviation_st", 0.0))
+        confidence = float(np.clip(1.0 - sym_dev, 0.05, 0.99))
 
-    snapshot = {
-        "strategy_type": "SUPER_SCALP",
-        "symbol": symbol,
-        "timeframe": ltf,
-        "htf": htf,
-        "side": action,
-        "nds_direction": sig.direction.value,
-        "entry_price": sig.entry_price,
-        "stop_loss": sig.stop_loss,
-        "tp": sig.take_profit_z,
-        "tp_z": sig.take_profit_z,
-        "take_profit": sig.take_profit_z,
-        "rr": sig.risk_reward,
-        "calculated_volume": sig.lot_size,
-        "cycle_polarity": sig.cycle_polarity.value,
-        "hook_type": sig.hook_type.value if sig.hook_type else None,
-        "confirmations": sig.confirmations,
-        "math_metrics": sig.math_metrics,
-        "nn_trained_steps": _get_nds_bot().hybrid_nn.trained_steps,
-        "ltf_candles_used": ltf_count,
-        "htf_candles_used": htf_count,
-        "analysis_log": sig.notes,
-    }
+        snapshot = {
+            "strategy_type": "SUPER_SCALP",
+            "symbol": symbol,
+            "timeframe": ltf,
+            "htf": htf,
+            "side": action,
+            "nds_direction": sig.direction.value,
+            "entry_price": sig.entry_price,
+            "stop_loss": sig.stop_loss,
+            "tp": sig.take_profit_z,
+            "tp_z": sig.take_profit_z,
+            "take_profit": sig.take_profit_z,
+            "rr": sig.risk_reward,
+            "calculated_volume": sig.lot_size,
+            "cycle_polarity": sig.cycle_polarity.value,
+            "hook_type": sig.hook_type.value if sig.hook_type else None,
+            "confirmations": sig.confirmations,
+            "math_metrics": sig.math_metrics,
+            "nn_trained_steps": _get_nds_bot().hybrid_nn.trained_steps,
+            "ltf_candles_used": ltf_count,
+            "htf_candles_used": htf_count,
+            "analysis_log": sig.notes,
+        }
 
-    log_entry = TradeDecisionLog.objects.create(
-        symbol=symbol,
-        action=action,
-        ai_confidence=confidence,
-        features_snapshot=snapshot,
-        notification_status="pending",
-    )
-    enqueue_signal_for_notification(log_entry.id)
+        log_entry = TradeDecisionLog.objects.create(
+            symbol=symbol,
+            action=action,
+            ai_confidence=confidence,
+            features_snapshot=snapshot,
+            notification_status="pending",
+        )
+        enqueue_signal_for_notification(log_entry.id)
+        bot = _get_nds_bot()
+        if bot.sinks:
+            try:
+                asyncio.run(bot.dispatch_signal(sig))
+                logger.info(
+                    "✅ Live NDS Super-Scalp + Hybrid NN signal (#%s) created & queued for %s [%s] %s",
+                    log_entry.id,
+                    symbol,
+                    ltf,
+                    log_entry.action,
+                )
+            except RuntimeError:
+                loop = asyncio.get_event_loop()
+                loop.create_task(bot.dispatch_signal(sig))
 
-    bot = _get_nds_bot()
-    if bot.sinks:
-        try:
-            asyncio.run(bot.dispatch_signal(sig))
-        except RuntimeError:
-            loop = asyncio.get_event_loop()
-            loop.create_task(bot.dispatch_signal(sig))
-
-    return log_entry
 
 
 def run_market_ai_analysis_task(
@@ -165,7 +171,7 @@ def run_market_ai_analysis_task(
         _LAST_PROCESSED_BAR[f"{symbol}:{ltf}"] = bar_key
 
         bot = _get_nds_bot(model_path=model_path)
-        sig: Optional[ScalpSignal] = bot.analyze_timeframe(
+        sigs: list[ScalpSignal] = bot.analyze_timeframe(
             symbol=symbol,
             timeframe=ltf,
             ltf_candles=ltf_candle_objs,
@@ -174,23 +180,16 @@ def run_market_ai_analysis_task(
         # ذخیره وضعیت مدل ترکیبی حتی وقتی سیگنالی صادر نشود (چون train_step داخل analyze_timeframe اجرا شده است)
         bot.hybrid_nn.save_state(model_path)
         
-        if sig is None:
+        if sigs is None:
             return
 
-        log_entry = _persist_and_notify_signal(
+        _persist_and_notify_signal(
             symbol=symbol,
             ltf=ltf,
             htf=htf,
-            sig=sig,
+            sigs=sigs,
             ltf_count=len(ltf_candle_objs),
             htf_count=len(htf_candle_objs),
-        )
-        logger.info(
-            "✅ Live NDS Super-Scalp + Hybrid NN signal (#%s) created & queued for %s [%s] %s",
-            log_entry.id,
-            symbol,
-            ltf,
-            log_entry.action,
         )
     except Exception as e:
         logger.exception("❌ Error in run_market_ai_analysis_task (%s, %s): %s", symbol, time_frame, e)

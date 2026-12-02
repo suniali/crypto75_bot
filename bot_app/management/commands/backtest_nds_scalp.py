@@ -797,35 +797,37 @@ class Command(BaseCommand):
             htf_end = bisect_right(ts_30m, c_now.timestamp.timestamp())
             htf_slice = candles_30m[max(0, htf_end - 120) : htf_end] if htf_end > 0 else None
 
-            sig: Optional[ScalpSignal] = bot.analyze_timeframe(
+            sigs: list[ScalpSignal] = bot.analyze_timeframe(
                 symbol=symbol,
                 timeframe="1Min",
                 ltf_candles=ltf_slice,
                 htf_candles=htf_slice,
             )
             analyzed_calls += 1
-            if sig is not None:
-                trade_obj = BacktestTrade(
-                    trade_id=len(trades) + 1,
-                    symbol=symbol,
-                    direction=sig.direction.value,
-                    entry_time=now_ts,
-                    entry_time_str=c_now.timestamp.strftime("%Y-%m-%d %H:%M"),
-                    entry_price=float(sig.entry_price),
-                    stop_loss=float(sig.stop_loss),
-                    take_profit=float(sig.take_profit_z),
-                    lot_size=float(sig.lot_size),
-                    risk_reward=float(sig.risk_reward),
-                    hook_type=sig.hook_type.value if sig.hook_type else "UNKNOWN",
-                    cycle_polarity=sig.cycle_polarity.value if sig.cycle_polarity else "UNKNOWN",
-                    confirmations=dict(sig.confirmations),
-                    math_metrics=dict(sig.math_metrics),
-                    notes=list(sig.notes),
-                    setup_explanation_fa=build_setup_explanation_fa(sig),
-                )
-                trades.append(trade_obj)
-                open_positions.append((idx, trade_obj))
-                last_signal_bar = idx
+            if sigs:
+              for sig in sigs:
+                if sig is not None:
+                    trade_obj = BacktestTrade(
+                        trade_id=len(trades) + 1,
+                        symbol=symbol,
+                        direction=sig.direction.value,
+                        entry_time=now_ts,
+                        entry_time_str=c_now.timestamp.strftime("%Y-%m-%d %H:%M"),
+                        entry_price=float(sig.entry_price),
+                        stop_loss=float(sig.stop_loss),
+                        take_profit=float(sig.take_profit_z),
+                        lot_size=float(sig.lot_size),
+                        risk_reward=float(sig.risk_reward),
+                        hook_type=sig.hook_type.value if sig.hook_type else "UNKNOWN",
+                        cycle_polarity=sig.cycle_polarity.value if sig.cycle_polarity else "UNKNOWN",
+                        confirmations=dict(sig.confirmations),
+                        math_metrics=dict(sig.math_metrics),
+                        notes=list(sig.notes),
+                        setup_explanation_fa=build_setup_explanation_fa(sig),
+                    )
+                    trades.append(trade_obj)
+                    open_positions.append((idx, trade_obj))
+                    last_signal_bar = idx
 
         sys.stdout.write("")
         elapsed_total = time.perf_counter() - start_time

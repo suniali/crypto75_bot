@@ -728,64 +728,35 @@ class NDSSuperScalpBot:
             return Direction.SHORT, p_total
         return None, p_total
 
-    def analyze_timeframe(
+    def _evaluate_long_setup(
         self,
         symbol: str,
         timeframe: str,
-        ltf_candles: list[Candle],
-        htf_candles: list[Candle] | None = None,
+        active_candles: list[Candle],
+        highs: list[Node],
+        lows: list[Node],
+        open_cycles: list[OpenCycleMarker],
+        active_open_cycles: list[OpenCycleMarker],
+        entry_price: float,
+        atr: float,
+        hurst_h: float,
+        fractal_d: float,
+        nn_mse: float,
+        nn_proj_next: float,
+        nn_trust_ok: bool,
+        is_continuous: bool,
+        continuity_gap: float,
+        segment_slopes: list[float],
+        fractal_p_metrics: dict[str, float],
+        htf_bias: Direction | None,
+        seq_trend: Direction | None,
+        seq_info: dict[str, float | str],
+        hhrr_p_direction: Direction | None,
+        p_model_value: float,
+        scan_n: int,
     ) -> ScalpSignal | None:
-        if timeframe.upper() not in ("1MIN", "M1", self.cfg.scalp_timeframe.upper()):
-            logger.warning(f"[NDS 1M SCALP + NN] Unsupported timeframe '{timeframe}' for symbol {symbol}.")
-            return None
-        if not ltf_candles:
-            logger.warning(f"[NDS 1M SCALP + NN] No LTF candles provided for symbol {symbol}.")
-            return None
-
-        scan_n = compute_dynamic_scan_count(ltf_candles, self.cfg)
-        active_candles = ltf_candles[-scan_n:]
-        atr = compute_atr(active_candles)
-        # UNSPECIFIED_IN_SKILLS: استفاده از ATR در مهارت‌ها صرفاً برای فیلتر نویز/کالمن آمده و در تشخیص سایکل/نود محدودیت ثابت ایجاد نمی‌کند.
-        # if atr <= 0:
-        #     logger.warning(f"[NDS 1M SCALP + NN] ATR is zero or negative for symbol {symbol}.")
-        #     return None
-
-        highs, lows, open_cycles = extract_nodes_and_open_cycles(active_candles)
-        closes = np.array([c.close for c in active_candles], dtype=float)
-        t_idx = np.arange(len(closes), dtype=float)
-
-        nn_mse = self.hybrid_nn.train_step(t_idx, closes)
-        nn_proj_next = float(self.hybrid_nn.predict(np.array([float(len(closes))], dtype=float), closes)[0])
-        nn_trust_ok = self.hybrid_nn.last_error_norm <= 0.5
-
-        z_turning_points = find_polynomial_exp_turning_points_z(closes)
-        z_target_from_poly_exp = z_turning_points[-1][1] if z_turning_points else None
-
-        hurst_h = estimate_hurst_exponent_dfa(closes)
-        fractal_d = 2.0 - hurst_h
-
-        all_nodes_sorted = sorted(highs + lows, key=lambda nd: nd.x_coord)
-        is_continuous, continuity_gap, segment_slopes = evaluate_piecewise_trend_pullback_continuity(
-            active_candles, all_nodes_sorted, self.hybrid_nn
-        )
-        fractal_p_metrics = compute_recursive_fractal_and_p_model(active_candles, base_timeframe_minutes=1.0)
-        
-        htf_bias: Direction | None = None
-        seq_trend: Direction | None = None
-        seq_info: dict[str, float | str] = {"sequence_stage": "NONE", "expected_next": "NONE"}
-        seq_trend, seq_info = self.detect_n1_n6_s1_s6_trend(htf_candles)
-        hhrr_p_direction, p_model_value = self.detect_hhrr_trend_from_p_model(
-            active_candles, highs, lows, fractal_p_metrics
-        )
-        if htf_candles and len(htf_candles) >= 2:
-            htf_bias = Direction.LONG if htf_candles[-1].close >= htf_candles[-2].close else Direction.SHORT
-
-        
-        entry_price = active_candles[-1].close
-        active_open_cycles = [oc for oc in open_cycles if not oc.is_closed]
-
         # ستاپ LONG: تارگت بالای نود 1 و 2 باز یا کمر فلگ + ترکیب با مدل ترکیبی عصبی
-        if len(lows) >= 3 and ((htf_bias is None or htf_bias == Direction.LONG) or (seq_trend is None or seq_trend == Direction.LONG) or (hhrr_p_direction is None or hhrr_p_direction == Direction.LONG)):
+        if len(lows) >= 3 and (htf_bias == Direction.LONG or seq_trend == Direction.LONG or hhrr_p_direction == Direction.LONG):
             n1, n2, n3 = lows[-3], lows[-2], lows[-1]
             if n3.price < n2.price < n1.price:
                 leg1 = abs(n1.price - n2.price)
@@ -898,7 +869,37 @@ class NDSSuperScalpBot:
                             f"30Min HTF bias={htf_bias.value if htf_bias else 'N/A'} | N1-N6/S1-S6 stage={seq_info.get('sequence_stage', 'NONE')}, next={seq_info.get('expected_next', 'NONE')}.",
                         ],
                     )
+                
+        return None
 
+    def _evaluate_short_setup(
+        self,
+        symbol: str,
+        timeframe: str,
+        active_candles: list[Candle],
+        highs: list[Node],
+        lows: list[Node],
+        open_cycles: list[OpenCycleMarker],
+        active_open_cycles: list[OpenCycleMarker],
+        entry_price: float,
+        atr: float,
+        hurst_h: float,
+        fractal_d: float,
+        nn_mse: float,
+        nn_proj_next: float,
+        nn_trust_ok: bool,
+        z_target_from_poly_exp: float | None,
+        is_continuous: bool,
+        continuity_gap: float,
+        segment_slopes: list[float],
+        fractal_p_metrics: dict[str, float],
+        htf_bias: Direction | None,
+        seq_trend: Direction | None,
+        seq_info: dict[str, float | str],
+        hhrr_p_direction: Direction | None,
+        p_model_value: float,
+        scan_n: int,
+    ) -> ScalpSignal | None:
         # ستاپ SHORT: بستن سایکل مثبت باز + ترکیب نقطه بازگشت Z (چندجمله‌ای+نمایی) و 86.4% و مدل ترکیبی عصبی
         if len(highs) >= 3 and ((htf_bias is None or htf_bias == Direction.SHORT) or (seq_trend is None or seq_trend == Direction.SHORT) or (hhrr_p_direction is None or hhrr_p_direction == Direction.SHORT)):
             n1, n2, n3 = highs[-3], highs[-2], highs[-1]
@@ -1016,9 +1017,104 @@ class NDSSuperScalpBot:
                             f"30Min HTF bias={htf_bias.value if htf_bias else 'N/A'} | N1-N6/S1-S6 stage={seq_info.get('sequence_stage', 'NONE')}, next={seq_info.get('expected_next', 'NONE')}.",
                         ],
                     )
-
-        logger.info(f"[NDS 1M SCALP + NN] {symbol} | No valid scalp signal generated for timeframe {timeframe}.")
         return None
+
+    def analyze_timeframe(
+        self,
+        symbol: str,
+        timeframe: str,
+        ltf_candles: list[Candle],
+        htf_candles: list[Candle] | None = None,
+    ) -> list[ScalpSignal] | None:
+        if timeframe.upper() not in ("1MIN", "M1", self.cfg.scalp_timeframe.upper()):
+            logger.warning(f"[NDS 1M SCALP + NN] Unsupported timeframe '{timeframe}' for symbol {symbol}.")
+            return None
+        if not ltf_candles:
+            logger.warning(f"[NDS 1M SCALP + NN] No LTF candles provided for symbol {symbol}.")
+            return None
+
+        scan_n = compute_dynamic_scan_count(ltf_candles, self.cfg)
+        active_candles = ltf_candles[-scan_n:]
+        atr = compute_atr(active_candles)
+        # UNSPECIFIED_IN_SKILLS: استفاده از ATR در مهارت‌ها صرفاً برای فیلتر نویز/کالمن آمده و در تشخیص سایکل/نود محدودیت ثابت ایجاد نمی‌کند.
+        # if atr <= 0:
+        #     logger.warning(f"[NDS 1M SCALP + NN] ATR is zero or negative for symbol {symbol}.")
+        #     return None
+
+        highs, lows, open_cycles = extract_nodes_and_open_cycles(active_candles)
+        closes = np.array([c.close for c in active_candles], dtype=float)
+        t_idx = np.arange(len(closes), dtype=float)
+
+        nn_mse = self.hybrid_nn.train_step(t_idx, closes)
+        nn_proj_next = float(self.hybrid_nn.predict(np.array([float(len(closes))], dtype=float), closes)[0])
+        nn_trust_ok = self.hybrid_nn.last_error_norm <= 0.5
+
+        z_turning_points = find_polynomial_exp_turning_points_z(closes)
+        z_target_from_poly_exp = z_turning_points[-1][1] if z_turning_points else None
+
+        hurst_h = estimate_hurst_exponent_dfa(closes)
+        fractal_d = 2.0 - hurst_h
+
+        all_nodes_sorted = sorted(highs + lows, key=lambda nd: nd.x_coord)
+        is_continuous, continuity_gap, segment_slopes = evaluate_piecewise_trend_pullback_continuity(
+            active_candles, all_nodes_sorted, self.hybrid_nn
+        )
+        fractal_p_metrics = compute_recursive_fractal_and_p_model(active_candles, base_timeframe_minutes=1.0)
+        
+        htf_bias: Direction | None = None
+        seq_trend: Direction | None = None
+        seq_info: dict[str, float | str] = {"sequence_stage": "NONE", "expected_next": "NONE"}
+        seq_trend, seq_info = self.detect_n1_n6_s1_s6_trend(htf_candles)
+        hhrr_p_direction, p_model_value = self.detect_hhrr_trend_from_p_model(
+            active_candles, highs, lows, fractal_p_metrics
+        )
+        if htf_candles and len(htf_candles) >= 2:
+            htf_bias = Direction.LONG if htf_candles[-1].close >= htf_candles[-2].close else Direction.SHORT
+
+        
+        entry_price = active_candles[-1].close
+        active_open_cycles = [oc for oc in open_cycles if not oc.is_closed]
+
+        common_kwargs = dict(
+            symbol=symbol,
+            timeframe=timeframe,
+            active_candles=active_candles,
+            highs=highs,
+            lows=lows,
+            open_cycles=open_cycles,
+            active_open_cycles=active_open_cycles,
+            entry_price=entry_price,
+            atr=atr,
+            hurst_h=hurst_h,
+            fractal_d=fractal_d,
+            nn_mse=nn_mse,
+            nn_proj_next=nn_proj_next,
+            nn_trust_ok=nn_trust_ok,
+            is_continuous=is_continuous,
+            continuity_gap=continuity_gap,
+            segment_slopes=segment_slopes,
+            fractal_p_metrics=fractal_p_metrics,
+            htf_bias=htf_bias,
+            seq_trend=seq_trend,
+            seq_info=seq_info,
+            hhrr_p_direction=hhrr_p_direction,
+            p_model_value=p_model_value,
+            scan_n=scan_n,
+        )
+
+        signals: list[ScalpSignal] = []
+        long_sig = self._evaluate_long_setup(**common_kwargs)
+        if long_sig is not None:
+            signals.append(long_sig)
+
+        short_sig = self._evaluate_short_setup(
+            **common_kwargs,
+            z_target_from_poly_exp=z_target_from_poly_exp,
+        )
+        if short_sig is not None:
+            signals.append(short_sig)
+
+        return signals if signals else None
 
     async def dispatch_signal(self, signal: ScalpSignal) -> None:
         for sink in self.sinks:
