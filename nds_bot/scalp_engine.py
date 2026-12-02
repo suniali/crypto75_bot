@@ -672,12 +672,12 @@ def extract_nodes_and_open_cycles(candles: list[Candle]) -> tuple[list[Node], li
 
 def extract_htf_trend_context(
     htf_candles: list[Candle] | None,
-    ) -> tuple[list[Node], list[Node], list[OpenCycleMarker], Direction | None]:
+) -> tuple[list[Node], list[Node], list[OpenCycleMarker], Direction | None]:
     """استخراج گره‌ها، سایکل‌های باز و جهت روند تایم‌فریم بالاتر (مانند 30Min) به‌صورت مستقل از تایم ورود."""
     if not htf_candles or len(htf_candles) < 2:
         return [], [], [], None
 
-    htf_highs, htf_lows, htf_open_cycles = (htf_candles)
+    htf_highs, htf_lows, htf_open_cycles = extract_nodes_and_open_cycles(htf_candles)
     htf_bias: Direction | None = (
         Direction.LONG if htf_candles[-1].close >= htf_candles[-2].close else Direction.SHORT
     )
