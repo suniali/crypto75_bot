@@ -2,7 +2,8 @@
 Django Management Command: Fast NDS Super-Scalp Backtester with Interactive Lightweight Charts (Heikin Ashi 1Min & 30Min)
 ----------------------------------------------------------------------------------------------------------------------
 Usage:
-    python manage.py backtest_nds_scalp --symbol XAUUSD --bars 5000 --train-nn
+    python manage.py backtest_nds_scalp --symbol YM_l --bars 5000 --train-nn --model-path 
+"models/nds_hybrid_nn_YM_l_state.npz" --output "backtest_reports/nds_scalp_YM_l_report.html" 
 
 Save path:
     bot_app/management/commands/backtest_nds_scalp.py
