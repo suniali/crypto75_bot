@@ -144,13 +144,13 @@ def process_virtual_trade_tick(trade_id: int, high_p: Decimal, low_p: Decimal) -
     def _tick_op():
         with transaction.atomic():
             vt = VirtualTrade.objects.select_for_update().select_related("profile", "decision_log").filter(id=trade_id).first()
-            if vt is None or vt.status in ("TP_HIT", "SL_HIT", "BE_HIT"):
+            if vt is None or vt.status in ("TP_HIT", "SL_HIT", "BE_HIT", "CLOSED"):
                 return "DONE"
 
             profile = BotProfile.objects.select_for_update().get(id=vt.profile_id)
             point_val = profile.point_value_per_lot or Decimal("1.0000")
             is_buy = vt.side == "BUY"
-
+            
             # 1) بررسی رسیدن به TP1 و اجرای بریک‌ایون + خروج 1/3 حجم
             if (not vt.tp1_hit) and (vt.tp1_price is not None) and (vt.remaining_volume > Decimal("0")):
                 reached_tp1 = (high_p >= vt.tp1_price) if is_buy else (low_p <= vt.tp1_price)
@@ -253,3 +253,67 @@ def dispatch_signal_to_virtual_thread(
             _ACTIVE_TRADE_THREADS.add(vt.id)
             _EXECUTOR.submit(_monitor_virtual_trade_thread, vt.id, vt.symbol, vt.timeframe, poll_seconds)
     return vt
+
+def _get_current_close_price(vt: VirtualTrade) -> Decimal:
+    prices = _fetch_latest_market_price(vt.symbol, vt.timeframe)
+    if prices is not None:
+        high_p, low_p = prices
+        if high_p > Decimal("0") and low_p > Decimal("0"):
+            return (high_p + low_p) / Decimal("2")
+        if high_p > Decimal("0"):
+            return high_p
+        if low_p > Decimal("0"):
+            return low_p
+    return vt.entry_price
+
+
+def close_all_virtual_trades(reason: str = "MANUAL_FORCE_CLOSE") -> dict:
+    """بستن قطعی و فوری تمام پوزیشن‌های مجازی باز (OPEN و PARTIAL_TP1)."""
+    def _close_all_op():
+        closed_count = 0
+        total_closed_pnl = Decimal("0.00")
+
+        with transaction.atomic():
+            open_trades = list(
+                VirtualTrade.objects.select_for_update()
+                .select_related("profile", "decision_log")
+                .filter(status__in=["OPEN", "PARTIAL_TP1"])
+            )
+
+            for vt in open_trades:
+                profile = vt.profile
+                if profile is None and vt.profile_id:
+                    profile = BotProfile.objects.select_for_update().filter(id=vt.profile_id).first()
+                if profile is None:
+                    profile = BotProfile.objects.select_for_update().order_by("-id").first()
+
+                point_val = Decimal(str(getattr(profile, "point_value_per_lot", None) or "1.0000"))
+                exit_p = _get_current_close_price(vt)
+
+                rem_vol = vt.remaining_volume or Decimal("0.0000")
+                if rem_vol > Decimal("0.0000"):
+                    leg_pnl = _calc_leg_pnl(vt.side, vt.entry_price, exit_p, rem_vol, point_val)
+                    vt.realized_pnl = (vt.realized_pnl or Decimal("0.00")) + leg_pnl
+                    total_closed_pnl += leg_pnl
+                    if profile is not None:
+                        _apply_pnl_to_profile(profile, leg_pnl)
+
+                vt.remaining_volume = Decimal("0.0000")
+                vt.status = "CLOSED"
+                vt.closed_at = timezone.now()
+                vt.save(update_fields=["remaining_volume", "realized_pnl", "status", "closed_at"])
+
+                if vt.decision_log:
+                    vt.decision_log.result_status = "WIN" if vt.realized_pnl >= 0 else "LOSS"
+                    vt.decision_log.net_profit = vt.realized_pnl
+                    vt.decision_log.save(update_fields=["result_status", "net_profit"])
+
+                closed_count += 1
+
+        return {
+            "closed_count": closed_count,
+            "total_closed_pnl": float(total_closed_pnl.quantize(Decimal("0.01"))),
+            "reason": reason,
+        }
+
+    return _run_with_db_retry(_close_all_op)

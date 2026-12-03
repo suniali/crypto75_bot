@@ -11,6 +11,7 @@ from .views import (
     api_check_new_signals,
     api_latest_signal,
     api_live_telemetry,
+    api_close_all_virtual_trades
 )
 
 urlpatterns = [
@@ -29,4 +30,5 @@ urlpatterns = [
     path('api/check-signals/', api_check_new_signals, name='api_check_signals'),
     path('api/latest-signal/', api_latest_signal, name='api_latest_signal'),
     path('api/live/telemetry/', api_live_telemetry, name='api_live_telemetry'),
+    path('api/virtual-trades/close-all/', api_close_all_virtual_trades, name='api_close_all_virtual_trades'),
 ]

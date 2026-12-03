@@ -313,8 +313,8 @@ def api_live_telemetry(request):
     max_dd = float(getattr(profile, "max_drawdown_pct", 0.10) or 0.10) if profile else 0.10
 
     realized_bal = float(profile.balance) if profile else 0.0
-    final_floating = round(total_floating_pnl, 2) if has_floating_price else (0.0 if not active_trades_qs else None)
-    equity = round(realized_bal + (final_floating if final_floating is not None else 0.0), 2) if profile else None
+    final_floating = round(total_floating_pnl, 2) if active_trades_qs and has_floating_price else 0.0
+    equity = round(realized_bal + final_floating, 2) if profile else None
 
     currency_unit = CURENCY_UNIT
     if mt5_account and str(mt5_account.get("currency", "")).upper() in ("USC", "CENT"):
@@ -343,6 +343,22 @@ def api_live_telemetry(request):
         },
         "active_trades": serialized_active,
     })
+
+@login_required
+@require_POST
+def api_close_all_virtual_trades(request):
+    """بستن فوری تمام پوزیشن‌های مجازی باز."""
+    try:
+        from nds_bot.virtual_trade_service import close_all_virtual_trades
+        result = close_all_virtual_trades(reason="DASHBOARD_FORCE_CLOSE")
+        return JsonResponse({
+            "status": "success",
+            "message": f"{result['closed_count']} پوزیشن مجازی بسته شد.",
+            **result,
+        })
+    except Exception as exc:
+        logger.exception("Error closing all virtual trades: %s", exc)
+        return JsonResponse({"status": "error", "message": str(exc)}, status=500)
 
 @login_required
 def api_check_new_signals(request):

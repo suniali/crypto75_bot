@@ -1,5 +1,6 @@
 """Outbox Pattern: ارسال مطمئن سیگنال‌ها به تلگرام با Retry خودکار."""
 import logging
+import decouple
 from datetime import timedelta
 
 from django.db import close_old_connections, transaction
@@ -9,6 +10,7 @@ from bot_app.models import TradeDecisionLog
 from bot_app.services.telegram_service import try_send_signal, try_send_super_scalp_signal
 
 logger = logging.getLogger(__name__)
+SEND_TELEGRAM_SIGNALS = decouple.config("SEND_TELEGRAM_SIGNALS", cast=bool, default=False)
 
 MAX_ATTEMPTS = 10
 RETRY_WINDOW_MINUTES = 180
@@ -48,22 +50,22 @@ def process_pending_notifications():
             last_try = log.notification_sent_at or getattr(log, "created_at", None) or log.timestamp
             if timezone.now() < last_try + timedelta(seconds=wait_seconds):
                 continue
-
-        snapshot = log.features_snapshot or {}
-        strategy_type = str(snapshot.get("strategy_type") or "").upper()
-        signal_data = {
-            "log_id": log.id,
-            "symbol": log.symbol,
-            "action": log.action,
-            "timeframe": snapshot.get("timeframe", "M1"),
-            "features": snapshot,
-            "calculated_volume": snapshot.get("calculated_volume", 0),
-            "risk_amount_usd": snapshot.get("risk_amount_usd", 0),
-        }
-        if strategy_type == "SUPER_SCALP":
-            success, msg_id, error = try_send_super_scalp_signal(signal_data)
-        else:
-            success, msg_id, error = try_send_signal(signal_data)
+        if SEND_TELEGRAM_SIGNALS:
+            snapshot = log.features_snapshot or {}
+            strategy_type = str(snapshot.get("strategy_type") or "").upper()
+            signal_data = {
+                "log_id": log.id,
+                "symbol": log.symbol,
+                "action": log.action,
+                "timeframe": snapshot.get("timeframe", "M1"),
+                "features": snapshot,
+                "calculated_volume": snapshot.get("calculated_volume", 0),
+                "risk_amount_usd": snapshot.get("risk_amount_usd", 0),
+            }
+            if strategy_type == "SUPER_SCALP":
+                success, msg_id, error = try_send_super_scalp_signal(signal_data)
+            else:
+                success, msg_id, error = try_send_signal(signal_data)
 
         try:
             with transaction.atomic():
