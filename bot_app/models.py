@@ -291,3 +291,72 @@ class TradeDecisionLog(models.Model):
 
     def __str__(self):
         return f'{self.symbol} -> {self.action} (Confidence: {self.ai_confidence:.2f}) at {self.timestamp}'
+
+
+class BotProfile(models.Model):
+    """پروفایل مجازی ربات برای شبیه‌سازی معاملات بدون ارسال سفارش به متاتریدر."""
+    name = models.CharField(max_length=100, unique=True, default="NDS_SUPER_SCALP_BOT", verbose_name="نام پروفایل ربات")
+    initial_balance = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("100.00"), verbose_name="موجودی اولیه")
+    balance = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("100.00"), verbose_name="موجودی فعلی")
+    realized_pnl = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"), verbose_name="سود/زیان تحقق‌یافته")
+    peak_balance = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("100.00"), verbose_name="بیشترین موجودی")
+    current_drawdown_pct = models.FloatField(default=0.0, verbose_name="دراودان فعلی")
+    max_drawdown_pct = models.FloatField(default=0.10, verbose_name="حداکثر دراودان مجاز")
+    point_value_per_lot = models.DecimalField(max_digits=12, decimal_places=4, default=Decimal("1.0000"), verbose_name="ارزش هر واحد قیمت به ازای ۱ لات")
+    is_active = models.BooleanField(default=True, verbose_name="فعال")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="آخرین بروزرسانی")
+
+    class Meta:
+        verbose_name = "پروفایل مجازی ربات"
+        verbose_name_plural = "پروفایل‌های مجازی ربات"
+
+    def __str__(self):
+        return f"{self.name} | Balance: {CURENCY_UNIT}{self.balance:,.2f} | PnL: {CURENCY_UNIT}{self.realized_pnl:+,.2f}"
+
+
+class VirtualTrade(models.Model):
+    """معامله مجازی باز/بسته‌شده توسط ربات بدون ارتباط با متاتریدر."""
+    SIDE_CHOICES = [("BUY", "Buy"), ("SELL", "Sell")]
+    STATUS_CHOICES = [
+        ("OPEN", "Open"),
+        ("PARTIAL_TP1", "Partial TP1 (BE)"),
+        ("TP_HIT", "TP Hit"),
+        ("SL_HIT", "SL Hit"),
+        ("BE_HIT", "Break Even Hit"),
+    ]
+
+    profile = models.ForeignKey(BotProfile, on_delete=models.CASCADE, related_name="virtual_trades", verbose_name="پروفایل ربات")
+    decision_log = models.ForeignKey(
+        TradeDecisionLog,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="virtual_trades",
+        verbose_name="لاگ سیگنال",
+    )
+    symbol = models.CharField(max_length=20, db_index=True, verbose_name="نماد")
+    timeframe = models.CharField(max_length=10, default="M1", verbose_name="تایم فریم")
+    side = models.CharField(max_length=4, choices=SIDE_CHOICES, verbose_name="جهت")
+
+    entry_price = models.DecimalField(max_digits=20, decimal_places=8, verbose_name="قیمت ورود")
+    stop_loss = models.DecimalField(max_digits=20, decimal_places=8, verbose_name="حد ضرر فعلی")
+    tp1_price = models.DecimalField(max_digits=20, decimal_places=8, null=True, blank=True, verbose_name="تارگت اول (TP1)")
+    take_profit = models.DecimalField(max_digits=20, decimal_places=8, verbose_name="تارگت نهایی")
+
+    initial_volume = models.DecimalField(max_digits=12, decimal_places=4, verbose_name="حجم اولیه")
+    remaining_volume = models.DecimalField(max_digits=12, decimal_places=4, verbose_name="حجم باقیمانده")
+    tp1_hit = models.BooleanField(default=False, verbose_name="رسیدن به TP1 و بریک‌ایون")
+
+    realized_pnl = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"), verbose_name="سود/زیان تحقق‌یافته")
+    status = models.CharField(max_length=15, choices=STATUS_CHOICES, default="OPEN", db_index=True, verbose_name="وضعیت")
+
+    opened_at = models.DateTimeField(auto_now_add=True, verbose_name="زمان ورود مجازی")
+    closed_at = models.DateTimeField(null=True, blank=True, verbose_name="زمان بسته شدن")
+
+    class Meta:
+        verbose_name = "معامله مجازی ربات"
+        verbose_name_plural = "معاملات مجازی ربات"
+        ordering = ["-opened_at"]
+
+    def __str__(self):
+        return f"#{self.id} {self.symbol} {self.side} [{self.status}] rem={self.remaining_volume}"

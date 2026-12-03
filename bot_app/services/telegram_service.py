@@ -115,7 +115,7 @@ def _fmt_bool_badge(val: bool | None) -> str:
 
 
 def build_super_scalp_message(signal_data: dict) -> str:
-    """قالب کاربرپسند، خوانا و منظم سیگنال Super-Scalp NDS همراه با کانفیدنس AI و خلاصه تحلیل."""
+    """قالب کاربرپسند، خوانا و منظم سیگنال Super-Scalp NDS همراه با کانفیدنس AI، DVA و خلاصه تحلیل."""
     f = signal_data.get("features") or {}
     conf = f.get("confirmations") or {}
     chk = f.get("checklist") or {}
@@ -196,10 +196,7 @@ def build_super_scalp_message(signal_data: dict) -> str:
         f"HHRR {_fmt_bool_badge(hhrr_ok)}"
     )
 
-    # atr_val = mm.get("atr") if mm.get("atr") is not None else f.get("atr")
-    # atr_str = _fmt_price(atr_val)
-
-    sym_err = mm.get("symmetry_error") if mm.get("symmetry_error") is not None else f.get("symmetry_error")
+    sym_err = mm.get("symmetry_deviation_st") if mm.get("symmetry_deviation_st") is not None else f.get("symmetry_error")
     try:
         sym_str = f"{float(sym_err):.2%}" if sym_err is not None else "-"
     except (TypeError, ValueError):
@@ -233,11 +230,19 @@ def build_super_scalp_message(signal_data: dict) -> str:
     risk_usd_raw = (
         signal_data.get("risk_amount_usd")
         if signal_data.get("risk_amount_usd") is not None
-        else (f.get("risk_amount_usd") if f.get("risk_amount_usd") is not None else mm.get("risk_amount_usd"))
+        else (
+            f.get("risk_amount_usd")
+            if f.get("risk_amount_usd") is not None
+            else (mm.get("dva_risk_amount") if mm.get("dva_risk_amount") is not None else mm.get("risk_amount_usd"))
+        )
     )
     risk_usd = _fmt_price(risk_usd_raw, default="0")
 
-    risk_pct_raw = f.get("risk_percentage") if f.get("risk_percentage") is not None else mm.get("risk_percentage")
+    risk_pct_raw = (
+        f.get("risk_percentage")
+        if f.get("risk_percentage") is not None
+        else (mm.get("dva_risk_per_trade_pct") if mm.get("dva_risk_per_trade_pct") is not None else mm.get("risk_percentage"))
+    )
     risk_txt = (
         f"ریسک: <code>{html.escape(str(risk_pct_raw))}%</code> (<code>{risk_usd}</code>$)"
         if risk_pct_raw is not None
@@ -254,8 +259,14 @@ def build_super_scalp_message(signal_data: dict) -> str:
     hurst_str = f"{float(hurst_val):.3f}" if hurst_val is not None else "-"
     seq_stage = html.escape(str(f.get("sequence_stage") or mm.get("ns_sequence_stage") or "NONE"))
     seq_next = html.escape(str(f.get("expected_next") or mm.get("ns_expected_next") or "NONE"))
-    dva_lot = _fmt_price(dva.get("lot_size"), default=volume)
-    dva_dd = f"{float(dva.get('current_drawdown_pct', 0.0)):.1%}"
+    dva_lot = _fmt_price(dva.get("lot_size") or mm.get("dva_lot_size"), default=volume)
+    dva_dd_raw = dva.get("current_drawdown_pct", mm.get("dva_current_drawdown_pct", 0.0))
+    dva_dd_num = float(dva_dd_raw or 0.0)
+    dva_dd = f"{(dva_dd_num * 100 if dva_dd_num <= 1 else dva_dd_num):.1f}%"
+    cb_active = bool(dva.get("circuit_breaker_active") or mm.get("dva_circuit_breaker_active"))
+    dva_engine_status = "🔴 قفل (CB)" if cb_active else "🟢 نرمال"
+    bal_raw = dva.get("account_balance") if dva.get("account_balance") is not None else mm.get("dva_account_balance")
+    bal_txt = f" | بالانس: <code>{_fmt_price(bal_raw)}</code>$" if bal_raw is not None else ""
 
     return "\n".join([
         f"<b>{symbol}</b> • {side_label} • <code>{timeframe}</code> ({m30_txt})",
@@ -267,7 +278,8 @@ def build_super_scalp_message(signal_data: dict) -> str:
         f"چرخه: <code>{cycle_pol}</code>  |  هوک: <code>{hook_type}</code>  |  Hurst: <code>{hurst_str}</code>",
         f"خطای تقارن: <code>{sym_str}</code>  |  استراکچر: <code>{seq_stage} &rarr; {seq_next}</code>",
         f"🤖 <code>{html.escape(ai_txt)}</code>",
-        f"حجم: <code>{volume}</code> (DVA: <code>{dva_lot}</code> | DD: <code>{dva_dd}</code>)  |  {risk_txt}  |  <code>#{log_id}</code>",
+        f"🛡️ DVA: <b>{dva_engine_status}</b> | حجم: <code>{dva_lot}</code> | DD: <code>{dva_dd}</code>{bal_txt}",
+        f"{risk_txt}  |  <code>#{log_id}</code>",
         f"📝 <i>تحلیل: {summary_note}</i>",
     ])
 

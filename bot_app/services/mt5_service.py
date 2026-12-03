@@ -899,3 +899,108 @@ def get_broker_contract_size(symbol: str):
         point = symbol_info.point
         digits = symbol_info.digits
         return contract_size, point, digits
+
+def get_broker_account_snapshot() -> dict | None:
+    """دریافت بالانس، اکوییتی، سود شناور و ارز واقعی حساب از MT5."""
+    with mt5_session() as ok:
+        if not ok:
+            return None
+        acc = mt5.account_info()
+        if acc is None:
+            return None
+        return {
+            "balance": float(getattr(acc, "balance", 0.0) or 0.0),
+            "equity": float(getattr(acc, "equity", 0.0) or 0.0),
+            "floating_pnl": float(getattr(acc, "profit", 0.0) or 0.0),
+            "margin": float(getattr(acc, "margin", 0.0) or 0.0),
+            "margin_free": float(getattr(acc, "margin_free", 0.0) or 0.0),
+            "currency": str(getattr(acc, "currency", "") or "").strip(),
+            "login": getattr(acc, "login", None),
+            "server": getattr(acc, "server", None),
+        }
+
+
+def get_symbol_pricing_specs(symbol: str) -> dict:
+    """دریافت مشخصات قراردادی و تیک یک نماد از MT5 برای محاسبه دقیق PnL."""
+    resolved = get_or_find_symbol(symbol)
+    specs = {
+        "symbol": resolved,
+        "contract_size": 1.0,
+        "tick_value": None,
+        "tick_size": None,
+        "point": 0.01,
+        "digits": 2,
+        "bid": None,
+        "ask": None,
+    }
+    with mt5_session() as ok:
+        if not ok:
+            return specs
+
+        info = mt5.symbol_info(resolved)
+        if info is None:
+            return specs
+
+        if not info.visible:
+            mt5.symbol_select(resolved, True)
+            info = mt5.symbol_info(resolved) or info
+
+        contract_size = float(getattr(info, "trade_contract_size", 1.0) or 1.0)
+        tick_value = float(getattr(info, "trade_tick_value", 0.0) or 0.0)
+        tick_size = float(getattr(info, "trade_tick_size", 0.0) or 0.0)
+        point = float(getattr(info, "point", 0.0) or 0.0)
+        digits = int(getattr(info, "digits", 2) or 2)
+
+        tick = mt5.symbol_info_tick(resolved)
+        bid = float(tick.bid) if tick and getattr(tick, "bid", 0.0) else None
+        ask = float(tick.ask) if tick and getattr(tick, "ask", 0.0) else None
+
+        specs.update({
+            "contract_size": contract_size if contract_size > 0 else 1.0,
+            "tick_value": tick_value if tick_value > 0 else None,
+            "tick_size": tick_size if tick_size > 0 else (point if point > 0 else None),
+            "point": point if point > 0 else 0.01,
+            "digits": digits,
+            "bid": bid,
+            "ask": ask,
+        })
+        return specs
+
+
+def calculate_position_floating_pnl(
+    symbol: str,
+    side: str,
+    volume: float,
+    entry_price: float,
+    current_price: float,
+    mt5_reported_profit: float | None = None,
+) -> float:
+    """
+    محاسبه سود/زیان شناور پوزیشن بر اساس tick_value / tick_size در MT5
+    و fallback به contract_size در صورت نبود تیک زنده.
+    """
+    if mt5_reported_profit is not None:
+        try:
+            return float(mt5_reported_profit)
+        except (TypeError, ValueError):
+            pass
+
+    vol = float(volume or 0.0)
+    entry = float(entry_price or 0.0)
+    curr = float(current_price or 0.0)
+    if vol <= 0 or entry <= 0 or curr <= 0:
+        return 0.0
+
+    is_buy = str(side).upper() in ("BUY", "LONG")
+    price_diff = (curr - entry) if is_buy else (entry - curr)
+
+    specs = get_symbol_pricing_specs(symbol)
+    tick_val = specs.get("tick_value")
+    tick_sz = specs.get("tick_size")
+
+    if tick_val and tick_sz and tick_sz > 0:
+        ticks = price_diff / tick_sz
+        return float(ticks * tick_val * vol)
+
+    contract_size = float(specs.get("contract_size") or 1.0)
+    return float(price_diff * contract_size * vol)

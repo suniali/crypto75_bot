@@ -8,6 +8,8 @@ from bot_app.models import (
     TradeJournal,
     MarketCandle,
     TradeDecisionLog,
+    BotProfile,
+    VirtualTrade
     )
 
 CURENCY_UNIT=config("CURENCY_UNIT", default="$")
@@ -100,3 +102,42 @@ class TradeDecisionLogAdmin(admin.ModelAdmin):
         'result_status',
         'net_profit',
     )
+
+@admin.register(BotProfile)
+class BotProfileAdmin(admin.ModelAdmin):
+    list_display = (
+        'id',
+        'name',
+        'initial_balance', 
+        'balance',
+        'realized_pnl',
+        'peak_balance',
+        'current_drawdown_pct',
+        'max_drawdown_pct',
+        'point_value_per_lot',
+        'is_active',
+        'updated_at',
+        
+        )
+
+@admin.register(VirtualTrade)
+class VirtualTradeAdmin(admin.ModelAdmin):
+    list_display = (
+        'id',
+        'profile',
+        'decision_log', 
+        'symbol', 
+        'timeframe', 
+        'side', 
+        'entry_price', 
+        'stop_loss',
+        'tp1_price',
+        'take_profit',
+        'initial_volume',
+        'remaining_volume',
+        'tp1_hit',
+        'realized_pnl',
+        'status',
+        'opened_at',
+        'closed_at',
+        )

@@ -21,6 +21,7 @@ from nds_bot.scalp_engine import (
     NDSSuperScalpBot,
     ScalpSignal,
 )
+from nds_bot.virtual_trade_service import dispatch_signal_to_virtual_thread
 
 logger = logging.getLogger(__name__)
 
@@ -117,8 +118,10 @@ def _persist_and_notify_signal(
             features_snapshot=snapshot,
             notification_status="pending",
         )
-        enqueue_signal_for_notification(log_entry.id)
-        if bot.sinks:
+        
+        dispatch_signal_to_virtual_thread(sig=sig, decision_log=log_entry)
+        
+        if bot.send_telegram_signal and bot.sinks:
             try:
                 asyncio.run(bot.dispatch_signal(sig))
                 logger.info(

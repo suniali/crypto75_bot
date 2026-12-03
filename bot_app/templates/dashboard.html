@@ -2198,35 +2198,35 @@
         </div>
     </div>
 
-    <!-- 🎯 نوار باریک و تمام‌عرض آخرین سیگنال (پایین صفحه) -->
-    <div id="latestSignalWidget" class="fixed bottom-0 left-0 right-0 z-[90] hidden transition-all duration-300 ease-out">
-        <div id="widgetCard" class="w-full bg-[#050812]/95 backdrop-blur-md border-t border-cyan-500/40 px-4 py-2 shadow-[0_-4px_20px_rgba(0,243,255,0.12)] flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-4 gap-y-1.5 text-[11px] font-mono">
-            <div class="flex items-center gap-2 shrink-0">
-                <div id="widgetIcon" class="w-7 h-7 rounded-lg flex items-center justify-center bg-cyan-500/10 border border-cyan-500/30 shrink-0">
-                    <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path>
-                    </svg>
-                </div>
-                <span id="widgetSymbol" class="text-xs font-sans font-bold text-white">---</span>
-                <span id="widgetAction" class="text-[11px] font-bold px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-400">BUY</span>
-                <span id="widgetBadge" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300">NDS</span>
-                <span id="widgetTime" class="text-[10px] text-slate-400">--:--</span>
-                <span id="widgetStatus" class="text-[10px] text-cyan-300 truncate max-w-[120px]">در حال دریافت...</span>
+
+    <!-- نوار یکپارچه وضعیت زنده: بالانس/Equity + DVA + آخرین سیگنال + معاملات باز -->
+    <div id="unifiedLiveBar"
+        class="fixed bottom-0 left-0 right-0 z-[90] h-11 bg-[#050812]/95 backdrop-blur-md border-t border-cyan-500/40 px-3 text-[11px] font-mono text-slate-200 shadow-[0_-4px_20px_rgba(0,243,255,0.12)] flex items-center">
+        <div class="w-full max-w-[1760px] mx-auto flex items-center justify-between gap-2 overflow-x-auto whitespace-nowrap no-scrollbar">
+
+            <!-- ۱. بالانس، Equity و Floating PnL -->
+            <div class="flex items-center gap-2 shrink-0 pr-1">
+                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span id="liveBalanceCompact" class="text-emerald-300 font-bold">NDS: -</span>
+                <span id="liveFloatingCompact" class="px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300">Float: -</span>
+                <span id="liveDdCompact" class="text-slate-400 hidden sm:inline">DD: -</span>
             </div>
 
-            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-300 min-w-0 flex-1 justify-center">
-                <span id="widgetEntry">ورود: -</span>
-                <span id="widgetSl" class="text-rose-300">حد ضرر: -</span>
-                <span id="widgetTp1" class="text-amber-300">TP1 (1/3): -</span>
-                <span id="widgetTpFinal" class="text-emerald-300">هدف نهایی: -</span>
-                <span id="widgetSetup" class="text-slate-300/90 truncate max-w-[260px]" title="">ستاپ: -</span>
+            <span class="text-slate-700 shrink-0">|</span>
+
+            <!-- ۲. وضعیت ثابت و تک‌خطی DVA -->
+            <div id="liveDvaCompact"
+                class="px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 shrink-0">
+                DVA: -
             </div>
 
-            <div class="flex items-center gap-3 shrink-0 text-[10px] text-slate-400">
-                <span id="widgetVolume">حجم: -</span>
-                <span id="widgetAi">AI: -</span>
-                <span id="widgetDvaMeta" class="text-cyan-300/80 truncate max-w-[190px]">DVA-AR: -</span>
+            <span class="text-slate-700 shrink-0">|</span>
+
+            <!-- ۴. معاملات باز با Floating PnL هر پوزیشن -->
+            <div id="liveTradesCompact" class="flex items-center gap-1.5 shrink-0">
+                <span class="text-slate-400">Open: 0</span>
             </div>
+
         </div>
     </div>
     <!-- اسکریپت رندر نمودارها -->
@@ -3119,30 +3119,28 @@
             setInterval(tick, 1000);
         })();
         
-        // 🟢 نوتیفیکیشن شناور سیگنال
+        // 🟢 سیستم یکپارچه نوتیفیکیشن سیگنال، نوار زنده DVA و معاملات باز
         document.addEventListener("DOMContentLoaded", function () {
             let lastSignalId = null;
             let toastTimeout;
 
             const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 
-            function syncBottomScrollPadding() {
-                const widget = document.getElementById("latestSignalWidget");
+            function syncUnifiedBottomLayout() {
+                const bar = document.getElementById("unifiedLiveBar");
                 const toast = document.getElementById("signalToast");
-                if (!widget) return;
+                const barVisible = Boolean(bar && !bar.classList.contains("hidden"));
+                const barHeight = barVisible ? (bar.getBoundingClientRect().height || 44) : 0;
 
-                if (widget.classList.contains("hidden")) {
-                    document.body.style.paddingBottom = "0px";
-                    if (toast) toast.style.bottom = "20px";
-                    return;
-                }
+                // بافر کافی تا هیچ محتوایی در انتهای صفحه زیر نوار یکپارچه نرود
+                const extraBuffer = barVisible ? 84 : 24;
+                document.body.style.paddingBottom = `${Math.ceil(barHeight + extraBuffer)}px`;
 
-                const barHeight = widget.getBoundingClientRect().height || 44;
-                // فضای اضافی برای اینکه هنگام اسکرول به انتهای صفحه، اطلاعات زیر نوار پنهان نمانند
-                const extraScrollBuffer = 28;
-                document.body.style.paddingBottom = `${Math.ceil(barHeight + extraScrollBuffer)}px`;
                 if (toast) {
-                    toast.style.bottom = `${Math.ceil(barHeight + 12)}px`;
+                    toast.style.bottom = barVisible
+                        ? `${Math.ceil(barHeight + 16)}px`
+                        : "24px";
+                    toast.style.zIndex = "100";
                 }
             }
 
@@ -3150,7 +3148,7 @@
                 if (audioCtx.state === "suspended") {
                     audioCtx.resume().then(() => {
                         console.log("🔊 Audio Unlocked! Sound is ready.");
-                    });
+                    }).catch(() => {});
                 }
             }, { once: true });
 
@@ -3174,17 +3172,41 @@
                 return (sig && typeof sig.confirmations === "object" && sig.confirmations !== null) ? sig.confirmations : {};
             }
 
-            function getDvaInfo(sig) {
+            function getDvaInfo(sig, apiPayload = {}) {
                 const feat = getFeat(sig);
                 const metrics = getMetrics(sig);
                 const dvaObj = (feat.dva_risk && typeof feat.dva_risk === "object") ? feat.dva_risk : {};
+                const profileObj = (apiPayload.bot_profile && typeof apiPayload.bot_profile === "object")
+                    ? apiPayload.bot_profile
+                    : ((sig && typeof sig.bot_profile === "object") ? sig.bot_profile : {});
+
+                const balance = (
+                    apiPayload.balance ??
+                    apiPayload.account_balance ??
+                    profileObj.balance ??
+                    sig?.balance ??
+                    sig?.account_balance ??
+                    dvaObj.account_balance ??
+                    metrics.dva_account_balance
+                );
+
+                const realizedPnl = (
+                    apiPayload.realized_pnl ??
+                    profileObj.realized_pnl ??
+                    sig?.realized_pnl ??
+                    dvaObj.realized_pnl
+                );
+
                 return {
-                    lot: dvaObj.lot_size ?? sig.calculated_volume ?? feat.calculated_volume ?? metrics.dva_lot_size,
-                    curDd: dvaObj.current_drawdown_pct ?? metrics.dva_current_drawdown_pct,
-                    maxDd: dvaObj.max_drawdown_pct ?? metrics.dva_max_drawdown_pct,
+                    lot: dvaObj.lot_size ?? sig?.calculated_volume ?? feat.calculated_volume ?? metrics.dva_lot_size,
+                    riskAmount: metrics.dva_risk_amount ?? dvaObj.risk_amount_usd ?? sig?.risk_amount_usd ?? feat.risk_amount_usd,
+                    balance,
+                    realizedPnl,
+                    curDd: dvaObj.current_drawdown_pct ?? profileObj.current_drawdown_pct ?? metrics.dva_current_drawdown_pct,
+                    maxDd: dvaObj.max_drawdown_pct ?? profileObj.max_drawdown_pct ?? metrics.dva_max_drawdown_pct,
                     recover: dvaObj.loss_to_recover ?? metrics.dva_loss_to_recover,
                     horizon: dvaObj.recovery_horizon_trades ?? metrics.dva_recovery_horizon,
-                    cbActive: Boolean(dvaObj.circuit_breaker_active ?? metrics.dva_circuit_breaker_active),
+                    cbActive: Boolean(dvaObj.circuit_breaker_active ?? profileObj.circuit_breaker_active ?? metrics.dva_circuit_breaker_active),
                 };
             }
 
@@ -3200,6 +3222,33 @@
                 const num = Number(val);
                 if (Number.isNaN(num) || num === 0) return "-";
                 return num.toFixed(2);
+            }
+
+            function fmtMoney(val) {
+                if (val === null || val === undefined || val === "") return null;
+                const num = Number(val);
+                if (Number.isNaN(num)) return null;
+                return num.toFixed(2);
+            }
+
+            function formatSignedMoney(val, unit = "$") {
+                if (val === null || val === undefined || val === "") return "-";
+                const num = Number(val);
+                if (Number.isNaN(num)) return "-";
+                const sign = num > 0 ? "+" : "";
+                return `${sign}${unit}${num.toFixed(2)}`;
+            }
+
+            function formatLiveBalance(sig, apiPayload = {}) {
+                const dva = getDvaInfo(sig, apiPayload);
+                const balStr = fmtMoney(dva.balance);
+                if (balStr === null) return "بالانس: -";
+                const pnlNum = Number(dva.realizedPnl ?? NaN);
+                if (!Number.isNaN(pnlNum) && pnlNum !== 0) {
+                    const sign = pnlNum > 0 ? "+" : "";
+                    return `بالانس: $${balStr} (${sign}${pnlNum.toFixed(2)})`;
+                }
+                return `بالانس: $${balStr}`;
             }
 
             function fmtAi(sig) {
@@ -3226,14 +3275,11 @@
             }
 
             function shouldPlayAlertSound(signal) {
-                if (!isScalpSignal(signal)) {
-                    return true;
-                }
+                if (!isScalpSignal(signal)) return true;
                 const feat = getFeat(signal);
                 const approved = signal.ai_approved ?? feat.ai_approved;
-                if (approved === undefined || approved === null) {
-                    return true;
-                }
+                // اگر مقدار تایید AI نامشخص یا خالی بود، اجازه پخش بده تا آلرت اسکلپ از دست نرود
+                if (approved === undefined || approved === null || approved === "") return true;
                 return approved === true;
             }
 
@@ -3295,37 +3341,26 @@
                 return isScalpSignal(sig) ? "ستاپ اسکلپ NDS (کمر فلگ)" : "ستاپ تحلیلی NDS";
             }
 
-            function formatVolumeOrRisk(sig) {
+            function formatVolumeOrRisk(sig, apiPayload = {}) {
                 const feat = getFeat(sig);
-                const dva = getDvaInfo(sig);
-                if (dva.cbActive) {
-                    return "DVA: قفل (Circuit Breaker)";
-                }
+                const dva = getDvaInfo(sig, apiPayload);
+                if (dva.cbActive) return "DVA: قفل (Circuit Breaker)";
+
                 const volNum = Number(dva.lot ?? NaN);
+                const riskAmtNum = Number(dva.riskAmount ?? NaN);
+                const riskPart = (!Number.isNaN(riskAmtNum) && riskAmtNum > 0) ? ` ($${riskAmtNum.toFixed(2)})` : "";
                 if (!Number.isNaN(volNum) && volNum > 0) {
-                    return `حجم DVA: ${fmtLot(volNum)} لات`;
+                    return `حجم DVA: ${fmtLot(volNum)} لات${riskPart}`;
                 }
                 const riskPct = Number(sig.risk_percentage ?? feat.risk_percentage ?? NaN);
                 if (!Number.isNaN(riskPct) && riskPct > 0) {
-                    return `ریسک: ${fmtLot(riskPct)}%`;
+                    return `ریسک: ${fmtLot(riskPct)}%${riskPart}`;
                 }
                 const finalRr = Number(sig.final_rr ?? feat.rr ?? NaN);
                 if (!Number.isNaN(finalRr) && finalRr > 0) {
                     return `R:R: 1:${fmtLot(finalRr)}`;
                 }
                 return "حجم: تحلیلی";
-            }
-
-            function formatDvaMeta(sig) {
-                const dva = getDvaInfo(sig);
-                const curDdNum = Number(dva.curDd ?? 0);
-                const maxDdNum = Number(dva.maxDd ?? 0.10);
-                const recNum = Number(dva.recover ?? 0);
-                const curPct = (curDdNum <= 1 ? curDdNum * 100 : curDdNum).toFixed(1);
-                const maxPct = (maxDdNum <= 1 ? maxDdNum * 100 : maxDdNum).toFixed(1);
-                const statusTxt = dva.cbActive ? "Circuit Breaker فعال" : "نرمال";
-                const recTxt = recNum > 0 ? ` | بازیابی: ${recNum.toFixed(2)}` : "";
-                return `DVA-AR (${statusTxt}): DD ${curPct}%/${maxPct}%${recTxt}`;
             }
 
             function getTakeProfitValue(sig) {
@@ -3343,30 +3378,32 @@
                 return sig.stop_loss ?? feat.stop_loss ?? feat.sl;
             }
 
-            function playAlertSound(isScalp = false) {
-                if (audioCtx.state === "suspended") {
-                    audioCtx.resume();
-                }
+            async function playAlertSound(isScalp = false) {
                 try {
+                    if (audioCtx.state === "suspended") {
+                        await audioCtx.resume();
+                    }
+
                     const playBeep = (freq, startTime, duration, volume, type = "sine") => {
                         const osc = audioCtx.createOscillator();
                         const gain = audioCtx.createGain();
                         osc.type = type;
-                        osc.frequency.value = freq;
+                        osc.frequency.setValueAtTime(freq, startTime);
 
-                        gain.gain.setValueAtTime(volume, startTime);
-                        gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+                        gain.gain.setValueAtTime(0.001, startTime);
+                        gain.gain.exponentialRampToValueAtTime(Math.max(volume, 0.01), startTime + 0.02);
+                        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
                         osc.connect(gain);
                         gain.connect(audioCtx.destination);
                         osc.start(startTime);
-                        osc.stop(startTime + duration);
+                        osc.stop(startTime + duration + 0.02);
                     };
 
-                    const now = audioCtx.currentTime;
+                    const now = audioCtx.currentTime + 0.03;
                     if (isScalp) {
-                        playBeep(1174.66, now, 0.12, 0.45, "triangle");
-                        playBeep(1567.98, now + 0.15, 0.16, 0.45, "triangle");
+                        playBeep(1174.66, now, 0.14, 0.5, "triangle");
+                        playBeep(1567.98, now + 0.17, 0.18, 0.5, "triangle");
                     } else {
                         playBeep(659.25, now, 0.25, 0.85, "sine");
                         playBeep(880.00, now + 0.28, 0.25, 0.85, "sine");
@@ -3377,8 +3414,11 @@
                 }
             }
 
-            function showToast(signal) {
-                syncBottomScrollPadding();
+
+            function showToast(signal, apiPayload = {}) {
+                renderCompactSignal(signal, true);
+                syncUnifiedBottomLayout();
+
                 const toast = document.getElementById("signalToast");
                 const toastCard = document.getElementById("toastCard");
                 const badge = document.getElementById("toastStrategyBadge");
@@ -3387,27 +3427,31 @@
                 const setupEl = document.getElementById("toastSetup");
                 const sub = document.getElementById("toastSub");
 
+                if (!toast || !toastCard) return;
+
                 const isBuy = signal.action === "BUY" || signal.action === "LONG";
                 const isScalp = isScalpSignal(signal);
                 const actionColor = isBuy ? "text-emerald-400" : "text-rose-400";
                 const sideFa = isBuy ? "خرید (BUY)" : "فروش (SELL)";
 
-                badge.innerText = getStrategyLabel(signal);
-                badge.className = isScalp
-                    ? "text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                    : "text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/50";
+                if (badge) {
+                    badge.innerText = getStrategyLabel(signal);
+                    badge.className = isScalp
+                        ? "text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                        : "text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/50";
+                }
 
                 toastCard.className = isScalp
                     ? "bg-[#050812] border border-amber-400/70 rounded-xl p-4 shadow-[0_0_16px_rgba(251,191,36,0.2)] flex items-start gap-4 min-w-[350px] max-w-[440px] relative"
                     : "bg-[#050812] border-2 border-[#00f3ff] rounded-xl p-4 shadow-[0_0_26px_rgba(0,243,255,0.4)] flex items-start gap-4 min-w-[350px] max-w-[440px] relative";
 
-                title.innerHTML = `سیگنال <span class="${actionColor}">${sideFa}</span> — ${signal.symbol}`;
+                if (title) title.innerHTML = `سیگنال <span class="${actionColor}">${sideFa}</span> — ${signal.symbol}`;
 
                 const tp1Val = signal.tp1 ?? getFeat(signal).tp1;
                 const tp1Text = (!isScalp && Number(tp1Val) > 0) ? ` | TP1: ${fmtPrice(tp1Val)}` : "";
-                desc.innerText = `ورود: ${fmtPrice(getEntryValue(signal))} | SL: ${fmtPrice(getStopLossValue(signal))}${tp1Text} | TP: ${fmtPrice(getTakeProfitValue(signal))}`;
-                setupEl.innerText = getSetupSummary(signal);
-                sub.innerText = `${formatVolumeOrRisk(signal)} | ${fmtAi(signal)} | ${formatDvaMeta(signal)}`;
+                if (desc) desc.innerText = `ورود: ${fmtPrice(getEntryValue(signal))} | SL: ${fmtPrice(getStopLossValue(signal))}${tp1Text} | TP: ${fmtPrice(getTakeProfitValue(signal))}`;
+                if (setupEl) setupEl.innerText = getSetupSummary(signal);
+                if (sub) sub.innerText = `${formatLiveBalance(signal, apiPayload)} | ${formatVolumeOrRisk(signal, apiPayload)} | ${fmtAi(signal)}`;
 
                 toast.classList.remove("translate-y-20", "opacity-0");
                 toast.classList.add("translate-y-0", "opacity-100");
@@ -3417,7 +3461,6 @@
                 }
 
                 if (toastTimeout) clearTimeout(toastTimeout);
-
                 const displayDuration = isScalp ? 10000 : 18000;
                 toastTimeout = setTimeout(() => {
                     toast.classList.remove("translate-y-0", "opacity-100");
@@ -3436,7 +3479,8 @@
                     .then(data => {
                         if (data.status === "init") {
                             lastSignalId = data.last_id;
-                        } else if (data.status === "success" && data.new_signals.length > 0) {
+                            syncLatestSignalBadge();
+                        } else if (data.status === "success" && Array.isArray(data.new_signals) && data.new_signals.length > 0) {
                             const ordered = [...data.new_signals].sort((a, b) => {
                                 const prioA = isScalpSignal(a) ? 1 : 0;
                                 const prioB = isScalpSignal(b) ? 1 : 0;
@@ -3445,105 +3489,135 @@
                             });
 
                             ordered.forEach(sig => {
-                                showToast(sig);
-                                lastSignalId = Math.max(lastSignalId, sig.id);
+                                showToast(sig, data);
+                                lastSignalId = Math.max(lastSignalId ?? 0, sig.id);
                             });
+
+                            syncLatestSignalBadge();
                         }
                     })
                     .catch(err => console.error("Error checking signals:", err));
             }
 
-            function updateLatestSignalWidget() {
+            function syncLatestSignalBadge() {
                 fetch("{% url 'api_latest_signal' %}")
                     .then(res => res.json())
                     .then(data => {
-                        const widget = document.getElementById("latestSignalWidget");
-                        const widgetCard = document.getElementById("widgetCard");
-
                         if (data.status === "no_signal" || !data.signal) {
-                            widget.classList.add("hidden");
-                            syncBottomScrollPadding();
+                            renderCompactSignal(null, false);
                             return;
                         }
-
-                        const sig = data.signal;
-                        const feat = getFeat(sig);
-                        const isBuy = sig.action === "BUY" || sig.action === "LONG";
-                        const isScalp = isScalpSignal(sig);
-
-                        widget.classList.remove("hidden");
-                        widgetCard.className = isScalp
-                            ? "w-full bg-[#050812]/95 backdrop-blur-md border-t border-amber-400/50 px-4 py-2 shadow-[0_-4px_16px_rgba(251,191,36,0.12)] flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-4 gap-y-1.5 text-[11px] font-mono"
-                            : "w-full bg-[#050812]/95 backdrop-blur-md border-t-2 border-cyan-400/60 px-4 py-2 shadow-[0_-4px_24px_rgba(0,243,255,0.18)] flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-4 gap-y-1.5 text-[11px] font-mono";
-
-                        document.getElementById("widgetSymbol").innerText = sig.symbol;
-
-                        const badgeEl = document.getElementById("widgetBadge");
-                        badgeEl.innerText = getStrategyLabel(sig);
-                        badgeEl.className = isScalp
-                            ? "text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                            : "text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/40";
-
-                        document.getElementById("widgetTime").innerText = sig.time || "--:--";
-
-                        const actionEl = document.getElementById("widgetAction");
-                        actionEl.innerText = sig.action;
-                        actionEl.className = isBuy
-                            ? "text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400"
-                            : "text-[11px] font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-400";
-
-                        const statusEl = document.getElementById("widgetStatus");
-                        statusEl.innerText = sig.notification_text || (sig.notification_status === "sent" ? "ارسال شده" : "در صف ارسال");
-                        statusEl.className = `text-[10px] truncate max-w-[120px] ${sig.notification_color || "text-cyan-300"}`;
-
-                        const setupText = getSetupSummary(sig);
-                        const widgetSetupEl = document.getElementById("widgetSetup");
-                        widgetSetupEl.innerText = setupText;
-                        widgetSetupEl.title = setupText;
-
-                        document.getElementById("widgetEntry").innerText = `ورود: ${fmtPrice(getEntryValue(sig))}`;
-                        document.getElementById("widgetSl").innerText = `حد ضرر: ${fmtPrice(getStopLossValue(sig))}`;
-
-                        const tp1Val = sig.tp1 ?? feat.tp1;
-                        const tp1El = document.getElementById("widgetTp1");
-                        if (isScalp || Number(tp1Val) <= 0) {
-                            tp1El.innerText = "TP1: تک‌تارگت";
-                            tp1El.className = "text-slate-500";
-                        } else {
-                            tp1El.innerText = `TP1 (1/3): ${fmtPrice(tp1Val)}`;
-                            tp1El.className = "text-amber-300";
-                        }
-
-                        document.getElementById("widgetTpFinal").innerText = `هدف نهایی: ${fmtPrice(getTakeProfitValue(sig))}`;
-                        document.getElementById("widgetVolume").innerText = formatVolumeOrRisk(sig);
-                        document.getElementById("widgetAi").innerText = fmtAi(sig);
-                        document.getElementById("widgetDvaMeta").innerText = formatDvaMeta(sig);
-
-                        const iconEl = document.getElementById("widgetIcon");
-                        if (isBuy) {
-                            iconEl.className = "w-7 h-7 rounded-lg flex items-center justify-center bg-emerald-500/10 border border-emerald-500/30 shrink-0";
-                            iconEl.querySelector("svg").className = "w-4 h-4 text-emerald-400";
-                        } else {
-                            iconEl.className = "w-7 h-7 rounded-lg flex items-center justify-center bg-rose-500/10 border border-rose-500/30 shrink-0";
-                            iconEl.querySelector("svg").className = "w-4 h-4 text-rose-400";
-                        }
-
-                        syncBottomScrollPadding();
+                        renderCompactSignal(data.signal, false);
                     })
-                    .catch(err => {
-                        console.error("Widget update error:", err);
-                        document.getElementById("latestSignalWidget").classList.add("hidden");
-                        syncBottomScrollPadding();
-                    });
+                    .catch(err => console.error("Latest signal sync error:", err));
             }
 
-            window.addEventListener("resize", syncBottomScrollPadding);
+            // 🟢 نوار یکپارچه بالانس، Equity، Floating PnL، DVA و معاملات باز
+            async function pollUnifiedLiveBar() {
+                const bar = document.getElementById("unifiedLiveBar");
+                const balEl = document.getElementById("liveBalanceCompact");
+                const fltEl = document.getElementById("liveFloatingCompact");
+                const ddEl = document.getElementById("liveDdCompact");
+                const dvaEl = document.getElementById("liveDvaCompact");
+                const tradesEl = document.getElementById("liveTradesCompact");
+                if (!bar) return;
 
-            setTimeout(checkForNewSignals, 2000);
+                try {
+                    const res = await fetch("{% url 'api_live_telemetry' %}");
+                    if (!res.ok) return;
+                    const data = await res.json();
+                    const unit = data.currency_unit || "$";
+                    const acc = data.account;
+                    const dva = data.dva_engine || {};
+                    const activeTrades = Array.isArray(data.active_trades) ? data.active_trades : [];
+
+                    if (acc) {
+                        const eqVal = acc.equity != null ? Number(acc.equity) : Number(acc.balance);
+                        if (balEl) {
+                            balEl.textContent = `Bal: ${unit}${Number(acc.balance).toFixed(2)} | Eq: ${unit}${eqVal.toFixed(2)}`;
+                        }
+
+                        if (fltEl) {
+                            const fltNum = acc.floating_pnl != null ? Number(acc.floating_pnl) : null;
+                            if (fltNum !== null) {
+                                fltEl.textContent = `Float: ${formatSignedMoney(fltNum, unit)}`;
+                                fltEl.className = fltNum >= 0
+                                    ? "px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-bold"
+                                    : "px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300 font-bold";
+                            } else {
+                                fltEl.textContent = "Float: N/A";
+                                fltEl.className = "px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-400";
+                            }
+                        }
+
+                        if (ddEl) {
+                            const curPct = (Number(acc.current_drawdown_pct || 0) <= 1
+                                ? Number(acc.current_drawdown_pct || 0) * 100
+                                : Number(acc.current_drawdown_pct || 0)).toFixed(1);
+                            const maxPct = (Number(acc.max_drawdown_pct || 0.10) <= 1
+                                ? Number(acc.max_drawdown_pct || 0.10) * 100
+                                : Number(acc.max_drawdown_pct || 0.10)).toFixed(1);
+                            ddEl.textContent = `Peak: ${unit}${Number(acc.peak_balance || 0).toFixed(2)} | DD: ${curPct}%/${maxPct}%`;
+                        }
+                    }
+
+                    if (dvaEl) {
+                        const cbState = dva.circuit_breaker_active ? "🔒 قفل (CB)" : "🟢 فعال";
+                        const recVal = Number(dva.loss_to_recover || 0);
+                        const recoverTxt = recVal > 0 ? ` | جبران: ${unit}${recVal.toFixed(2)}` : "";
+                        const lotTxt = dva.last_lot_size != null && Number(dva.last_lot_size) > 0
+                            ? ` | لات: ${Number(dva.last_lot_size).toFixed(2)}`
+                            : "";
+                        dvaEl.textContent = `DVA ${cbState}${lotTxt}${recoverTxt}`;
+                        dvaEl.className = dva.circuit_breaker_active
+                            ? "px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/40 text-rose-300 font-bold shrink-0"
+                            : "px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 shrink-0";
+                    }
+
+                    if (tradesEl) {
+                        if (!activeTrades.length) {
+                            tradesEl.innerHTML = `<span class="text-slate-400 shrink-0">Open: 0</span>`;
+                        } else {
+                            tradesEl.innerHTML = activeTrades.map(t => {
+                                const isBuy = (t.side || "").toUpperCase() === "BUY";
+                                const sideColor = isBuy
+                                    ? "text-emerald-300 border-emerald-500/35 bg-emerald-500/10"
+                                    : "text-rose-300 border-rose-500/35 bg-rose-500/10";
+                                const tp1Badge = t.tp1_hit ? ` · <span class="text-amber-300">TP1/BE ✓</span>` : "";
+                                const fPnlNum = t.floating_pnl != null ? Number(t.floating_pnl) : null;
+                                const fPnlHtml = fPnlNum !== null
+                                    ? ` · <strong class="${fPnlNum >= 0 ? "text-emerald-300" : "text-rose-300"}">${formatSignedMoney(fPnlNum, unit)}</strong>`
+                                    : "";
+
+                                return `
+                                    <span class="px-2 py-0.5 rounded border ${sideColor} shrink-0">
+                                        #${t.id} <strong>${t.symbol}</strong> ${t.side} [${t.status}${tp1Badge}]
+                                        · Vol:${Number(t.remaining_volume).toFixed(2)}/${Number(t.initial_volume).toFixed(2)}
+                                        · Entry:${t.entry_price} · SL:${t.stop_loss} · TP:${t.take_profit}${fPnlHtml}
+                                    </span>
+                                `;
+                            }).join("");
+                        }
+                    }
+
+                    syncUnifiedBottomLayout();
+                } catch (e) {
+                    console.error("Unified live bar error:", e);
+                    syncUnifiedBottomLayout();
+                }
+            }
+
+            window.addEventListener("resize", syncUnifiedBottomLayout);
+
+            syncUnifiedBottomLayout();
+            setTimeout(checkForNewSignals, 1000);
             setInterval(checkForNewSignals, 5000);
 
-            setTimeout(updateLatestSignalWidget, 1000);
-            setInterval(updateLatestSignalWidget, 10000);
+            setTimeout(syncLatestSignalBadge, 500);
+            setInterval(syncLatestSignalBadge, 10000);
+
+            pollUnifiedLiveBar();
+            setInterval(pollUnifiedLiveBar, 2500);
         });
     </script>
 </body>

@@ -13,7 +13,7 @@ from django.views.decorators.http import require_POST
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 
-from .models import TradeJournal,TradeDecisionLog
+from .models import TradeJournal,TradeDecisionLog,BotProfile,VirtualTrade,MarketCandle
 from .services.bakup_restore_service import backup_database,get_backups,restore_backup
 from bot_app.services.analysis_service import calculate_trading_metrics, analyze_trades_with_gemini
 
@@ -24,6 +24,7 @@ CACHE_DIR.mkdir(exist_ok=True)
 
 CURENCY_UNIT=config("CURENCY_UNIT", default="$")
 VERSION=config("VERSION", default="1.0.0")
+
 
 def _pick_num(features: dict, keys: list[str], default=0):
     if not isinstance(features, dict):
@@ -63,13 +64,45 @@ def _parse_nds_explanation_prices(text: str) -> dict[str, float]:
     return parsed
 
 
+def _get_live_account_and_dva_payload() -> dict:
+    """استخراج ایمن بالانس و وضعیت زنده پروفایل ربات در صورت وجود مدل مربوطه."""
+    try:
+        from django.apps import apps
+        BotProfile = apps.get_model("bot_app", "BotProfile")
+        if BotProfile is None:
+            return {}
+        profile = BotProfile.objects.filter(is_active=True).order_by("-updated_at").first() or BotProfile.objects.order_by("-id").first()
+        if not profile:
+            return {}
+
+        balance = getattr(profile, "balance", getattr(profile, "account_balance", None))
+        realized_pnl = getattr(profile, "realized_pnl", getattr(profile, "net_pnl", None))
+        cur_dd = getattr(profile, "current_drawdown_pct", 0.0)
+        max_dd = getattr(profile, "max_drawdown_pct", 0.10)
+        cb_active = bool(max_dd and float(cur_dd or 0.0) >= float(max_dd))
+
+        return {
+            "balance": float(balance) if balance is not None else None,
+            "account_balance": float(balance) if balance is not None else None,
+            "realized_pnl": float(realized_pnl) if realized_pnl is not None else None,
+            "bot_profile": {
+                "balance": float(balance) if balance is not None else None,
+                "realized_pnl": float(realized_pnl) if realized_pnl is not None else None,
+                "current_drawdown_pct": float(cur_dd or 0.0),
+                "max_drawdown_pct": float(max_dd or 0.10),
+                "circuit_breaker_active": cb_active,
+            },
+        }
+    except Exception:
+        return {}
+
+
 def _serialize_signal(sig, include_notification: bool = False) -> dict:
     features = sig.features_snapshot or {}
     raw_strategy = str(features.get("strategy_type") or features.get("strategy") or "").upper()
     is_super_scalp = "SCALP" in raw_strategy
     strategy_type = "SUPER_SCALP" if is_super_scalp else "NDS"
 
-    # استخراج تایم‌فریم از features یا nds_key (مثلاً XAUUSD_l_M1_...)
     timeframe = str(features.get("timeframe") or "")
     if not timeframe and isinstance(features.get("nds_key"), str):
         parts = features["nds_key"].split("_")
@@ -83,18 +116,33 @@ def _serialize_signal(sig, include_notification: bool = False) -> dict:
     entry_price = _pick_num(features, ["entry_price", "entry", "price"], parsed_prices.get("entry_price", 0))
     stop_loss = _pick_num(features, ["stop_loss", "sl"], parsed_prices.get("stop_loss", 0))
     tp1 = _pick_num(features, ["tp1"], parsed_prices.get("tp1", 0))
-    take_profit = _pick_num(features, ["take_profit", "tp_final", "tp"], parsed_prices.get("take_profit", 0))
+    take_profit = _pick_num(features, ["take_profit", "tp_final", "tp", "tp_z"], parsed_prices.get("take_profit", 0))
     calculated_volume = _pick_num(features, ["calculated_volume", "volume", "lot"], 0)
-    risk_amount_usd = _pick_num(features, ["risk_amount_usd", "risk_usd"], 0)
-    risk_percentage = _pick_num(features, ["risk_percentage"], 0)
+
+    math_metrics = features.get("math_metrics") if isinstance(features.get("math_metrics"), dict) else {}
+    dva_risk = features.get("dva_risk") if isinstance(features.get("dva_risk"), dict) else {}
+    confirmations = features.get("confirmations") if isinstance(features.get("confirmations"), dict) else {}
+
+    risk_amount_usd = _pick_num(
+        features,
+        ["risk_amount_usd", "risk_usd"],
+        _pick_num(math_metrics, ["dva_risk_amount", "risk_amount_usd"], 0),
+    )
+    risk_percentage = _pick_num(
+        features,
+        ["risk_percentage"],
+        _pick_num(math_metrics, ["dva_risk_per_trade_pct", "risk_percentage"], 0),
+    )
     tp1_rr = _pick_num(features, ["tp1_rr"], 0)
-    final_rr = _pick_num(features, ["final_rr"], 0)
+    final_rr = _pick_num(features, ["final_rr", "rr"], 0)
 
     ai_prob = _pick_num(features, ["ai_prob", "ai_confidence"], None)
     if ai_prob is None and getattr(sig, "ai_confidence", None) is not None:
         ai_prob = float(sig.ai_confidence)
 
     ai_approved = features.get("ai_approved")
+    if ai_approved is None:
+        ai_approved = confirmations.get("hybrid_nn_alignment")
     if ai_approved is None and ai_prob is not None:
         threshold = _pick_num(features, ["ai_threshold"], 0.55)
         ai_approved = bool(ai_prob >= threshold)
@@ -107,6 +155,7 @@ def _serialize_signal(sig, include_notification: bool = False) -> dict:
         "strategy_raw": raw_strategy,
         "is_super_scalp": is_super_scalp,
         "timeframe": timeframe,
+        "htf": features.get("htf"),
         "entry_price": entry_price,
         "stop_loss": stop_loss,
         "tp1": tp1,
@@ -117,6 +166,13 @@ def _serialize_signal(sig, include_notification: bool = False) -> dict:
         "tp1_rr": tp1_rr,
         "final_rr": final_rr,
         "is_reentry_864": bool(float(features.get("is_reentry_864") or 0) == 1),
+        "hook_type": features.get("hook_type"),
+        "cycle_polarity": features.get("cycle_polarity"),
+        "nn_trained_steps": features.get("nn_trained_steps"),
+        "confirmations": confirmations,
+        "math_metrics": math_metrics,
+        "dva_risk": dva_risk,
+        "analysis_log": features.get("analysis_log") or [],
         "ai_prob": ai_prob,
         "ai_approved": ai_approved,
     }
@@ -140,13 +196,163 @@ def _serialize_signal(sig, include_notification: bool = False) -> dict:
     return payload
 
 @login_required
+def api_live_telemetry(request):
+    """وضعیت یکپارچه حساب، Floating PnL، انجین DVA و معاملات باز."""
+    from bot_app.services.mt5_service import (  # مسیر ایمپورت را با پروژه خودتان هماهنگ کنید
+        calculate_position_floating_pnl,
+        get_broker_account_snapshot,
+        get_symbol_pricing_specs,
+    )
+
+    profile = (
+        BotProfile.objects.filter(is_active=True).order_by("-updated_at").first()
+        or BotProfile.objects.order_by("-id").first()
+    ) if BotProfile else None
+
+    active_trades_qs = list(
+        VirtualTrade.objects.filter(status__in=["OPEN", "PARTIAL_TP1"])
+        .select_related("decision_log")
+        .order_by("-opened_at")
+    ) if VirtualTrade else []
+
+    mt5_account = get_broker_account_snapshot()
+
+    def get_latest_price(symbol, timeframe):
+        specs = get_symbol_pricing_specs(symbol)
+        # اولویت با قیمت لحظه‌ای بروکر (Bid/Ask)، سپس آخرین کندل دیتابیس
+        live_price = specs.get("bid") or specs.get("ask")
+        if live_price is not None and float(live_price) > 0:
+            return float(live_price)
+
+        if not MarketCandle:
+            return None
+        candle = (
+            MarketCandle.objects.filter(symbol=symbol, timeframe=timeframe)
+            .order_by("-open_time", "-id")
+            .first()
+            or MarketCandle.objects.filter(symbol=symbol)
+            .order_by("-open_time", "-id")
+            .first()
+        )
+        return float(candle.close_price) if candle and candle.close_price is not None else None
+
+    def calc_floating_pnl(vt, last_price):
+        if last_price is None:
+            return None
+        rem_vol = float(vt.remaining_volume or 0.0)
+        entry = float(vt.entry_price or 0.0)
+        if rem_vol <= 0 or entry <= 0:
+            return 0.0
+
+        snap = vt.decision_log.features_snapshot if (vt.decision_log and isinstance(vt.decision_log.features_snapshot, dict)) else {}
+        dva_risk = snap.get("dva_risk") if isinstance(snap.get("dva_risk"), dict) else {}
+
+        # اگر در اسنپ‌شات ارزش هر پوینت/لات ثبت شده باشد، در محاسبه fallback لحاظ می‌شود
+        explicit_point_val = getattr(vt, "point_value_per_lot", None) or dva_risk.get("point_value_per_lot")
+        if explicit_point_val is not None and float(explicit_point_val) > 0:
+            direction = 1.0 if (vt.side or "").upper() in ("BUY", "LONG") else -1.0
+            return round(direction * (float(last_price) - entry) * rem_vol * float(explicit_point_val), 2)
+
+        # محاسبه استاندارد بر اساس tick_value / tick_size یا contract_size واقعی نماد در MT5
+        pnl = calculate_position_floating_pnl(
+            symbol=vt.symbol,
+            side=vt.side,
+            volume=rem_vol,
+            entry_price=entry,
+            current_price=float(last_price),
+            mt5_reported_profit=None,
+        )
+        return round(float(pnl), 2)
+
+    total_floating_pnl = 0.0
+    has_floating_price = False
+    serialized_active = []
+
+    for vt in active_trades_qs:
+        last_price = get_latest_price(vt.symbol, vt.timeframe)
+        flt_pnl = calc_floating_pnl(vt, last_price)
+        if flt_pnl is not None:
+            total_floating_pnl += flt_pnl
+            has_floating_price = True
+
+        snap = vt.decision_log.features_snapshot if (vt.decision_log and isinstance(vt.decision_log.features_snapshot, dict)) else {}
+        dva_risk = snap.get("dva_risk") if isinstance(snap.get("dva_risk"), dict) else {}
+        math_m = snap.get("math_metrics") if isinstance(snap.get("math_metrics"), dict) else {}
+
+        serialized_active.append({
+            "id": vt.id,
+            "symbol": vt.symbol,
+            "timeframe": vt.timeframe,
+            "side": vt.side,
+            "status": vt.status,
+            "tp1_hit": vt.tp1_hit,
+            "entry_price": float(vt.entry_price),
+            "stop_loss": float(vt.stop_loss),
+            "tp1_price": float(vt.tp1_price) if vt.tp1_price is not None else None,
+            "take_profit": float(vt.take_profit),
+            "initial_volume": float(vt.initial_volume),
+            "remaining_volume": float(vt.remaining_volume),
+            "realized_pnl": float(vt.realized_pnl),
+            "last_price": last_price,
+            "floating_pnl": flt_pnl,
+            "dva": {
+                "lot_size": dva_risk.get("lot_size") or math_m.get("dva_lot_size") or float(vt.initial_volume),
+                "risk_amount_usd": dva_risk.get("risk_amount_usd") or math_m.get("dva_risk_amount"),
+                "loss_to_recover": dva_risk.get("loss_to_recover") or math_m.get("dva_loss_to_recover"),
+                "recovery_horizon": dva_risk.get("recovery_horizon_trades") or math_m.get("dva_recovery_horizon"),
+            },
+        })
+
+    latest_dva = serialized_active[0]["dva"] if serialized_active else {}
+    if not latest_dva:
+        last_log = TradeDecisionLog.objects.order_by("-id").first()
+        if last_log and isinstance(last_log.features_snapshot, dict):
+            latest_dva = last_log.features_snapshot.get("dva_risk") or last_log.features_snapshot.get("math_metrics") or {}
+
+    cur_dd = float(getattr(profile, "current_drawdown_pct", 0.0) or 0.0) if profile else 0.0
+    max_dd = float(getattr(profile, "max_drawdown_pct", 0.10) or 0.10) if profile else 0.10
+
+    realized_bal = float(profile.balance) if profile else 0.0
+    final_floating = round(total_floating_pnl, 2) if has_floating_price else (0.0 if not active_trades_qs else None)
+    equity = round(realized_bal + (final_floating if final_floating is not None else 0.0), 2) if profile else None
+
+    currency_unit = CURENCY_UNIT
+    if mt5_account and str(mt5_account.get("currency", "")).upper() in ("USC", "CENT"):
+        currency_unit = "¢"
+
+    return JsonResponse({
+        "status": "success",
+        "currency_unit": currency_unit,
+        "account": {
+            "name": profile.name if profile else "Account",
+            "balance": realized_bal,
+            "equity": equity,
+            "realized_pnl": float(profile.realized_pnl) if profile else 0.0,
+            "floating_pnl": final_floating,
+            "peak_balance": max(float(profile.peak_balance) if profile else realized_bal, realized_bal),
+            "current_drawdown_pct": cur_dd,
+            "max_drawdown_pct": max_dd,
+            "circuit_breaker_active": bool(max_dd and cur_dd >= max_dd),
+        } if profile else None,
+        "dva_engine": {
+            "circuit_breaker_active": bool(max_dd and cur_dd >= max_dd),
+            "loss_to_recover": latest_dva.get("loss_to_recover", 0),
+            "recovery_horizon_trades": latest_dva.get("recovery_horizon_trades") or latest_dva.get("recovery_horizon"),
+            "last_lot_size": latest_dva.get("lot_size"),
+            "last_risk_amount_usd": latest_dva.get("risk_amount_usd"),
+        },
+        "active_trades": serialized_active,
+    })
+
+@login_required
 def api_check_new_signals(request):
     last_seen_id = request.GET.get("last_seen_id")
+    live_meta = _get_live_account_and_dva_payload()
 
     if last_seen_id is None:
         latest = TradeDecisionLog.objects.filter(action__in=["BUY", "SELL"]).order_by("-id").first()
         latest_id = latest.id if latest else 0
-        return JsonResponse({"status": "init", "last_id": latest_id})
+        return JsonResponse({"status": "init", "last_id": latest_id, **live_meta})
 
     try:
         last_seen_id = int(last_seen_id)
@@ -159,22 +365,24 @@ def api_check_new_signals(request):
     ).order_by("id")
 
     signals_data = [_serialize_signal(sig, include_notification=False) for sig in new_signals]
-    return JsonResponse({"status": "success", "new_signals": signals_data})
+    return JsonResponse({"status": "success", "new_signals": signals_data, **live_meta})
 
 
 @login_required
 def api_latest_signal(request):
-    """آخرین سیگنال و وضعیت ارسال آن را برمی‌گرداند."""
+    """آخرین سیگنال، وضعیت ارسال و اطلاعات زنده حساب/DVA را برمی‌گرداند."""
+    live_meta = _get_live_account_and_dva_payload()
     latest = TradeDecisionLog.objects.filter(
         action__in=["BUY", "SELL"],
     ).order_by("-id").first()
 
     if not latest:
-        return JsonResponse({"status": "no_signal"})
+        return JsonResponse({"status": "no_signal", **live_meta})
 
     return JsonResponse({
         "status": "success",
         "signal": _serialize_signal(latest, include_notification=True),
+        **live_meta,
     })
 
 def generate_trades_hash(processed_trades) -> str:
