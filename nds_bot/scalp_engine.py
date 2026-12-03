@@ -303,7 +303,7 @@ def find_polynomial_exp_turning_points_z(prices: np.ndarray) -> list[tuple[int, 
     if n < 5:
         return []
     x = np.linspace(0.0, 1.0, n)
-    deg = min(3, n - 1)
+    deg = min(4, n - 1)
     poly_coeffs = np.polyfit(x, prices, deg=deg)
     poly_vals = np.polyval(poly_coeffs, x)
 
@@ -693,19 +693,138 @@ def detect_flag_and_waist(
     node3: Node,
     direction: Direction,
     cfg: NDSConfig,
+    atr: float = 0.0,
 ) -> tuple[bool, float, float]:
+    """
+    تشخیص Flag (F) و کمر پرچم با رعایت قیدهای nds-trading-strategy:
+    - حجم پایین (Low Volume Spike)
+    - عبور واقعی از نود 3 (نه برابری هم‌سطح بدون اسپایک)
+    """
     if len(candles) < 3:
         return False, 0.0, 0.0
 
     avg_vol = float(np.mean([c.volume for c in candles]))
+    min_spike = max(atr * 0.1, abs(node3.price) * 1e-5)
+
     for c in reversed(candles[-3:]):
         low_vol = avg_vol > 0 and c.volume <= avg_vol * cfg.low_volume_ratio_max
-        if direction == Direction.LONG and c.low < node3.price and low_vol:
+        if direction == Direction.LONG and (node3.price - c.low) >= min_spike and low_vol:
             return True, c.low, (c.high + c.low) / 2.0
-        if direction == Direction.SHORT and c.high > node3.price and low_vol:
+        if direction == Direction.SHORT and (c.high - node3.price) >= min_spike and low_vol:
             return True, c.high, (c.high + c.low) / 2.0
     return False, 0.0, 0.0
 
+def compute_nds_symmetry_projections(
+    highs: list[Node],
+    lows: list[Node],
+    direction: Direction,
+) -> dict[str, float]:
+    """
+    محاسبه فرمول‌های تقارن NDS مطابق مهارت‌های nds-trading-strategy و nds-mathematics:
+    1. Reverse Symmetry: CD = AB (وقتی لگ اصلاحی قبلی موجود نیست)
+    2. Expanding Corrective Symmetry: B2 = (B1 * A2) / A1
+    3. Node Spacing Symmetry: مقایسه فاصله قیمتی و زمانی (1-2) با (2-3)
+    """
+    result: dict[str, float] = {
+        "reverse_sym_target": 0.0,
+        "expanding_b2_target": 0.0,
+        "node_spacing_ratio": 1.0,
+    }
+    if len(highs) < 2 or len(lows) < 2:
+        return result
+
+    if direction == Direction.LONG:
+        # موج تکانشی نزولی AB و اصلاح/گسترش: A1, B1, A2 -> B2 = (B1 * A2) / A1
+        a1 = abs(highs[-2].price - lows[-2].price)
+        b1 = abs(highs[-1].price - lows[-2].price)
+        a2 = abs(highs[-1].price - lows[-1].price)
+        if a1 > 1e-9:
+            b2 = (b1 * a2) / a1
+            result["expanding_b2_target"] = lows[-1].price + b2
+        # Reverse Symmetry: CD = AB از آخرین کف (نود 3)
+        ab_len = max(a1, a2)
+        result["reverse_sym_target"] = lows[-1].price + ab_len
+        if len(lows) >= 3:
+            d12 = abs(lows[-2].price - lows[-3].price)
+            d23 = abs(lows[-1].price - lows[-2].price)
+            if d12 > 1e-9:
+                result["node_spacing_ratio"] = d23 / d12
+    else:
+        a1 = abs(highs[-2].price - lows[-2].price)
+        b1 = abs(highs[-2].price - lows[-1].price)
+        a2 = abs(highs[-1].price - lows[-1].price)
+        if a1 > 1e-9:
+            b2 = (b1 * a2) / a1
+            result["expanding_b2_target"] = highs[-1].price - b2
+        ab_len = max(a1, a2)
+        result["reverse_sym_target"] = highs[-1].price - ab_len
+        if len(highs) >= 3:
+            d12 = abs(highs[-2].price - highs[-3].price)
+            d23 = abs(highs[-1].price - highs[-2].price)
+            if d12 > 1e-9:
+                result["node_spacing_ratio"] = d23 / d12
+
+    return result
+
+
+def classify_nds_hook_and_123flag_transition(
+    highs: list[Node],
+    lows: list[Node],
+    direction: Direction,
+    level_864: float,
+    entry_price: float,
+    tolerance_pct: float,
+) -> tuple[HookType, bool]:
+    """
+    تشخیص دقیق هوک Type-A در مقابل Type-B و الگوی 123Flag-to-123Flag طبق nds-2024 و nds-123flag-entry-setup:
+    - Type-A: تکمیل 3 نود متوالی و بسته شدن/واکنش نزدیک سطح 86.4% لگ T به 3
+    - Type-B: توقف ساختار در نود 1 و 2 بدون تکمیل نود 3 یا دور از 86.4%
+    - 123Flag-to-123Flag: وجود توالی مخالفِ متناظر قبل از شکل‌گیری 123Flag فعلی
+    """
+    near_864 = abs(entry_price - level_864) / max(abs(level_864), 1e-9) <= max(tolerance_pct, 0.03)
+    if direction == Direction.LONG:
+        has_3_lows = len(lows) >= 3 and lows[-1].price < lows[-2].price < lows[-3].price
+        prior_bull_123 = len(highs) >= 3 and highs[-1].price > highs[-2].price > highs[-3].price
+        hook_type = HookType.TYPE_A if (has_3_lows and near_864) else HookType.TYPE_B
+        is_123_to_123 = bool(has_3_lows and prior_bull_123)
+        return hook_type, is_123_to_123
+
+    has_3_highs = len(highs) >= 3 and highs[-1].price > highs[-2].price > highs[-3].price
+    prior_bear_123 = len(lows) >= 3 and lows[-1].price < lows[-2].price < lows[-3].price
+    hook_type = HookType.TYPE_A if (has_3_highs and near_864) else HookType.TYPE_B
+    is_123_to_123 = bool(has_3_highs and prior_bear_123)
+    return hook_type, is_123_to_123
+
+
+def validate_micro_123_alternating_and_displacement(
+    highs: list[Node],
+    lows: list[Node],
+    direction: Direction,
+    atr: float,
+    displacement_atr_mult: float,
+) -> tuple[bool, float]:
+    """
+    اعتبارسنجی ساختار متناوب 1-2-3 و شرط جابه‌جایی >= 1.5 * ATR مطابق nds-mathematics:
+    - برای SHORT: HH3 > HH2 > HH1 و HL2 > HL1 (یا شکست کف میانی در ساختار نزولی LL3 < LL2 < LL1 و LH2 < LH1 < N3)
+    - جابه‌جایی موج باید >= displacement_atr_mult * ATR باشد تا نویز کم‌انرژی فیلتر شود.
+    """
+    if len(highs) < 3 or len(lows) < 2:
+        return False, 0.0
+
+    if direction == Direction.LONG:
+        # توالی کف‌های نزولی LL3 < LL2 < LL1 و سقف‌های نزولی LH2 < LH1 قبل از بازگشت
+        ll_seq = lows[-1].price < lows[-2].price < lows[-3].price
+        lh_seq = highs[-1].price < highs[-2].price
+        disp = abs(highs[-2].price - lows[-1].price)
+        disp_ok = (atr <= 0.0) or (disp >= displacement_atr_mult * atr)
+        return bool(ll_seq and lh_seq and disp_ok), disp
+
+    # برای SHORT: توالی سقف‌های صعودی HH3 > HH2 > HH1 و کف‌های صعودی HL2 > HL1 پیش از شکست
+    hh_seq = highs[-1].price > highs[-2].price > highs[-3].price
+    hl_seq = lows[-1].price > lows[-2].price
+    disp = abs(highs[-1].price - lows[-2].price)
+    disp_ok = (atr <= 0.0) or (disp >= displacement_atr_mult * atr)
+    return bool(hh_seq and hl_seq and disp_ok), disp
 
 class SignalSink(Protocol):
     async def send(self, signal: ScalpSignal) -> None: ...
@@ -889,6 +1008,7 @@ class NDSSuperScalpBot:
         htf_highs: list[Node],
         htf_lows: list[Node],
         htf_open_cycles: list[OpenCycleMarker],
+        z_target_from_poly_exp: float | None = None
     ) -> ScalpSignal | None:
         # ستاپ LONG: تارگت بالای نود 1 و 2 باز یا کمر فلگ + ترکیب با مدل ترکیبی عصبی
         if len(lows) >= 3 and (
@@ -906,11 +1026,19 @@ class NDSSuperScalpBot:
                 )
                 sym_ok = bool(sym_dev <= self.cfg.max_symmetry_deviation or sym_l123_ok)
 
-                flag_ok, flag_ext, flag_waist = detect_flag_and_waist(active_candles, n3, Direction.LONG, self.cfg)
+                flag_ok, flag_ext, flag_waist = detect_flag_and_waist(
+                    active_candles, n3, Direction.LONG, self.cfg, atr=atr
+                )
+                micro_valid, disp_val = validate_micro_123_alternating_and_displacement(
+                    highs, lows, Direction.LONG, atr, self.cfg.displacement_atr_mult
+                )
+                sym_proj = compute_nds_symmetry_projections(highs, lows, Direction.LONG)
                 cycle_top = highs[-1].price if highs else active_candles[0].high
                 level_864 = project_864_retracement(cycle_top, n3.price, CyclePolarity.NEGATIVE)
-                # سطح 86.4% در NDS یک تراز تقریبی/مرجع است؛ عدم انطباق دقیق آن به تنهایی سیگنال را رد نمی‌کند.
                 near_864_approx = abs(entry_price - level_864) / max(level_864, 1e-9) <= self.cfg.level_tolerance_pct
+                hook_type_cls, is_123_to_123 = classify_nds_hook_and_123flag_transition(
+                    highs, lows, Direction.LONG, level_864, entry_price, self.cfg.level_tolerance_pct
+                )
 
                 nn_aligned_long = (nn_proj_next >= entry_price) and nn_trust_ok
 
@@ -924,6 +1052,8 @@ class NDSSuperScalpBot:
                     "n1_n6_s1_s6_seq": seq_trend == Direction.LONG,
                     "hybrid_nn_alignment": nn_aligned_long,
                     "piecewise_continuity": is_continuous,
+                    "micro_123_displacement": micro_valid,
+                    "flag123_to_flag123": is_123_to_123
                 }
                 core_count = sum(
                     1
@@ -943,6 +1073,12 @@ class NDSSuperScalpBot:
                     long_tp_candidates.append(flag_waist)
                 if above_n1_n2 > entry_price:
                     long_tp_candidates.append(above_n1_n2)
+                if sym_proj["reverse_sym_target"] > entry_price:
+                    long_tp_candidates.append(sym_proj["reverse_sym_target"])
+                if sym_proj["expanding_b2_target"] > entry_price:
+                    long_tp_candidates.append(sym_proj["expanding_b2_target"])
+                if z_target_from_poly_exp is not None and z_target_from_poly_exp > entry_price:
+                    long_tp_candidates.append(z_target_from_poly_exp)
                 if nn_proj_next > entry_price:
                     long_tp_candidates.append(nn_proj_next)
 
@@ -1001,6 +1137,11 @@ class NDSSuperScalpBot:
                             self.cfg.max_drawdown_pct > 0 and self.cfg.current_drawdown_pct >= self.cfg.max_drawdown_pct
                         ) else 0.0,
                         "dva_lot_size": float(lot),
+                        "displacement_magnitude": disp_val,
+                        "reverse_sym_target": sym_proj["reverse_sym_target"],
+                        "expanding_b2_target": sym_proj["expanding_b2_target"],
+                        "node_spacing_ratio": sym_proj["node_spacing_ratio"],
+
                     }
                     metrics.update(fractal_p_metrics)
 
@@ -1059,11 +1200,7 @@ class NDSSuperScalpBot:
                         risk_reward=rr,
                         lot_size=lot,
                         cycle_polarity=CyclePolarity.POSITIVE,
-                        hook_type=(
-                            HookType.TYPE_A
-                            if (len(highs) >= 3 and highs[-1].price > highs[-2].price > highs[-3].price)
-                            else HookType.TYPE_B
-                        ),
+                        hook_type=hook_type_cls,
                         open_cycles=open_cycles,
                         confirmations=confirmations,
                         math_metrics=metrics,
@@ -1128,11 +1265,20 @@ class NDSSuperScalpBot:
                 )
                 sym_ok = bool(sym_dev <= self.cfg.max_symmetry_deviation or sym_l123_ok)
 
-                flag_ok, flag_ext, flag_waist = detect_flag_and_waist(active_candles, n3, Direction.SHORT, self.cfg)
+                flag_ok, flag_ext, flag_waist = detect_flag_and_waist(
+                    active_candles, n3, Direction.SHORT, self.cfg, atr=atr
+                )
+                micro_valid, disp_val = validate_micro_123_alternating_and_displacement(
+                    highs, lows, Direction.SHORT, atr, self.cfg.displacement_atr_mult
+                )
+                sym_proj = compute_nds_symmetry_projections(highs, lows, Direction.SHORT)
                 cycle_base = lows[-1].price if lows else active_candles[0].low
                 level_864 = project_864_retracement(cycle_base, n3.price, CyclePolarity.POSITIVE)
                 # سطح 86.4% در NDS یک تراز تقریبی/مرجع است؛ عدم انطباق دقیق آن به تنهایی سیگنال را رد نمی‌کند.
                 near_864_approx = abs(entry_price - level_864) / max(level_864, 1e-9) <= self.cfg.level_tolerance_pct
+                hook_type_cls, is_123_to_123 = classify_nds_hook_and_123flag_transition(
+                    highs, lows, Direction.SHORT, level_864, entry_price, self.cfg.level_tolerance_pct
+                )
 
                 nn_aligned_short = (nn_proj_next <= entry_price) and nn_trust_ok
 
@@ -1146,6 +1292,8 @@ class NDSSuperScalpBot:
                     "hhrr_p_trend": hhrr_p_direction == Direction.SHORT,
                     "n1_n6_s1_s6_seq": seq_trend == Direction.SHORT,
                     "piecewise_continuity": is_continuous,
+                    "micro_123_displacement": micro_valid,
+                    "flag123_to_flag123": is_123_to_123,
                 }
                 core_count = sum(
                     1
@@ -1157,9 +1305,8 @@ class NDSSuperScalpBot:
                     if self.cfg.require_all_five_confirmations
                     else (core_count >= 3)
                 )
-                # and nn_aligned_short # with AI
 
-                # ترکیب سطح 86.4%، نقطه بازگشت چندجمله‌ای+نمایی Z، کمر پرچم و پیش‌بینی مدل ترکیبی NN
+                # در اسکلپ، تارگت‌ها برای خروج سریع و منطقی تنظیم می‌شوند (بدون تحمیل R:R بالای دی‌ترد)
                 short_tp_candidates: list[float] = []
                 if flag_ok and flag_waist < entry_price:
                     short_tp_candidates.append(flag_waist)
@@ -1167,6 +1314,10 @@ class NDSSuperScalpBot:
                     short_tp_candidates.append(level_864)
                 if z_target_from_poly_exp is not None and z_target_from_poly_exp < entry_price:
                     short_tp_candidates.append(z_target_from_poly_exp)
+                if 0.0 < sym_proj["reverse_sym_target"] < entry_price:
+                    short_tp_candidates.append(sym_proj["reverse_sym_target"])
+                if 0.0 < sym_proj["expanding_b2_target"] < entry_price:
+                    short_tp_candidates.append(sym_proj["expanding_b2_target"])
                 if nn_proj_next < entry_price:
                     short_tp_candidates.append(nn_proj_next)
 
@@ -1211,14 +1362,18 @@ class NDSSuperScalpBot:
                         "hybrid_nn_error_norm": self.hybrid_nn.last_error_norm,
                         "continuity_gap": continuity_gap,
                         "segment_slopes_count": float(len(segment_slopes)),
-                        "ns_sequence_n_count": float(len(highs[-6:])),  # گره های N پیدا شده در 6 کندل اخیر
-                        "ns_sequence_s_count": float(len(lows[-6:])),   # گره های S پیدا شده در 6 کندل اخیر
+                        "ns_sequence_n_count": float(len(highs[-6:])),
+                        "ns_sequence_s_count": float(len(lows[-6:])),
                         "hhrr_p_model_value": p_model_value,
                         "hhrr_p_aligned": 1.0 if (hhrr_p_direction == Direction.SHORT) else 0.0,
                         "n1_n6_s1_s6_aligned": 1.0 if (seq_trend == Direction.SHORT) else 0.0,
                         "htf_high_nodes_count": float(len(htf_highs)),
                         "htf_low_nodes_count": float(len(htf_lows)),
                         "htf_open_cycles_count": float(len(htf_open_cycles)),
+                        "displacement_magnitude": disp_val,
+                        "reverse_sym_target": sym_proj["reverse_sym_target"],
+                        "expanding_b2_target": sym_proj["expanding_b2_target"],
+                        "node_spacing_ratio": sym_proj["node_spacing_ratio"],
                         "dva_current_drawdown_pct": float(self.cfg.current_drawdown_pct),
                         "dva_max_drawdown_pct": float(self.cfg.max_drawdown_pct),
                         "dva_loss_to_recover": float(self.cfg.loss_to_recover),
@@ -1277,11 +1432,7 @@ class NDSSuperScalpBot:
                         risk_reward=rr,
                         lot_size=lot,
                         cycle_polarity=CyclePolarity.NEGATIVE,
-                        hook_type=(
-                            HookType.TYPE_A
-                            if (len(lows) >= 3 and lows[-1].price < lows[-2].price < lows[-3].price)
-                            else HookType.TYPE_B
-                        ),
+                        hook_type=hook_type_cls,
                         open_cycles=open_cycles,
                         confirmations=confirmations,
                         math_metrics=metrics,
@@ -1343,7 +1494,9 @@ class NDSSuperScalpBot:
         seq_trend: Direction | None = None
         seq_info: dict[str, float | str] = {"sequence_stage": "NONE", "expected_next": "NONE"}
         htf_highs, htf_lows, htf_open_cycles, htf_bias = extract_htf_trend_context(htf_candles)
-        seq_trend, seq_info = self.detect_n1_n6_s1_s6_trend(htf_candles)
+        seq_trend, seq_info = self.detect_n1_n6_s1_s6_trend(htf_candles or [])
+        if seq_trend is not None:
+            htf_bias = seq_trend
         hhrr_p_direction, p_model_value = self.detect_hhrr_trend_from_p_model(
             active_candles, highs, lows, fractal_p_metrics
         )
@@ -1385,7 +1538,10 @@ class NDSSuperScalpBot:
         )
 
         signals: list[ScalpSignal] = []
-        long_sig = self._evaluate_long_setup(**common_kwargs)
+        long_sig = self._evaluate_long_setup(
+            **common_kwargs,
+            z_target_from_poly_exp=z_target_from_poly_exp,
+        )
         if long_sig is not None:
             signals.append(long_sig)
 
