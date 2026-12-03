@@ -250,6 +250,12 @@ def build_super_scalp_message(signal_data: dict) -> str:
     summary_note = html.escape(str(notes_list[0])) if isinstance(notes_list, list) and notes_list else "-"
 
     log_id = html.escape(str(signal_data.get("log_id") or signal_data.get("id") or "N/A"))
+    hurst_val = mm.get("hurst_h")
+    hurst_str = f"{float(hurst_val):.3f}" if hurst_val is not None else "-"
+    seq_stage = html.escape(str(f.get("sequence_stage") or mm.get("ns_sequence_stage") or "NONE"))
+    seq_next = html.escape(str(f.get("expected_next") or mm.get("ns_expected_next") or "NONE"))
+    dva_lot = _fmt_price(dva.get("lot_size"), default=volume)
+    dva_dd = f"{float(dva.get('current_drawdown_pct', 0.0)):.1%}"
 
     return "\n".join([
         f"<b>{symbol}</b> • {side_label} • <code>{timeframe}</code> ({m30_txt})",
@@ -258,10 +264,10 @@ def build_super_scalp_message(signal_data: dict) -> str:
         f"نسبت سود به ضرر (R:R): <code>{rr}</code>  |  کمر فلگ: <code>{waist}</code>  |  تراز 86.4%: <code>{lvl_864}</code>",
         "────────────────────",
         checklist_line,
-        f"چرخه: <code>{cycle_pol}</code>  |  هوک: <code>{hook_type}</code>",
-        f"خطای تقارن: <code>{sym_str}</code>",
+        f"چرخه: <code>{cycle_pol}</code>  |  هوک: <code>{hook_type}</code>  |  Hurst: <code>{hurst_str}</code>",
+        f"خطای تقارن: <code>{sym_str}</code>  |  استراکچر: <code>{seq_stage} &rarr; {seq_next}</code>",
         f"🤖 <code>{html.escape(ai_txt)}</code>",
-        f"حجم: <code>{volume}</code> لوت  |  {risk_txt}  |  <code>#{log_id}</code>",
+        f"حجم: <code>{volume}</code> (DVA: <code>{dva_lot}</code> | DD: <code>{dva_dd}</code>)  |  {risk_txt}  |  <code>#{log_id}</code>",
         f"📝 <i>تحلیل: {summary_note}</i>",
     ])
 

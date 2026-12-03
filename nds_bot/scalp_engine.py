@@ -839,6 +839,27 @@ class NDSSuperScalpBot:
             return Direction.SHORT, p_total
         return None, p_total
 
+    @staticmethod
+    def _has_l1_l2_l3_symmetry(
+        nodes: list[Node],
+        max_sym_dev: float,
+        retracement_864: float,
+    ) -> bool:
+        """بررسی تقارن لگ‌ها/گره‌ها (L1, L2, L3) و هم‌خوانی تقریبی با 86.4% طبق nds-mathematics."""
+        if len(nodes) < 4:
+            return False
+        l1 = abs(nodes[-3].price - nodes[-4].price)
+        l2 = abs(nodes[-2].price - nodes[-3].price)
+        l3 = abs(nodes[-1].price - nodes[-2].price)
+        if l1 <= 1e-9 or l2 <= 1e-9:
+            return False
+
+        dev_12 = abs(l2 - l1) / max(l1, 1e-9)
+        dev_31 = abs(l3 - l1) / max(l1, 1e-9)
+        ratio_32 = l3 / max(l2, 1e-9)
+        near_864 = abs(ratio_32 - retracement_864) <= 0.15
+        return bool((dev_12 <= max_sym_dev and dev_31 <= max_sym_dev * 1.5) or near_864)
+
     def _evaluate_long_setup(
         self,
         symbol: str,
@@ -870,13 +891,20 @@ class NDSSuperScalpBot:
         htf_open_cycles: list[OpenCycleMarker],
     ) -> ScalpSignal | None:
         # ستاپ LONG: تارگت بالای نود 1 و 2 باز یا کمر فلگ + ترکیب با مدل ترکیبی عصبی
-        if len(lows) >= 3 and (htf_bias == Direction.LONG or seq_trend == Direction.LONG or hhrr_p_direction == Direction.LONG):
+        if len(lows) >= 3 and (
+            htf_bias == Direction.LONG
+            or seq_trend == Direction.LONG
+            or hhrr_p_direction == Direction.LONG
+        ):
             n1, n2, n3 = lows[-3], lows[-2], lows[-1]
             if n3.price < n2.price < n1.price:
                 leg1 = abs(n1.price - n2.price)
                 leg2 = abs(n2.price - n3.price)
                 kalman_l, kalman_k, sym_dev = self.kalman.update(leg2, atr, hurst_h)
-                sym_ok = sym_dev <= self.cfg.max_symmetry_deviation
+                sym_l123_ok = NDSSuperScalpBot._has_l1_l2_l3_symmetry(
+                    lows, self.cfg.max_symmetry_deviation, self.cfg.retracement_864
+                )
+                sym_ok = bool(sym_dev <= self.cfg.max_symmetry_deviation or sym_l123_ok)
 
                 flag_ok, flag_ext, flag_waist = detect_flag_and_waist(active_candles, n3, Direction.LONG, self.cfg)
                 cycle_top = highs[-1].price if highs else active_candles[0].high
@@ -906,7 +934,7 @@ class NDSSuperScalpBot:
                     (core_count == 5 and nn_aligned_long)
                     if self.cfg.require_all_five_confirmations
                     else (core_count >= 3)
-                ) 
+                )
                 # and nn_aligned_long # with AI
 
                 above_n1_n2 = max(n1.price, n2.price)
@@ -943,7 +971,7 @@ class NDSSuperScalpBot:
                     spread_price=spread_price,
                 )
 
-                if checklist_ok and risk > 0 and reward > 0 and tp_price > entry_price:
+                if checklist_ok and risk > 0 and reward > 0 and tp_price > effective_entry:
                     metrics = {
                         "atr": atr,
                         "hurst_h": hurst_h,
@@ -957,12 +985,10 @@ class NDSSuperScalpBot:
                         "hybrid_nn_error_norm": self.hybrid_nn.last_error_norm,
                         "continuity_gap": continuity_gap,
                         "segment_slopes_count": float(len(segment_slopes)),
-                        "ns_sequence_n_count": float(len(highs[-6:])), # گره های N پیدا شده در 6 کندل اخیر
-                        "ns_sequence_s_count": float(len(lows[-6:])), # گره های S پیدا شده در 6 کندل اخیر
+                        "ns_sequence_n_count": float(len(highs[-6:])),  # گره های N پیدا شده در 6 کندل اخیر
+                        "ns_sequence_s_count": float(len(lows[-6:])),   # گره های S پیدا شده در 6 کندل اخیر
                         "hhrr_p_model_value": p_model_value,
-                        "hhrr_p_aligned": 1.0 if (
-                            (hhrr_p_direction == Direction.LONG)  # در SHORT معادل Direction.SHORT است
-                        ) else 0.0,
+                        "hhrr_p_aligned": 1.0 if (hhrr_p_direction == Direction.LONG) else 0.0,
                         "n1_n6_s1_s6_aligned": 1.0 if (seq_trend == Direction.LONG) else 0.0,
                         "htf_high_nodes_count": float(len(htf_highs)),
                         "htf_low_nodes_count": float(len(htf_lows)),
@@ -977,34 +1003,51 @@ class NDSSuperScalpBot:
                         "dva_lot_size": float(lot),
                     }
                     metrics.update(fractal_p_metrics)
-                    chart_annotations={
-                            "node_1": {"timestamp": n1.timestamp.isoformat(), "price": float(n1.price), "label": "Node 1"},
-                            "node_2": {"timestamp": n2.timestamp.isoformat(), "price": float(n2.price), "label": "Node 2"},
-                            "node_3": {"timestamp": n3.timestamp.isoformat(), "price": float(n3.price), "label": "Node 3"},
-                            "flag": {
-                                "timestamp": active_candles[-1].timestamp.isoformat(),
-                                "price": float(flag_ext if flag_ok else n3.price),
-                                "waist": float(flag_waist) if flag_ok else None,
-                                "detected": bool(flag_ok),
-                                "label": "Flag (F)" if flag_ok else "Node 3 / Zone",
-                            },
-                            "hook_864": {
-                                "timestamp": active_candles[-1].timestamp.isoformat(),
-                                "price": float(level_864),
-                                "detected": bool(active_open_cycles),
-                                "label": "Hook 86.4% (H)",
-                            },
-                            "symmetry_box": {
-                                "x_start": float(n3.x_coord),
-                                "x_end": float(min(len(active_candles) - 1, n3.x_coord + max(abs(n3.x_coord - n2.x_coord), 1.0))),
-                                "y_low": float(min(n3.price, n3.price + kalman_l)),
-                                "y_high": float(max(n3.price, n3.price + kalman_l)),
-                                "leg1": float(leg1),
-                                "leg2": float(leg2),
-                                "kalman_leg_est": float(kalman_l),
-                                "symmetry_deviation_st": float(sym_dev),
-                                "label": "Symmetry Box (From N3)",
-                            },
+
+                    sym_x0 = float(n3.x_coord)
+                    sym_x1 = float(
+                        min(
+                            float(max(len(active_candles) - 1, 0)),
+                            float(n3.x_coord) + max(abs(float(n3.x_coord) - float(n2.x_coord)), 1.0),
+                        )
+                    )
+                    chart_annotations = {
+                        "node_1": {"timestamp": n1.timestamp.isoformat(), "price": float(n1.price), "label": "Node 1"},
+                        "node_2": {"timestamp": n2.timestamp.isoformat(), "price": float(n2.price), "label": "Node 2"},
+                        "node_3": {"timestamp": n3.timestamp.isoformat(), "price": float(n3.price), "label": "Node 3"},
+                        "tp1": {
+                            "timestamp": active_candles[-1].timestamp.isoformat(),
+                            "price": float(above_n1_n2 if above_n1_n2 > entry_price else tp_price),
+                            "label": "TP1",
+                        },
+                        "htf_30m_nodes": [
+                            {"timestamp": nd.timestamp.isoformat(), "price": float(nd.price), "label": f"30m L{i+1}"}
+                            for i, nd in enumerate(htf_lows[-3:])
+                        ],
+                        "flag": {
+                            "timestamp": active_candles[-1].timestamp.isoformat(),
+                            "price": float(flag_ext if flag_ok else n3.price),
+                            "waist": float(flag_waist) if flag_ok else None,
+                            "detected": bool(flag_ok),
+                            "label": "Flag (F)" if flag_ok else "Node 3 / Zone",
+                        },
+                        "hook_864": {
+                            "timestamp": active_candles[-1].timestamp.isoformat(),
+                            "price": float(level_864),
+                            "detected": bool(active_open_cycles),
+                            "label": "Hook 86.4% (H)",
+                        },
+                        "symmetry_box": {
+                            "x_start": sym_x0,
+                            "x_end": sym_x1,
+                            "y_low": float(min(n3.price, n3.price + kalman_l)),
+                            "y_high": float(max(n3.price, n3.price + kalman_l)),
+                            "leg1": float(leg1),
+                            "leg2": float(leg2),
+                            "kalman_leg_est": float(kalman_l),
+                            "symmetry_deviation_st": float(sym_dev),
+                            "label": "Symmetry Box (From N3)",
+                        },
                     }
                     return ScalpSignal(
                         symbol=symbol,
@@ -1032,9 +1075,9 @@ class NDSSuperScalpBot:
                             f"HTF nodes: highs={len(htf_highs)}, lows={len(htf_lows)}, open_cycles={len(htf_open_cycles)}.",
                             f"DVA-AR: lot={lot:.2f}, dd={self.cfg.current_drawdown_pct:.2%}/{self.cfg.max_drawdown_pct:.2%}, recover={self.cfg.loss_to_recover:.2f}.",
                         ],
-                        chart_annotations=chart_annotations
+                        chart_annotations=chart_annotations,
                     )
-                
+
         return None
 
     def _evaluate_short_setup(
@@ -1069,13 +1112,21 @@ class NDSSuperScalpBot:
         htf_open_cycles: list[OpenCycleMarker],
     ) -> ScalpSignal | None:
         # ستاپ SHORT: بستن سایکل مثبت باز + ترکیب نقطه بازگشت Z (چندجمله‌ای+نمایی) و 86.4% و مدل ترکیبی عصبی
-        if len(highs) >= 3 and ((htf_bias is None or htf_bias == Direction.SHORT) or (seq_trend is None or seq_trend == Direction.SHORT) or (hhrr_p_direction is None or hhrr_p_direction == Direction.SHORT)):
+        short_dir_ok = (
+            htf_bias == Direction.SHORT
+            or seq_trend == Direction.SHORT
+            or hhrr_p_direction == Direction.SHORT
+        )
+        if len(highs) >= 3 and short_dir_ok:
             n1, n2, n3 = highs[-3], highs[-2], highs[-1]
             if n3.price > n2.price > n1.price:
                 leg1 = abs(n2.price - n1.price)
                 leg2 = abs(n3.price - n2.price)
                 kalman_l, kalman_k, sym_dev = self.kalman.update(leg2, atr, hurst_h)
-                sym_ok = sym_dev <= self.cfg.max_symmetry_deviation
+                sym_l123_ok = NDSSuperScalpBot._has_l1_l2_l3_symmetry(
+                    highs, self.cfg.max_symmetry_deviation, self.cfg.retracement_864
+                )
+                sym_ok = bool(sym_dev <= self.cfg.max_symmetry_deviation or sym_l123_ok)
 
                 flag_ok, flag_ext, flag_waist = detect_flag_and_waist(active_candles, n3, Direction.SHORT, self.cfg)
                 cycle_base = lows[-1].price if lows else active_candles[0].low
@@ -1105,7 +1156,7 @@ class NDSSuperScalpBot:
                     (core_count == 5 and nn_aligned_short)
                     if self.cfg.require_all_five_confirmations
                     else (core_count >= 3)
-                ) 
+                )
                 # and nn_aligned_short # with AI
 
                 # ترکیب سطح 86.4%، نقطه بازگشت چندجمله‌ای+نمایی Z، کمر پرچم و پیش‌بینی مدل ترکیبی NN
@@ -1130,7 +1181,7 @@ class NDSSuperScalpBot:
                 stop_loss = flag_ext if (flag_ok and flag_ext > entry_price) else n3.price
                 spread_price = _get_broker_spread_price(symbol)
                 eff_spread = max(float(spread_price), 0.0)
-                effective_sl = stop_loss - eff_spread
+                effective_sl = stop_loss + eff_spread
                 if effective_sl <= entry_price or tp_price >= entry_price:
                     return None
 
@@ -1160,12 +1211,10 @@ class NDSSuperScalpBot:
                         "hybrid_nn_error_norm": self.hybrid_nn.last_error_norm,
                         "continuity_gap": continuity_gap,
                         "segment_slopes_count": float(len(segment_slopes)),
-                        "ns_sequence_n_count": float(len(highs[-6:])), # گره های N پیدا شده در 6 کندل اخیر
-                        "ns_sequence_s_count": float(len(lows[-6:])), # گره های S پیدا شده در 6 کندل اخیر
+                        "ns_sequence_n_count": float(len(highs[-6:])),  # گره های N پیدا شده در 6 کندل اخیر
+                        "ns_sequence_s_count": float(len(lows[-6:])),   # گره های S پیدا شده در 6 کندل اخیر
                         "hhrr_p_model_value": p_model_value,
-                        "hhrr_p_aligned": 1.0 if (
-                            (hhrr_p_direction == Direction.SHORT)  # در SHORT معادل Direction.SHORT است
-                        ) else 0.0,
+                        "hhrr_p_aligned": 1.0 if (hhrr_p_direction == Direction.SHORT) else 0.0,
                         "n1_n6_s1_s6_aligned": 1.0 if (seq_trend == Direction.SHORT) else 0.0,
                         "htf_high_nodes_count": float(len(htf_highs)),
                         "htf_low_nodes_count": float(len(htf_lows)),
@@ -1180,41 +1229,50 @@ class NDSSuperScalpBot:
                         "dva_lot_size": float(lot),
                     }
                     metrics.update(fractal_p_metrics)
-                    chart_annotations={
-                            "node_1": {"timestamp": n1.timestamp.isoformat(), "price": float(n1.price), "label": "Node 1"},
-                            "node_2": {"timestamp": n2.timestamp.isoformat(), "price": float(n2.price), "label": "Node 2"},
-                            "node_3": {"timestamp": n3.timestamp.isoformat(), "price": float(n3.price), "label": "Node 3"},
-                            "flag": {
-                                "timestamp": active_candles[-1].timestamp.isoformat(),
-                                "price": float(flag_ext if flag_ok else n3.price),
-                                "waist": float(flag_waist) if flag_ok else None,
-                                "detected": bool(flag_ok),
-                                "label": "Flag (F)" if flag_ok else "Node 3 / Zone",
-                            },
-                            "hook_864": {
-                                "timestamp": active_candles[-1].timestamp.isoformat(),
-                                "price": float(level_864),
-                                "detected": bool(active_open_cycles),
-                                "label": "Hook 86.4% (H)",
-                            },
-                            "symmetry_box": {
-                                "x_start": float(n3.x_coord),
-                                "x_end": float(min(len(active_candles) - 1, n3.x_coord + max(abs(n3.x_coord - n2.x_coord), 1.0))),
-                                "y_low": float(min(n3.price - kalman_l, n3.price)),
-                                "y_high": float(max(n3.price - kalman_l, n3.price)),
-                                "leg1": float(leg1),
-                                "leg2": float(leg2),
-                                "kalman_leg_est": float(kalman_l),
-                                "symmetry_deviation_st": float(sym_dev),
-                                "label": "Symmetry Box (From N3)",
-                            },
-                    },
+                    chart_annotations = {
+                        "node_1": {"timestamp": n1.timestamp.isoformat(), "price": float(n1.price), "label": "Node 1"},
+                        "node_2": {"timestamp": n2.timestamp.isoformat(), "price": float(n2.price), "label": "Node 2"},
+                        "node_3": {"timestamp": n3.timestamp.isoformat(), "price": float(n3.price), "label": "Node 3"},
+                        "tp1": {
+                            "timestamp": active_candles[-1].timestamp.isoformat(),
+                            "price": float(level_864 if level_864 < entry_price else tp_price),
+                            "label": "TP1",
+                        },
+                        "htf_30m_nodes": [
+                            {"timestamp": nd.timestamp.isoformat(), "price": float(nd.price), "label": f"30m H{i+1}"}
+                            for i, nd in enumerate(htf_highs[-3:])
+                        ],
+                        "flag": {
+                            "timestamp": active_candles[-1].timestamp.isoformat(),
+                            "price": float(flag_ext if flag_ok else n3.price),
+                            "waist": float(flag_waist) if flag_ok else None,
+                            "detected": bool(flag_ok),
+                            "label": "Flag (F)" if flag_ok else "Node 3 / Zone",
+                        },
+                        "hook_864": {
+                            "timestamp": active_candles[-1].timestamp.isoformat(),
+                            "price": float(level_864),
+                            "detected": bool(active_open_cycles),
+                            "label": "Hook 86.4% (H)",
+                        },
+                        "symmetry_box": {
+                            "x_start": float(n3.x_coord),
+                            "x_end": float(min(len(active_candles) - 1, n3.x_coord + max(abs(n3.x_coord - n2.x_coord), 1.0))),
+                            "y_low": float(min(n3.price - kalman_l, n3.price)),
+                            "y_high": float(max(n3.price - kalman_l, n3.price)),
+                            "leg1": float(leg1),
+                            "leg2": float(leg2),
+                            "kalman_leg_est": float(kalman_l),
+                            "symmetry_deviation_st": float(sym_dev),
+                            "label": "Symmetry Box (From N3)",
+                        },
+                    }
                     return ScalpSignal(
                         symbol=symbol,
                         timeframe=timeframe,
                         direction=Direction.SHORT,
                         entry_price=entry_price,
-                        stop_loss=stop_loss,
+                        stop_loss=effective_sl,
                         take_profit_z=tp_price,
                         risk_reward=rr,
                         lot_size=lot,
@@ -1235,10 +1293,10 @@ class NDSSuperScalpBot:
                             f"HTF nodes: highs={len(htf_highs)}, lows={len(htf_lows)}, open_cycles={len(htf_open_cycles)}.",
                             f"DVA-AR: lot={lot:.2f}, dd={self.cfg.current_drawdown_pct:.2%}/{self.cfg.max_drawdown_pct:.2%}, recover={self.cfg.loss_to_recover:.2f}.",
                         ],
-                        chart_annotations=chart_annotations
+                        chart_annotations=chart_annotations,
                     )
         return None
-
+    
     def analyze_timeframe(
         self,
         symbol: str,

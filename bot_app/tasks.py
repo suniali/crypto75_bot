@@ -106,6 +106,8 @@ def _persist_and_notify_signal(
                 "circuit_breaker_active": bool(sig.math_metrics.get("dva_circuit_breaker_active", 0.0)),
             },
             "chart_annotations": sig.chart_annotations,
+            "sequence_stage": sig.math_metrics.get("ns_sequence_stage", "NONE"),
+            "expected_next": sig.math_metrics.get("ns_expected_next", "NONE"),
         }
 
         log_entry = TradeDecisionLog.objects.create(

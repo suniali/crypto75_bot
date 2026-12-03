@@ -270,6 +270,7 @@ def generate_interactive_html_report(
     font-family: monospace;
   }}
   .badge-win {{ background: rgba(16,185,129,0.2); color: #34d399; border: 1px solid #10b981; }}
+  .badge-be {{ background: rgba(56,189,248,0.2); color: #7dd3fc; border: 1px solid #38bdf8; }}
   .badge-loss {{ background: rgba(244,63,94,0.2); color: #fb7185; border: 1px solid #f43f5e; }}
   .badge-open {{ background: rgba(251,191,36,0.2); color: #fbbf24; border: 1px solid #f59e0b; }}
   .detail-box {{
@@ -309,6 +310,32 @@ def generate_interactive_html_report(
     color: #cbd5e1;
     font-family: monospace;
     font-size: 11px;
+  }}
+  .overlay-layer {{
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 10;
+  }}
+  .sym-box {{
+    position: absolute;
+    border: 1.5px dashed #38bdf8;
+    background: rgba(56, 189, 248, 0.08);
+    border-radius: 3px;
+  }}
+  .node-tag {{
+    position: absolute;
+    transform: translate(-50%, -50%);
+    background: rgba(11, 18, 34, 0.92);
+    border: 1px solid #38bdf8;
+    color: #e2e8f0;
+    font-family: monospace;
+    font-size: 10px;
+    font-weight: bold;
+    padding: 1px 5px;
+    border-radius: 4px;
+    white-space: nowrap;
   }}
 </style>
 </head>
@@ -380,6 +407,7 @@ function renderMetrics() {{
 
 function createChartInstance(containerId) {{
   const el = document.getElementById(containerId);
+  el.style.position = "relative";
   const chart = LightweightCharts.createChart(el, {{
     layout: {{
       background: {{ color: "#0b1222" }},
@@ -406,7 +434,10 @@ function createChartInstance(containerId) {{
     wickUpColor: "#10b981",
     wickDownColor: "#ef4444",
   }});
-  return {{ chart, candleSeries, el }};
+  const overlay = document.createElement("div");
+  overlay.className = "overlay-layer";
+  el.appendChild(overlay);
+  return {{ chart, candleSeries, el, overlay }};
 }}
 
 const c1 = createChartInstance("chart1m");
@@ -463,14 +494,16 @@ function buildTradeMarkers(t) {{
       text: `#${{t.trade_id}} ${{t.direction}} @ ${{t.entry_price.toFixed(5)}}`,
     }}
   ];
-  if (t.exit_time && (t.status === "TP_HIT" || t.status === "SL_HIT")) {{
-    const isWin = t.status === "TP_HIT";
+  if (t.exit_time && (t.status === "TP_HIT" || t.status === "SL_HIT" || t.status === "BE_HIT")) {{
+    const isWin = t.status === "TP_HIT" || (t.status === "BE_HIT" && t.pnl_r > 0);
+    const isBe = t.status === "BE_HIT";
+    const rPrefix = t.pnl_r > 0 ? `+${{t.pnl_r}}R` : `${{t.pnl_r}}R`;
     markers.push({{
       time: t.exit_time,
       position: isWin ? "aboveBar" : "belowBar",
-      color: isWin ? "#10b981" : "#f43f5e",
+      color: isBe ? "#38bdf8" : (isWin ? "#10b981" : "#f43f5e"),
       shape: "circle",
-      text: isWin ? `✅ TP (+${{t.pnl_r}}R)` : `❌ SL (${{t.pnl_r}}R)`,
+      text: isBe ? `🔒 BE (${{rPrefix}})` : (isWin ? `✅ TP (${{rPrefix}})` : `❌ SL (${{rPrefix}})`),
     }});
   }}
   return markers;
@@ -488,6 +521,8 @@ function renderTrade(idx) {{
   if (!trades.length) {{
     counter.innerText = "سیگنال 0 از 0";
     box.innerHTML = "هیچ سیگنالی در این بازه زمانی صادر نشد.";
+    c1.overlay.innerHTML = "";
+    c30.overlay.innerHTML = "";
     return;
   }}
 
@@ -499,6 +534,9 @@ function renderTrade(idx) {{
   if (t.status === "TP_HIT") {{
     badge.className = "badge badge-win";
     badge.innerText = `✅ تارگت شد (+${{t.pnl_r}}R)`;
+  }} else if (t.status === "BE_HIT") {{
+    badge.className = "badge badge-be";
+    badge.innerText = `🔒 سر‌به‌سر (${{t.pnl_r}}R)`;
   }} else if (t.status === "SL_HIT") {{
     badge.className = "badge badge-loss";
     badge.innerText = `❌ استاپ شد (${{t.pnl_r}}R)`;
@@ -506,6 +544,16 @@ function renderTrade(idx) {{
     badge.className = "badge badge-open";
     badge.innerText = "⏳ باز مانده تا انتهای دیتا";
   }}
+
+  const mm = t.math_metrics || {{}};
+  const hurstVal = mm.hurst_h;
+  const hurstStr = hurstVal !== undefined && hurstVal !== null && !Number.isNaN(Number(hurstVal))
+    ? Number(hurstVal).toFixed(3)
+    : "-";
+  const symDevVal = mm.symmetry_deviation_st ?? mm.symmetry_error;
+  const symDevStr = symDevVal !== undefined && symDevVal !== null && !Number.isNaN(Number(symDevVal))
+    ? `${{(Number(symDevVal) * 100).toFixed(2)}}%`
+    : "-";
 
   const confKeys = Object.entries(t.confirmations || {{}})
     .filter(([_, v]) => Boolean(v))
@@ -522,6 +570,8 @@ function renderTrade(idx) {{
       <span><b>استاپ (SL):</b> <span style="color:#fb7185">${{t.stop_loss.toFixed(5)}}</span></span>
       <span><b>تارگت (TP):</b> <span style="color:#34d399">${{t.take_profit.toFixed(5)}}</span></span>
       <span><b>R:R:</b> 1:${{t.risk_reward.toFixed(2)}}</span>
+      <span><b>Hurst:</b> ${{hurstStr}}</span>
+      <span><b>خطای تقارن:</b> ${{symDevStr}}</span>
       <span><b>زمان خروج:</b> ${{t.exit_time_str || "-"}} (${{t.duration_bars}} کندل)</span>
     </div>
     <div style="color:#38bdf8; font-weight:bold; margin-bottom:4px;">📌 ${{t.setup_explanation_fa}}</div>
@@ -547,7 +597,6 @@ function renderTrade(idx) {{
   ];
   c30.candleSeries.setMarkers(markers30m);
 
-  // زوم هوشمند روی محدوده معامله در 1 دقیقه و 30 دقیقه
   const endTs = t.exit_time || (t.entry_time + 1800);
   c1.chart.timeScale().setVisibleRange({{
     from: t.entry_time - 45 * 60,
@@ -557,12 +606,101 @@ function renderTrade(idx) {{
     from: floorTo30Min(t.entry_time) - 24 * 1800,
     to: floorTo30Min(endTs) + 12 * 1800,
   }});
+
+  const drawAnnotations = (panel, dataSeries, is30m) => {{
+    panel.overlay.innerHTML = "";
+    const ts = panel.chart.timeScale();
+    const ann = t.chart_annotations || {{}};
+    const flagInfo = ann.flag || {{}};
+    const items = [];
+    const COLOR_30M_ANALYSIS = "#38bdf8";
+    const COLOR_1M_123FLAG = "#f59e0b";
+
+    const parseTs = (rawT) => {{
+      if (typeof rawT === "number" && Number.isFinite(rawT)) return rawT;
+      if (typeof rawT === "string" && rawT.trim()) {{
+        const normalized = rawT.trim().replace(" ", "T");
+        const withTz = /(?:Z|[+-][0-9]{{2}}:[0-9]{{2}})$/i.test(normalized) ? normalized : `${{normalized}}Z`;
+        const parsed = Date.parse(withTz);
+        if (!Number.isNaN(parsed)) return Math.floor(parsed / 1000);
+      }}
+      return t.entry_time;
+    }};
+
+    if (is30m) {{
+      const htfNodes = Array.isArray(ann.htf_30m_nodes) ? ann.htf_30m_nodes : [];
+      htfNodes.forEach((nd, i) => {{
+        const p = Number(nd.price ?? nd.y);
+        const tSec = floorTo30Min(parseTs(nd.time ?? nd.timestamp));
+        if (Number.isFinite(p) && Number.isFinite(tSec)) {{
+          items.push({{ label: nd.label || `30m N${{i + 1}}`, price: p, time: tSec, color: COLOR_30M_ANALYSIS }});
+        }}
+      }});
+    }} else {{
+      ["node_1", "node_2", "node_3"].forEach((key, i) => {{
+        const nd = ann[key];
+        if (nd && typeof nd === "object") {{
+          const p = Number(nd.price ?? nd.y);
+          const tSec = parseTs(nd.time ?? nd.timestamp);
+          if (Number.isFinite(p) && Number.isFinite(tSec)) {{
+            items.push({{ label: `1m ${{nd.label || `N${{i + 1}}`}}`, price: p, time: tSec, color: COLOR_1M_123FLAG }});
+          }}
+        }}
+      }});
+      if (flagInfo && typeof flagInfo === "object" && (flagInfo.price !== undefined || flagInfo.detected)) {{
+        const p = Number(flagInfo.price ?? t.entry_price);
+        const tSec = parseTs(flagInfo.time ?? flagInfo.timestamp);
+        if (Number.isFinite(p) && Number.isFinite(tSec)) {{
+          items.push({{ label: flagInfo.label || "Flag (F)", price: p, time: tSec, color: COLOR_1M_123FLAG }});
+        }}
+      }}
+      if (ann.hook_864 && typeof ann.hook_864 === "object" && ann.hook_864.price !== undefined) {{
+        const p = Number(ann.hook_864.price);
+        const tSec = parseTs(ann.hook_864.timestamp ?? t.entry_time);
+        if (Number.isFinite(p) && Number.isFinite(tSec)) {{
+          items.push({{ label: ann.hook_864.label || "Hook 86.4% (H)", price: p, time: tSec, color: "#a78bfa" }});
+        }}
+      }}
+      if (ann.tp1 && typeof ann.tp1 === "object" && ann.tp1.price !== undefined) {{
+        const p = Number(ann.tp1.price);
+        const tSec = parseTs(ann.tp1.timestamp ?? t.entry_time);
+        if (Number.isFinite(p) && Number.isFinite(tSec)) {{
+          items.push({{ label: ann.tp1.label || "TP1", price: p, time: tSec, color: "#34d399" }});
+        }}
+      }}
+    }}
+
+    items.forEach((it) => {{
+      const x = ts.timeToCoordinate(it.time);
+      const y = dataSeries.priceToCoordinate(it.price);
+      if (x !== null && y !== null) {{
+        const tag = document.createElement("div");
+        tag.className = "node-tag";
+        tag.style.borderColor = it.color;
+        tag.style.color = it.color;
+        tag.style.left = `${{x}}px`;
+        tag.style.top = `${{y}}px`;
+        tag.innerText = it.label;
+        panel.overlay.appendChild(tag);
+      }}
+    }});
+  }};
+
+  const refreshOverlays = () => {{
+    drawAnnotations(c1, c1.candleSeries, false);
+    drawAnnotations(c30, c30.candleSeries, true);
+  }};
+  requestAnimationFrame(refreshOverlays);
+  c1.chart.timeScale().subscribeVisibleTimeRangeChange(refreshOverlays);
+  c30.chart.timeScale().subscribeVisibleTimeRangeChange(refreshOverlays);
 }}
 
 document.getElementById("btnNext").addEventListener("click", () => renderTrade(currentIndex + 1));
 document.getElementById("btnPrev").addEventListener("click", () => renderTrade(currentIndex - 1));
 document.getElementById("btnAllMarkers").addEventListener("click", () => {{
   clearPriceLines();
+  c1.overlay.innerHTML = "";
+  c30.overlay.innerHTML = "";
   const allMarkers = [];
   trades.forEach(t => allMarkers.push(...buildTradeMarkers(t)));
   allMarkers.sort((a, b) => a.time - b.time);
@@ -590,8 +728,7 @@ if (trades.length > 0) {{
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(html)
-
-
+        
 class Command(BaseCommand):
     help = "اجرای بکتست سریع روی دیتای تاریخی متاتریدر برای NDSSuperScalpBot همراه با خروجی چارت تعاملی Lightweight Charts"
 

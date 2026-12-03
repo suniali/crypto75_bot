@@ -778,6 +778,47 @@ def build_signal_chart_png(signal_data: dict[str, Any]) -> bytes | None:
                 )
                 sym_box_added = True
 
+    # نمایش تراز و برچسب Hook 86.4% (H) و TP1 از chart_annotations
+    hook_864_info = ann.get("hook_864") if isinstance(ann.get("hook_864"), dict) else {}
+    hook_864_price = _to_float(hook_864_info.get("price"))
+    if hook_864_price is not None:
+        h_idx = _find_candle_index_by_iso(candles, hook_864_info.get("timestamp"))
+        h_x = h_idx if h_idx is not None else (len(candles) - 1)
+        ax.axhline(hook_864_price, color="#a78bfa", linestyle="-.", linewidth=0.9, alpha=0.75, zorder=2)
+        ax.annotate(
+            str(hook_864_info.get("label") or "Hook 86.4% (H)"),
+            xy=(h_x, hook_864_price),
+            xytext=(-14, 10),
+            textcoords="offset points",
+            ha="center",
+            va="bottom",
+            fontsize=8,
+            fontweight="bold",
+            color="#f5f3ff",
+            bbox={"boxstyle": "round,pad=0.2", "facecolor": "#6d28d9", "edgecolor": "#c4b5fd", "linewidth": 0.7},
+            zorder=8,
+        )
+
+    tp1_info = ann.get("tp1") if isinstance(ann.get("tp1"), dict) else {}
+    tp1_price_val = _to_float(tp1_info.get("price"))
+    if tp1_price_val is not None:
+        t1_idx = _find_candle_index_by_iso(candles, tp1_info.get("timestamp"))
+        t1_x = t1_idx if t1_idx is not None else (len(candles) - 1)
+        ax.axhline(tp1_price_val, color="#34d399", linestyle=":", linewidth=1.0, alpha=0.8, zorder=2)
+        ax.annotate(
+            str(tp1_info.get("label") or "TP1"),
+            xy=(t1_x, tp1_price_val),
+            xytext=(10, -12),
+            textcoords="offset points",
+            ha="center",
+            va="top",
+            fontsize=8,
+            fontweight="bold",
+            color="#064e3b",
+            bbox={"boxstyle": "round,pad=0.2", "facecolor": "#34d399", "edgecolor": "#a7f3d0", "linewidth": 0.7},
+            zorder=8,
+        )
+        
     # نمایش برچسب Flag (F) در صورت تشخیص
     flag_price = _to_float(flag_info.get("price"))
     if flag_info.get("detected") and flag_price is not None:
