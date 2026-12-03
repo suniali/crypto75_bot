@@ -2171,8 +2171,8 @@
         </div>
     </div>
 
-    <!-- 🔔 اعلان شناور سیگنال جدید (گوشه پایین راست) -->
-    <div id="signalToast" class="fixed bottom-5 right-5 z-[100] transform translate-y-20 opacity-0 transition-all duration-500 ease-out">
+    <!-- 🔔 اعلان شناور سیگنال جدید (بالای نوار پایین، سمت راست) -->
+    <div id="signalToast" class="fixed bottom-16 right-5 z-[100] transform translate-y-20 opacity-0 transition-all duration-500 ease-out">
         <div id="toastCard" class="bg-[#050812] border border-[#00f3ff] rounded-xl p-4 shadow-[0_0_20px_rgba(0,243,255,0.3)] flex items-start gap-4 min-w-[350px] max-w-[440px] relative">
             <button onclick="document.getElementById('signalToast').classList.add('translate-y-20', 'opacity-0'); document.getElementById('signalToast').classList.remove('translate-y-0', 'opacity-100');" class="absolute top-2 left-2 text-slate-500 hover:text-white transition-colors" aria-label="بستن اعلان">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -2198,45 +2198,34 @@
         </div>
     </div>
 
-    <!-- 🎯 ویجت شناور آخرین سیگنال (گوشه پایین چپ) -->
-    <div id="latestSignalWidget" class="fixed bottom-5 left-5 z-[90] hidden transition-all duration-500 ease-out">
-        <div id="widgetCard" class="bg-[#050812]/95 backdrop-blur-md border border-cyan-500/40 rounded-2xl p-4 shadow-[0_0_25px_rgba(0,243,255,0.15)] flex items-start gap-4 min-w-[320px] max-w-[390px]">
-            <div id="widgetIcon" class="w-12 h-12 rounded-xl flex items-center justify-center bg-cyan-500/10 border border-cyan-500/30 shrink-0 mt-0.5">
-                <svg class="w-6 h-6 text-cyan-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path>
-                </svg>
+    <!-- 🎯 نوار باریک و تمام‌عرض آخرین سیگنال (پایین صفحه) -->
+    <div id="latestSignalWidget" class="fixed bottom-0 left-0 right-0 z-[90] hidden transition-all duration-300 ease-out">
+        <div id="widgetCard" class="w-full bg-[#050812]/95 backdrop-blur-md border-t border-cyan-500/40 px-4 py-2 shadow-[0_-4px_20px_rgba(0,243,255,0.12)] flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-4 gap-y-1.5 text-[11px] font-mono">
+            <div class="flex items-center gap-2 shrink-0">
+                <div id="widgetIcon" class="w-7 h-7 rounded-lg flex items-center justify-center bg-cyan-500/10 border border-cyan-500/30 shrink-0">
+                    <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path>
+                    </svg>
+                </div>
+                <span id="widgetSymbol" class="text-xs font-sans font-bold text-white">---</span>
+                <span id="widgetAction" class="text-[11px] font-bold px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-400">BUY</span>
+                <span id="widgetBadge" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300">NDS</span>
+                <span id="widgetTime" class="text-[10px] text-slate-400">--:--</span>
+                <span id="widgetStatus" class="text-[10px] text-cyan-300 truncate max-w-[120px]">در حال دریافت...</span>
             </div>
 
-            <div class="flex flex-col flex-1 min-w-0">
-                <div class="flex items-center justify-between gap-2 mb-1">
-                    <div class="flex items-center gap-2">
-                        <span id="widgetSymbol" class="text-sm font-bold text-white">---</span>
-                        <span id="widgetAction" class="text-xs font-bold px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-400">BUY</span>
-                    </div>
-                    <span id="widgetBadge" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300">NDS</span>
-                </div>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-300 min-w-0 flex-1 justify-center">
+                <span id="widgetEntry">ورود: -</span>
+                <span id="widgetSl" class="text-rose-300">حد ضرر: -</span>
+                <span id="widgetTp1" class="text-amber-300">TP1 (1/3): -</span>
+                <span id="widgetTpFinal" class="text-emerald-300">هدف نهایی: -</span>
+                <span id="widgetSetup" class="text-slate-300/90 truncate max-w-[260px]" title="">ستاپ: -</span>
+            </div>
 
-                <div class="flex items-center justify-between gap-2">
-                    <span id="widgetStatus" class="text-[11px] font-mono text-slate-400 truncate">در حال دریافت...</span>
-                    <span id="widgetTime" class="text-[10px] font-mono text-slate-500 shrink-0">--:--</span>
-                </div>
-
-                <p id="widgetSetup" class="text-[11px] text-slate-300/90 mt-1.5 truncate" title="">ستاپ: -</p>
-
-                <div class="grid grid-cols-2 gap-x-3 gap-y-1 mt-2 pt-2 border-t border-slate-800/80 text-[10px] font-mono text-slate-300">
-                    <span id="widgetEntry">ورود: -</span>
-                    <span id="widgetSl" class="text-rose-300">حد ضرر: -</span>
-                    <span id="widgetTp1" class="text-amber-300">TP1 (1/3): -</span>
-                    <span id="widgetTpFinal" class="text-emerald-300">هدف نهایی: -</span>
-                </div>
-
-                <div class="flex items-center justify-between gap-2 mt-1.5 text-[10px] font-mono text-slate-400">
-                    <span id="widgetVolume">حجم: -</span>
-                    <span id="widgetAi">AI: -</span>
-                </div>
-                <div id="widgetDvaMeta" class="mt-1 text-[10px] font-mono text-cyan-300/80 truncate">
-                    DVA-AR: -
-                </div>
+            <div class="flex items-center gap-3 shrink-0 text-[10px] text-slate-400">
+                <span id="widgetVolume">حجم: -</span>
+                <span id="widgetAi">AI: -</span>
+                <span id="widgetDvaMeta" class="text-cyan-300/80 truncate max-w-[190px]">DVA-AR: -</span>
             </div>
         </div>
     </div>
@@ -3137,6 +3126,26 @@
 
             const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 
+            function syncBottomScrollPadding() {
+                const widget = document.getElementById("latestSignalWidget");
+                const toast = document.getElementById("signalToast");
+                if (!widget) return;
+
+                if (widget.classList.contains("hidden")) {
+                    document.body.style.paddingBottom = "0px";
+                    if (toast) toast.style.bottom = "20px";
+                    return;
+                }
+
+                const barHeight = widget.getBoundingClientRect().height || 44;
+                // فضای اضافی برای اینکه هنگام اسکرول به انتهای صفحه، اطلاعات زیر نوار پنهان نمانند
+                const extraScrollBuffer = 28;
+                document.body.style.paddingBottom = `${Math.ceil(barHeight + extraScrollBuffer)}px`;
+                if (toast) {
+                    toast.style.bottom = `${Math.ceil(barHeight + 12)}px`;
+                }
+            }
+
             document.addEventListener("click", function unlockAudio() {
                 if (audioCtx.state === "suspended") {
                     audioCtx.resume().then(() => {
@@ -3369,6 +3378,7 @@
             }
 
             function showToast(signal) {
+                syncBottomScrollPadding();
                 const toast = document.getElementById("signalToast");
                 const toastCard = document.getElementById("toastCard");
                 const badge = document.getElementById("toastStrategyBadge");
@@ -3452,6 +3462,7 @@
 
                         if (data.status === "no_signal" || !data.signal) {
                             widget.classList.add("hidden");
+                            syncBottomScrollPadding();
                             return;
                         }
 
@@ -3462,28 +3473,28 @@
 
                         widget.classList.remove("hidden");
                         widgetCard.className = isScalp
-                            ? "bg-[#050812]/95 backdrop-blur-md border border-amber-400/50 rounded-2xl p-4 shadow-[0_0_20px_rgba(251,191,36,0.15)] flex items-start gap-4 min-w-[320px] max-w-[390px]"
-                            : "bg-[#050812]/95 backdrop-blur-md border-2 border-cyan-400/60 rounded-2xl p-4 shadow-[0_0_28px_rgba(0,243,255,0.22)] flex items-start gap-4 min-w-[320px] max-w-[390px]";
+                            ? "w-full bg-[#050812]/95 backdrop-blur-md border-t border-amber-400/50 px-4 py-2 shadow-[0_-4px_16px_rgba(251,191,36,0.12)] flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-4 gap-y-1.5 text-[11px] font-mono"
+                            : "w-full bg-[#050812]/95 backdrop-blur-md border-t-2 border-cyan-400/60 px-4 py-2 shadow-[0_-4px_24px_rgba(0,243,255,0.18)] flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-4 gap-y-1.5 text-[11px] font-mono";
 
                         document.getElementById("widgetSymbol").innerText = sig.symbol;
 
                         const badgeEl = document.getElementById("widgetBadge");
                         badgeEl.innerText = getStrategyLabel(sig);
                         badgeEl.className = isScalp
-                            ? "text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                            : "text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/40";
+                            ? "text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                            : "text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/40";
 
                         document.getElementById("widgetTime").innerText = sig.time || "--:--";
 
                         const actionEl = document.getElementById("widgetAction");
                         actionEl.innerText = sig.action;
                         actionEl.className = isBuy
-                            ? "text-xs font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400"
-                            : "text-xs font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-400";
+                            ? "text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400"
+                            : "text-[11px] font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-400";
 
                         const statusEl = document.getElementById("widgetStatus");
                         statusEl.innerText = sig.notification_text || (sig.notification_status === "sent" ? "ارسال شده" : "در صف ارسال");
-                        statusEl.className = `text-[11px] font-mono ${sig.notification_color || "text-cyan-300"}`;
+                        statusEl.className = `text-[10px] truncate max-w-[120px] ${sig.notification_color || "text-cyan-300"}`;
 
                         const setupText = getSetupSummary(sig);
                         const widgetSetupEl = document.getElementById("widgetSetup");
@@ -3510,18 +3521,23 @@
 
                         const iconEl = document.getElementById("widgetIcon");
                         if (isBuy) {
-                            iconEl.className = "w-12 h-12 rounded-xl flex items-center justify-center bg-emerald-500/10 border border-emerald-500/30";
-                            iconEl.querySelector("svg").className = "w-6 h-6 text-emerald-400";
+                            iconEl.className = "w-7 h-7 rounded-lg flex items-center justify-center bg-emerald-500/10 border border-emerald-500/30 shrink-0";
+                            iconEl.querySelector("svg").className = "w-4 h-4 text-emerald-400";
                         } else {
-                            iconEl.className = "w-12 h-12 rounded-xl flex items-center justify-center bg-rose-500/10 border border-rose-500/30";
-                            iconEl.querySelector("svg").className = "w-6 h-6 text-rose-400";
+                            iconEl.className = "w-7 h-7 rounded-lg flex items-center justify-center bg-rose-500/10 border border-rose-500/30 shrink-0";
+                            iconEl.querySelector("svg").className = "w-4 h-4 text-rose-400";
                         }
+
+                        syncBottomScrollPadding();
                     })
                     .catch(err => {
                         console.error("Widget update error:", err);
                         document.getElementById("latestSignalWidget").classList.add("hidden");
+                        syncBottomScrollPadding();
                     });
             }
+
+            window.addEventListener("resize", syncBottomScrollPadding);
 
             setTimeout(checkForNewSignals, 2000);
             setInterval(checkForNewSignals, 5000);
