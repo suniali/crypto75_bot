@@ -12,13 +12,14 @@ from bot_app.loops.alert_loop import check_alerts_loop
 from bot_app.loops.sl_tp_monitor_loop import sl_tp_monitor_loop
 from bot_app.loops.worker import start_ai_analysis_job,shutdown_ai_jobs,start_notification_retry_job
 
-from bot_app.models import TelegramUser
+from bot_app.models import TelegramUser,MarketCandle
 
 logger = logging.getLogger(__name__)
 
 
 
 async def on_startup(app):
+    await MarketCandle.objects.all().adelete()  # پاک کردن داده‌های کندل قبلی در هر بار راه‌اندازی  
     logger.info("⚡ Initializing MetaTrader 5 Connection...")
     mt5_initialized = await asyncio.to_thread(start_mt5_connection)
     if not mt5_initialized:
