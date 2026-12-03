@@ -67,37 +67,37 @@ def process_pending_notifications():
             else:
                 success, msg_id, error = try_send_signal(signal_data)
 
-        try:
-            with transaction.atomic():
-                log.refresh_from_db()
-                log.notification_attempts += 1
-                log.notification_sent_at = timezone.now()
-                if success:
-                    log.notification_status = "sent"
-                    log.telegram_message_id = msg_id
-                    log.last_notification_error = None
-                    logger.info(
-                        f"✅ Signal #{log.id} ({strategy_type or 'NDS'}) sent successfully (msg_id={msg_id})."
-                    )
-                else:
-                    log.last_notification_error = str(error)[:500]
-                    if log.notification_attempts >= MAX_ATTEMPTS:
-                        log.notification_status = "failed"
-                        logger.error(
-                            f"❌ Signal #{log.id} failed permanently after {MAX_ATTEMPTS} attempts: {error}"
+            try:
+                with transaction.atomic():
+                    log.refresh_from_db()
+                    log.notification_attempts += 1
+                    log.notification_sent_at = timezone.now()
+                    if success:
+                        log.notification_status = "sent"
+                        log.telegram_message_id = msg_id
+                        log.last_notification_error = None
+                        logger.info(
+                            f"✅ Signal #{log.id} ({strategy_type or 'NDS'}) sent successfully (msg_id={msg_id})."
                         )
                     else:
-                        logger.warning(
-                            f"⚠️ Signal #{log.id} attempt {log.notification_attempts} failed: {error}"
-                        )
-                log.save(
-                    update_fields=[
-                        "notification_status",
-                        "notification_attempts",
-                        "last_notification_error",
-                        "notification_sent_at",
-                        "telegram_message_id",
-                    ]
-                )
-        except Exception as e:
-            logger.exception(f"Failed to update notification status for log {log.id}: {e}")
+                        log.last_notification_error = str(error)[:500]
+                        if log.notification_attempts >= MAX_ATTEMPTS:
+                            log.notification_status = "failed"
+                            logger.error(
+                                f"❌ Signal #{log.id} failed permanently after {MAX_ATTEMPTS} attempts: {error}"
+                            )
+                        else:
+                            logger.warning(
+                                f"⚠️ Signal #{log.id} attempt {log.notification_attempts} failed: {error}"
+                            )
+                    log.save(
+                        update_fields=[
+                            "notification_status",
+                            "notification_attempts",
+                            "last_notification_error",
+                            "notification_sent_at",
+                            "telegram_message_id",
+                        ]
+                    )
+            except Exception as e:
+                logger.exception(f"Failed to update notification status for log {log.id}: {e}")

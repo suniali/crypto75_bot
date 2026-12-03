@@ -2203,7 +2203,7 @@
     <!-- نوار یکپارچه وضعیت زنده: بالانس/Equity + DVA + آخرین سیگنال + معاملات باز -->
     <div id="unifiedLiveBar"
         class="fixed bottom-0 left-0 right-0 z-[90] h-11 bg-[#050812]/95 backdrop-blur-md border-t border-cyan-500/40 px-3 text-[11px] font-mono text-slate-200 shadow-[0_-4px_20px_rgba(0,243,255,0.12)] flex items-center">
-        <div class="w-full max-w-[1760px] mx-auto flex items-center justify-between gap-2 overflow-x-auto whitespace-nowrap no-scrollbar">
+        <div class="w-full max-w-[1760px] mx-auto flex items-center justify-start gap-2.5 overflow-x-auto whitespace-nowrap no-scrollbar">
 
             <!-- ۱. بالانس، Equity و Floating PnL -->
             <div class="flex items-center gap-2 shrink-0 pr-1">
@@ -2212,19 +2212,6 @@
                 <span id="liveFloatingCompact" class="px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300">Float: -</span>
                 <span id="liveDdCompact" class="text-slate-400 hidden sm:inline">DD: -</span>
             </div>
-
-            <!-- دکمه بستن فوری همه پوزیشن‌های مجازی باز -->
-            <button type="button" id="btnCloseAllVirtualTrades" onclick="closeAllVirtualTradesNow()"
-                title="بستن فوری تمام پوزیشن‌های مجازی باز"
-                class="px-2.5 py-1 rounded-lg text-[10px] font-bold font-mono shrink-0 cursor-pointer transition-all duration-200
-                       bg-gradient-to-r from-rose-600/25 via-pink-600/25 to-amber-500/20
-                       hover:from-rose-500 hover:to-pink-600 text-rose-200 hover:text-white
-                       border border-rose-500/50 hover:border-pink-400
-                       shadow-[0_0_12px_rgba(255,0,127,0.22)] hover:shadow-[0_0_18px_rgba(255,0,127,0.5)]
-                       flex items-center gap-1.5 active:scale-95">
-                <span class="w-1.5 h-1.5 rounded-full bg-rose-400 animate-ping"></span>
-                <span>بستن همه مجازی</span>
-            </button>
 
             <span class="text-slate-700 shrink-0">|</span>
 
@@ -2236,10 +2223,23 @@
 
             <span class="text-slate-700 shrink-0">|</span>
 
-            <!-- ۴. معاملات باز با Floating PnL هر پوزیشن -->
+            <!-- ۳. معاملات باز با Floating PnL هر پوزیشن -->
             <div id="liveTradesCompact" class="flex items-center gap-1.5 shrink-0">
                 <span class="text-slate-400">Open: 0</span>
             </div>
+
+            <!-- ۴. دکمه بستن فوری همه پوزیشن‌های مجازی باز در انتهای نوار -->
+            <button type="button" id="btnCloseAllVirtualTrades" onclick="closeAllVirtualTradesNow()"
+                title="بستن فوری تمام پوزیشن‌های مجازی باز"
+                class="ml-auto px-2.5 py-1 rounded-lg text-[10px] font-bold font-mono shrink-0 cursor-pointer transition-all duration-200
+                    bg-gradient-to-r from-rose-600/25 via-pink-600/25 to-amber-500/20
+                    hover:from-rose-500 hover:to-pink-600 text-rose-200 hover:text-white
+                    border border-rose-500/50 hover:border-pink-400
+                    shadow-[0_0_12px_rgba(255,0,127,0.22)] hover:shadow-[0_0_18px_rgba(255,0,127,0.5)]
+                    flex items-center gap-1.5 active:scale-95">
+                <span class="w-1.5 h-1.5 rounded-full bg-rose-400 animate-ping"></span>
+                <span>بستن همه مجازی</span>
+            </button>
 
         </div>
     </div>

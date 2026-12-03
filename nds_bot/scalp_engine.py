@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import decouple
 import logging
 import math
 import numpy as np
@@ -12,6 +13,7 @@ from bot_app.services.mt5_service import _get_broker_spread_price
 from nds_bot.dva_ar_engine import DVAARConfig, DVAARRiskEngine
 
 logger = logging.getLogger(__name__)
+SEND_TELEGRAM_SIGNALS = decouple.config("SEND_TELEGRAM_SIGNALS", cast=bool, default=False)
 
 class Direction(str, Enum):
     LONG = "LONG"
@@ -88,8 +90,6 @@ class NDSConfig:
     loss_to_recover: float = 0.0
     recovery_horizon_trades: int = 5
     tail_risk_atr_mult: float = 0.15
-
-    send_telegram_signal: bool = False
 
 
 @dataclass
@@ -844,7 +844,7 @@ class ConsoleSignalSink:
 class NDSSuperScalpBot:
     def __init__(self, cfg: NDSConfig, sinks: list[SignalSink]) -> None:
         self.cfg = cfg
-        self.send_telegram_signal = cfg.send_telegram_signal
+        self.send_telegram_signal = SEND_TELEGRAM_SIGNALS
         self.sinks = sinks
         self.kalman = KalmanLegEstimator()
         self.hybrid_nn = HybridNeuralNDSModel(
