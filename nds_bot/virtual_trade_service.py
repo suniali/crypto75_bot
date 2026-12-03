@@ -151,11 +151,11 @@ def process_virtual_trade_tick(trade_id: int, high_p: Decimal, low_p: Decimal) -
             point_val = profile.point_value_per_lot or Decimal("1.0000")
             is_buy = vt.side == "BUY"
             
-            # 1) بررسی رسیدن به TP1 و اجرای بریک‌ایون + خروج 1/3 حجم
+            # 1) بررسی رسیدن به TP1 و اجرای بریک‌ایون + خروج 1/2 حجم
             if (not vt.tp1_hit) and (vt.tp1_price is not None) and (vt.remaining_volume > Decimal("0")):
                 reached_tp1 = (high_p >= vt.tp1_price) if is_buy else (low_p <= vt.tp1_price)
                 if reached_tp1:
-                    partial_vol = (vt.initial_volume / Decimal("3")).quantize(Decimal("0.0001"), rounding=ROUND_DOWN)
+                    partial_vol = (vt.initial_volume / Decimal("2")).quantize(Decimal("0.0001"), rounding=ROUND_DOWN)
                     if partial_vol <= Decimal("0"):
                         partial_vol = vt.remaining_volume
                     partial_vol = min(partial_vol, vt.remaining_volume)
