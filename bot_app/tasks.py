@@ -31,6 +31,10 @@ _BOT_INSTANCES: dict[str, NDSSuperScalpBot] = {}
 _BOT_MODEL_PATHS: dict[str, str] = {}
 
 
+def _bot_key(symbol: str, ltf: str) -> str:
+    return f"{symbol.strip().upper()}:{ltf.strip()}"
+
+
 def _default_model_path(symbol: str, ltf: str = "1Min") -> str:
     safe_symbol = symbol.replace("/", "_").upper()
     return f"models/nds_hybrid_nn_{safe_symbol}_{ltf}_state.npz"
@@ -41,7 +45,7 @@ def _get_nds_bot(
     ltf: str = "1Min",
     model_path: Optional[str] = None,
 ) -> NDSSuperScalpBot:
-    key = f"{symbol.upper()}:{ltf}"
+    key = _bot_key(symbol, ltf)
     resolved_path = model_path or _default_model_path(symbol, ltf)
     _BOT_MODEL_PATHS[key] = resolved_path
 
@@ -96,11 +100,6 @@ def _persist_and_notify_signal(
         return
 
     bot = _get_nds_bot(symbol=symbol, ltf=ltf, model_path=model_path)
-    resolved_path = _BOT_MODEL_PATHS.get(f"{symbol.upper()}:{ltf}") or model_path
-
-    # ذخیره وزن‌های شبکه عصبی دقیقاً هنگام دریافت/ثبت سیگنال
-    if resolved_path:
-        bot.hybrid_nn.save_state(resolved_path)
 
     for sig in sigs:
         if sig is None:
@@ -198,6 +197,7 @@ def run_market_ai_analysis_task(
 ):
     close_old_connections()
     ltf = norm_tf(time_frame)
+    key = _bot_key(symbol, ltf)
     model_path = _default_model_path(symbol, ltf)
     trend_tfs = TREND_TFS_FOR.get(ltf, [])
     htf = trend_tfs[0] if trend_tfs else "M30"
@@ -223,13 +223,11 @@ def run_market_ai_analysis_task(
             logger.info("ℹ️ No candles available for %s [%s]", symbol, ltf)
             return
 
-        bar_key = f"{symbol}:{ltf}:{ltf_candle_objs[-1].timestamp.isoformat()}"
-        if _LAST_PROCESSED_BAR.get(f"{symbol}:{ltf}") == bar_key:
+        bar_key = f"{key}:{ltf_candle_objs[-1].timestamp.isoformat()}"
+        if _LAST_PROCESSED_BAR.get(key) == bar_key:
             logger.info("ℹ️ Already processed latest bar for %s [%s]; skipping.", symbol, ltf)
             return
-        _LAST_PROCESSED_BAR[f"{symbol}:{ltf}"] = bar_key
 
-        # در اولین بار لود وزن‌های ذخیره‌شده انجام می‌شود و در هر بار جدید analyze_timeframe آموزش را ادامه می‌دهد
         bot = _get_nds_bot(symbol=symbol, ltf=ltf, model_path=model_path)
         sigs = bot.analyze_timeframe(
             symbol=symbol,
@@ -238,8 +236,10 @@ def run_market_ai_analysis_task(
             htf_candles=htf_candle_objs or None,
         )
 
-        # ذخیره پیشرفت آموزش روی کندل‌های جدید
-        bot.hybrid_nn.save_state(model_path)
+        _LAST_PROCESSED_BAR[key] = bar_key
+        resolved_path = _BOT_MODEL_PATHS.get(key) or model_path
+        if resolved_path:
+            bot.hybrid_nn.save_state(resolved_path)
 
         if not sigs:
             return
@@ -251,7 +251,7 @@ def run_market_ai_analysis_task(
             sigs=sigs,
             ltf_count=len(ltf_candle_objs),
             htf_count=len(htf_candle_objs),
-            model_path=model_path,
+            model_path=resolved_path,
         )
     except Exception as e:
         logger.exception("❌ Error in run_market_ai_analysis_task (%s, %s): %s", symbol, time_frame, e)
