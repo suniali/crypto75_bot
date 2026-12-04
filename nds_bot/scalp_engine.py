@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 from typing import Any, Protocol
@@ -66,6 +66,7 @@ class NDSConfig:
     # تایم‌فریم انحصاری سوپر-اسکلپ روی ۱ دقیقه قفل است
     scalp_timeframe: str = "1Min"
     trend_timeframe: str = "30Min"
+    use_heikin_ashi: bool = True
 
     # ثابت‌های nds-super-scalping-setup و nds-mathematics
     retracement_864: float = 0.864
@@ -74,9 +75,11 @@ class NDSConfig:
     min_rr_math: float = 3.0
     require_all_five_confirmations: bool = True
 
-    low_volume_ratio_max: float = 0.6
-    level_tolerance_pct: float = 0.02
-    max_symmetry_deviation: float = 0.075
+    # پارامترهای تشخیص دقیق Flag، تقارن و آستانه 86.4% مطابق شماتیک
+    low_volume_ratio_max: float = 0.85
+    level_tolerance_pct: float = 0.0035  # 0.35% تلورانس دقیق روی آستانه 86.40%
+    max_symmetry_deviation: float = 0.12
+    swing_pivot_window: int = 2
     volatility_volume_window_enabled: bool = True
 
     # پارامترهای مدل ترکیبی چندجمله‌ای (Least Squares) + شبکه عصبی (Backpropagation)
@@ -113,6 +116,34 @@ class ScalpSignal:
     timestamp: datetime
     notes: list[str] = field(default_factory=list)
     chart_annotations: dict[str, Any] = field(default_factory=dict)
+
+
+def convert_to_heikin_ashi(candles: list[Candle]) -> list[Candle]:
+    """تبدیل کندل‌های استاندارد به Heikin-Ashi مطابق چارت شماتیک 1Min Heikin-Ashi."""
+    if not candles:
+        return []
+    ha_candles: list[Candle] = []
+    prev_ha_open = (candles[0].open + candles[0].close) / 2.0
+    prev_ha_close = (candles[0].open + candles[0].high + candles[0].low + candles[0].close) / 4.0
+
+    for idx, c in enumerate(candles):
+        ha_close = (c.open + c.high + c.low + c.close) / 4.0
+        ha_open = (c.open + c.close) / 2.0 if idx == 0 else (prev_ha_open + prev_ha_close) / 2.0
+        ha_high = max(c.high, ha_open, ha_close)
+        ha_low = min(c.low, ha_open, ha_close)
+        ha_candles.append(
+            Candle(
+                timestamp=c.timestamp,
+                open=ha_open,
+                high=ha_high,
+                low=ha_low,
+                close=ha_close,
+                volume=c.volume,
+            )
+        )
+        prev_ha_open = ha_open
+        prev_ha_close = ha_close
+    return ha_candles
 
 
 class HybridNeuralNDSModel:
@@ -327,26 +358,31 @@ def compute_fractal_nsi_and_y_dimensions(
 
 
 def compute_dynamic_scan_count(candles: list[Candle]) -> int:
+    """حفظ پنجره کافی کندل برای دیدن H1 -> H2 -> 1-2-3 -> Flag (حداقل ۱۲۰ کندل)."""
+    n_total = len(candles)
+    if n_total <= 120:
+        return n_total
+
     trs = [
         max(
             candles[i].high - candles[i].low,
             abs(candles[i].high - candles[i - 1].close),
             abs(candles[i].low - candles[i - 1].close),
         )
-        for i in range(1, len(candles))
+        for i in range(1, n_total)
     ]
-    recent_atr = float(np.mean(trs[-10:])) if trs else 0.0
+    recent_atr = float(np.mean(trs[-14:])) if trs else 0.0
     base_atr = float(np.mean(trs)) if trs else 0.0
     vol_arr = np.array([c.volume for c in candles], dtype=float)
-    recent_vol = float(np.mean(vol_arr[-10:])) if len(vol_arr) >= 10 else float(np.mean(vol_arr))
+    recent_vol = float(np.mean(vol_arr[-14:])) if len(vol_arr) >= 14 else float(np.mean(vol_arr))
     base_vol = float(np.mean(vol_arr)) if len(vol_arr) > 0 else 1.0
 
     vol_factor = (recent_atr / base_atr) if base_atr > 0 else 1.0
     activity_factor = (recent_vol / base_vol) if base_vol > 0 else 1.0
-    combined = max(0.25, (vol_factor + activity_factor) / 2.0)
+    combined = np.clip((vol_factor + activity_factor) / 2.0, 0.75, 1.5)
 
-    dyn_count = max(1, int(round(len(candles) / max(float(combined), 1e-9))))
-    return min(len(candles), dyn_count)
+    dyn_count = int(round(n_total / float(combined)))
+    return max(min(n_total, 120), min(n_total, dyn_count))
 
 
 def compute_atr(candles: list[Candle], period: int = 14) -> float:
@@ -370,6 +406,11 @@ def project_864_retracement(
     polarity: CyclePolarity,
     ratio: float = 0.864,
 ) -> float:
+    """
+    محاسبه دقیق سطح 86.4% هوک:
+    - در هوک منفی (H1-): از سقف مرجع تا کف موج اصلی، بازگشت 86.4% به سمت بالا سطح مقاومت 86.40% را می‌سازد.
+    - در هوک مثبت (H1+): از کف مرجع تا سقف موج اصلی، بازگشت 86.4% به سمت پایین سطح حمایت 86.40% را می‌سازد.
+    """
     move = abs(extreme_price - start_price)
     if polarity == CyclePolarity.POSITIVE:
         return extreme_price - ratio * move
@@ -408,7 +449,7 @@ def estimate_hurst_exponent_dfa(series: np.ndarray) -> float:
 
 @dataclass
 class KalmanLegEstimator:
-    """فیلتر کالمن حلقه بسته برای تخمین طول نهفته هندسی لگ L* و خطای تقارن S_t."""
+    """فیلتر کالمن مستقل برای تخمین طول نهفته هندسی لگ L* و خطای تقارن S_t."""
 
     state_est: float = 0.0
     error_cov: float = 1.0
@@ -441,24 +482,35 @@ class KalmanLegEstimator:
         return updated, kalman_gain, sym_dev, conf_delta
 
 
-def extract_nodes_and_open_cycles(candles: list[Candle]) -> tuple[list[Node], list[Node], list[OpenCycleMarker]]:
-    """استخراج گره‌های سقف و کف و سایکل‌های باز بر اساس تراز 86.4% (0.864)."""
+def extract_nodes_and_open_cycles(
+    candles: list[Candle],
+    pivot_window: int = 2,
+) -> tuple[list[Node], list[Node], list[OpenCycleMarker]]:
+    """
+    استخراج گره‌های ساختاری سقف و کف (بدون نویز تک‌کندلی) و سایکل‌های باز بر اساس تراز 86.4%:
+    - سایکل منفی (H1-): از یک سقف (Start High) تا یک کف (Extreme Low) و بازگشت 86.4% به بالا.
+    - سایکل مثبت (H1+): از یک کف (Start Low) تا یک سقف (Extreme High) و بازگشت 86.4% به پایین.
+    """
     highs: list[Node] = []
     lows: list[Node] = []
     n_candles = len(candles)
-    if n_candles == 0:
+    w = max(1, min(pivot_window, (n_candles - 1) // 4)) if n_candles >= 5 else 1
+    if n_candles < 2 * w + 1:
         return highs, lows, []
 
     def _is_same_level(p1: float, p2: float) -> bool:
         denom = max(abs(p1), abs(p2), 1e-9)
         return abs(p1 - p2) / denom <= 1e-5
 
-    for i in range(1, n_candles - 1):
+    for i in range(w, n_candles - w):
         c = candles[i]
-        prev_c = candles[i - 1]
-        next_c = candles[i + 1]
+        left_slice = candles[i - w : i]
+        right_slice = candles[i + 1 : i + w + 1]
 
-        if c.high > prev_c.high and c.high >= next_c.high:
+        is_swing_high = all(c.high > x.high for x in left_slice) and all(c.high >= x.high for x in right_slice)
+        is_swing_low = all(c.low < x.low for x in left_slice) and all(c.low <= x.low for x in right_slice)
+
+        if is_swing_high:
             if not highs:
                 highs.append(Node(1, c.high, c.timestamp, "HIGH", float(i), float(c.high)))
             elif _is_same_level(c.high, highs[-1].price):
@@ -467,7 +519,7 @@ def extract_nodes_and_open_cycles(candles: list[Candle]) -> tuple[list[Node], li
             else:
                 highs.append(Node(len(highs) + 1, c.high, c.timestamp, "HIGH", float(i), float(c.high)))
 
-        if c.low < prev_c.low and c.low <= next_c.low:
+        if is_swing_low:
             if not lows:
                 lows.append(Node(1, c.low, c.timestamp, "LOW", float(i), float(c.low)))
             elif _is_same_level(c.low, lows[-1].price):
@@ -476,29 +528,25 @@ def extract_nodes_and_open_cycles(candles: list[Candle]) -> tuple[list[Node], li
             else:
                 lows.append(Node(len(lows) + 1, c.low, c.timestamp, "LOW", float(i), float(c.low)))
 
-    has_123_high_completed = len(highs) >= 3 and highs[-1].price > highs[-2].price > highs[-3].price
-    has_123_low_completed = len(lows) >= 3 and lows[-1].price < lows[-2].price < lows[-3].price
-
     open_cycles: list[OpenCycleMarker] = []
-    if lows:
-        start_idx = max(0, len(lows) - 3)
-        for idx in range(start_idx, len(lows) - 1):
-            n_start = lows[idx]
-            n_next = lows[idx + 1]
-            if n_next.x_coord > n_start.x_coord:
-                t864 = project_864_retracement(n_start.price, n_next.price, CyclePolarity.POSITIVE, 0.864)
-                is_closed = has_123_low_completed if n_next.price < n_start.price else has_123_high_completed
-                open_cycles.append(OpenCycleMarker(CyclePolarity.POSITIVE, n_start, n_next, t864, is_closed))
 
-    if highs:
-        start_idx = max(0, len(highs) - 3)
-        for idx in range(start_idx, len(highs) - 1):
-            n_start = highs[idx]
-            n_next = highs[idx + 1]
-            if n_next.x_coord > n_start.x_coord:
-                t864 = project_864_retracement(n_start.price, n_next.price, CyclePolarity.NEGATIVE, 0.864)
-                is_closed = has_123_high_completed if n_next.price > n_start.price else has_123_low_completed
-                open_cycles.append(OpenCycleMarker(CyclePolarity.NEGATIVE, n_start, n_next, t864, is_closed))
+    # سایکل‌های منفی (H1-): از یک سقف به کف بعدی -> تراز 86.4% مقاومت بالاتر از کف است
+    for h_node in highs[-4:]:
+        subsequent_lows = [l for l in lows if l.x_coord > h_node.x_coord and l.price < h_node.price]
+        if subsequent_lows:
+            lowest_node = min(subsequent_lows, key=lambda n: n.price)
+            t864 = project_864_retracement(h_node.price, lowest_node.price, CyclePolarity.NEGATIVE, 0.864)
+            is_closed = any(h2.x_coord > lowest_node.x_coord and h2.price >= t864 for h2 in highs)
+            open_cycles.append(OpenCycleMarker(CyclePolarity.NEGATIVE, h_node, lowest_node, t864, is_closed))
+
+    # سایکل‌های مثبت (H1+): از یک کف به سقف بعدی -> تراز 86.4% حمایت پایین‌تر از سقف است
+    for l_node in lows[-4:]:
+        subsequent_highs = [h for h in highs if h.x_coord > l_node.x_coord and h.price > l_node.price]
+        if subsequent_highs:
+            highest_node = max(subsequent_highs, key=lambda n: n.price)
+            t864 = project_864_retracement(l_node.price, highest_node.price, CyclePolarity.POSITIVE, 0.864)
+            is_closed = any(l2.x_coord > highest_node.x_coord and l2.price <= t864 for l2 in lows)
+            open_cycles.append(OpenCycleMarker(CyclePolarity.POSITIVE, l_node, highest_node, t864, is_closed))
 
     return highs, lows, open_cycles
 
@@ -511,38 +559,53 @@ def detect_flag_and_entry_e(
     atr: float = 0.0,
 ) -> tuple[bool, float, float, float, bool]:
     """
-    تشخیص الگوی Flag (F) در گره ۳ و تأیید نقطه ورود `e` پس از شکست/چرخش پرچم:
-    - در SHORT: Flag در سقف/گره ۳ شکل می‌گیرد و نقطه ورود `e` با شکست/چرخش نزولی از پرچم تأیید می‌شود
-      (کف/بسته شدن کندل فعلی زیر کف/کمر پرچم و حرکت نزولی آغاز شده باشد).
-    - در LONG: Flag در کف/گره ۳ شکل می‌گیرد و نقطه ورود `e` با شکست/چرخش صعودی از پرچم تأیید می‌شود
-      (سقف/بسته شدن کندل فعلی بالای سقف/کمر پرچم و حرکت صعودی آغاز شده باشد).
-
-    خروجی: (flag_ok, flag_extreme_sl, flag_waist, entry_e_price, entry_e_triggered)
+    تشخیص الگوی Flag (F) در راس گره ۳ (با افت حجم و فشردگی/استراحت کندل‌ها) و شکست نقطه ورود `e`:
+    - در SHORT: Flag در سقف گره ۳ تشکیل می‌شود (حد ضرر بالای بیشترین سقف پرچم) و نقطه ورود `e` با
+      بسته شدن/شکست نزولی زیر کمر/کف پرچم تایید می‌شود.
+    - در LONG: Flag در کف گره ۳ تشکیل می‌شود (حد ضرر زیر کمترین کف پرچم) و نقطه ورود `e` با
+      بسته شدن/شکست صعودی بالای کمر/سقف پرچم تایید می‌شود.
     """
-    if len(candles) < 4:
+    if len(candles) < 5:
         return False, 0.0, 0.0, 0.0, False
 
     last_c = candles[-1]
-    lookback = candles[-4:-1]
-    avg_vol = float(np.mean([c.volume for c in candles]))
-    min_spike = max(atr * 0.1, abs(node3.price) * 1e-5)
+    node3_idx = int(round(node3.x_coord))
+    start_scan = max(1, min(node3_idx, len(candles) - 5))
+    flag_zone = candles[start_scan:-1]
+    if not flag_zone:
+        flag_zone = candles[-4:-1]
 
-    for c in reversed(lookback):
-        low_vol = avg_vol > 0 and c.volume <= avg_vol * cfg.low_volume_ratio_max
-        waist = (c.high + c.low) / 2.0
+    avg_vol = float(np.mean([c.volume for c in candles[-25:]]))
+    flag_high = max(c.high for c in flag_zone)
+    flag_low = min(c.low for c in flag_zone)
+    flag_waist = (flag_high + flag_low) / 2.0
 
-        if direction == Direction.SHORT:
-            flag_formed = (c.high - node3.price) >= 0.0 and ((c.high - c.low) >= min_spike or low_vol)
-            e_triggered = (last_c.close < waist) and (last_c.close <= last_c.open)
-            if flag_formed and low_vol:
-                return True, c.high, waist, last_c.close, e_triggered
-        else:
-            flag_formed = (node3.price - c.low) >= 0.0 and ((c.high - c.low) >= min_spike or low_vol)
-            e_triggered = (last_c.close > waist) and (last_c.close >= last_c.open)
-            if flag_formed and low_vol:
-                return True, c.low, waist, last_c.close, e_triggered
+    # بررسی افت حجم (Low Volume Spike / Exhaustion) در ناحیه Flag
+    min_zone_vol = min(c.volume for c in flag_zone)
+    low_vol_ok = True if avg_vol <= 0 else (min_zone_vol <= avg_vol * cfg.low_volume_ratio_max)
 
-    return False, 0.0, 0.0, last_c.close, False
+    # پرچم باید نزدیک گره ۳ باشد (نه خیلی دور از سقف/کف ۳)
+    zone_span = flag_high - flag_low
+    compact_flag = (atr <= 0.0) or (zone_span <= 2.2 * atr)
+
+    if direction == Direction.SHORT:
+        near_n3 = abs(flag_high - node3.price) <= max(atr * 1.2, abs(node3.price) * cfg.level_tolerance_pct)
+        flag_ok = bool(near_n3 and low_vol_ok and compact_flag)
+        # شکست نزولی از پرچم (نقطه ورود e)
+        e_triggered = bool(
+            (last_c.close < flag_waist or last_c.close < flag_low)
+            and (last_c.close <= last_c.open or last_c.low < flag_low)
+        )
+        return flag_ok, flag_high, flag_waist, last_c.close, e_triggered
+
+    near_n3 = abs(flag_low - node3.price) <= max(atr * 1.2, abs(node3.price) * cfg.level_tolerance_pct)
+    flag_ok = bool(near_n3 and low_vol_ok and compact_flag)
+    # شکست صعودی از پرچم (نقطه ورود e)
+    e_triggered = bool(
+        (last_c.close > flag_waist or last_c.close > flag_high)
+        and (last_c.close >= last_c.open or last_c.high > flag_high)
+    )
+    return flag_ok, flag_low, flag_waist, last_c.close, e_triggered
 
 
 def validate_123_sequencing_and_displacement(
@@ -555,6 +618,8 @@ def validate_123_sequencing_and_displacement(
 ) -> tuple[bool, bool, float]:
     """
     اعتبارسنجی توالی گره‌های 1-2-3 در ابعاد Y و Y+K% و جابه‌جایی موج >= 1.5 * ATR.
+    - در SHORT: سقف‌های صعودی 1 -> 2 -> 3 به سمت آستانه 86.4% و کف‌های متناظر صعودی 1 -> 2.
+    - در LONG: کف‌های نزولی 1 -> 2 -> 3 به سمت آستانه 86.4% و سقف‌های متناظر نزولی 1 -> 2.
     """
     if len(highs) < 3 or len(lows) < 3:
         return False, False, 0.0
@@ -565,74 +630,115 @@ def validate_123_sequencing_and_displacement(
     )
 
     if direction == Direction.SHORT:
-        # اصلاح/رشد گره‌های 1 -> 2 -> 3 به سمت مقاومت 86.40% و تقارن، سپس شکست نزولی نقطه e
         n1, n2, n3 = highs[-3], highs[-2], highs[-1]
         seq_123_ok = (n3.price > n2.price > n1.price) and (n1.x_coord < n2.x_coord < n3.x_coord) and dims_valid
-        disp = abs(n3.price - lows[-1].price)
+        # کل جابه‌جایی موج ۱-۲-۳ از کف پایه تا راس گره ۳
+        base_low = min(l.price for l in lows[-3:])
+        disp = abs(n3.price - base_low)
         disp_ok = (atr > 0.0) and (disp >= displacement_atr_mult * atr)
         return seq_123_ok, bool(seq_123_ok and disp_ok), disp
 
-    # LONG: اصلاح/افت گره‌های 1 -> 2 -> 3 به سمت حمایت 86.40% و تقارن، سپس شکست صعودی نقطه e
     n1, n2, n3 = lows[-3], lows[-2], lows[-1]
     seq_123_ok = (n3.price < n2.price < n1.price) and (n1.x_coord < n2.x_coord < n3.x_coord) and dims_valid
-    disp = abs(highs[-1].price - n3.price)
+    base_high = max(h.price for h in highs[-3:])
+    disp = abs(base_high - n3.price)
     disp_ok = (atr > 0.0) and (disp >= displacement_atr_mult * atr)
     return seq_123_ok, bool(seq_123_ok and disp_ok), disp
 
 
 def validate_3node_symmetry(
-    nodes: list[Node],
+    primary_nodes: list[Node],
+    secondary_nodes: list[Node],
     kalman_sym_dev: float,
     max_sym_dev: float,
     retracement_86: float,
 ) -> tuple[bool, float]:
-    """بررسی تقارن ۳ گره و لگ‌ها (L1 ~ L2 ~ L3)، انحراف تقارن کالمن (S_t) و تراز بازگشت ۸۶٪."""
-    if len(nodes) < 4:
+    """
+    بررسی دوگانه تقارن مطابق شماتیک (Symmetry: 1- Legs, 2- Nodes):
+    - 1- Legs Symmetry: تناسب طول لگ‌های حرکتی (L1 ~ L2 یا نسبت 86%).
+    - 2- Nodes Symmetry: هم‌ترازی و تقارن باکس‌های فاصله گره‌ها (Nodes Symmetry) + فیلتر کالمن S_t.
+    """
+    if len(primary_nodes) < 3 or len(secondary_nodes) < 2:
         return False, 0.0
-    l1 = abs(nodes[-3].price - nodes[-4].price)
-    l2 = abs(nodes[-2].price - nodes[-3].price)
-    l3 = abs(nodes[-1].price - nodes[-2].price)
-    if l1 <= 1e-9 or l2 <= 1e-9:
+
+    # 1) Legs Symmetry: طول لگ‌های متوالی بین سقف‌ها و کف‌ها
+    leg_a = abs(primary_nodes[-2].price - secondary_nodes[-2].price)
+    leg_b = abs(primary_nodes[-1].price - secondary_nodes[-1].price)
+    step_12 = abs(primary_nodes[-2].price - primary_nodes[-3].price)
+    step_23 = abs(primary_nodes[-1].price - primary_nodes[-2].price)
+
+    if leg_a <= 1e-9 or step_12 <= 1e-9:
         return False, 0.0
 
-    dev_12 = abs(l2 - l1) / l1
-    dev_31 = abs(l3 - l1) / l1
-    ratio_32 = l3 / l2
+    ratio_legs = leg_b / leg_a
+    ratio_steps = step_23 / step_12
 
-    three_wave_sym = (dev_12 <= max_sym_dev) and (dev_31 <= max_sym_dev * 1.5)
-    near_86_ratio = abs(ratio_32 - retracement_86) <= 0.12
-    kalman_ok = kalman_sym_dev <= max_sym_dev
+    legs_sym_ok = (
+        abs(ratio_legs - 1.0) <= max_sym_dev * 1.5
+        or abs(ratio_legs - retracement_86) <= 0.14
+        or abs(1.0 / max(ratio_legs, 1e-9) - retracement_86) <= 0.14
+    )
 
-    return bool((three_wave_sym or near_86_ratio) and kalman_ok), ratio_32
+    # 2) Nodes Symmetry: تقارن گام‌های بین نودهای ۱->۲ و ۲->۳ (باکس‌های آبی/طلایی روی شماتیک)
+    nodes_sym_ok = (
+        abs(ratio_steps - 1.0) <= max_sym_dev * 1.5
+        or abs(ratio_steps - retracement_86) <= 0.16
+    )
+
+    kalman_ok = kalman_sym_dev <= max_sym_dev * 1.5
+    return bool((legs_sym_ok or nodes_sym_ok) and kalman_ok), ratio_legs
 
 
-def validate_hhrr_hook_progression(
+def find_matching_hhrr_hook_and_864(
     highs: list[Node],
     lows: list[Node],
+    node3: Node,
     direction: Direction,
     open_cycles: list[OpenCycleMarker],
-) -> tuple[bool, HookType | None]:
-    """راستی‌آزمایی هوک اول و دوم (H1 / H2) در ساختار Hook-Hook-Rally (HHRR)."""
-    if direction == Direction.SHORT:
-        if len(highs) < 3 or len(lows) < 2:
-            return False, None
-        h1_to_h2 = (highs[-1].price > highs[-2].price > highs[-3].price) and (
-            highs[-1].x_coord > highs[-2].x_coord > highs[-3].x_coord
-        )
-        has_open_neg = any(oc.polarity == CyclePolarity.NEGATIVE for oc in open_cycles)
-        if h1_to_h2 and has_open_neg:
-            return True, HookType.TYPE_A
-        return False, HookType.TYPE_B
+    tolerance_pct: float,
+) -> tuple[bool, bool, float, HookType | None, OpenCycleMarker | None]:
+    """
+    تطابق دقیق شماتیک H1 -> H2 -> 86.40%:
+    - در SHORT: وجود سایکل منفی H1- (سقف به کف) که تراز بازگشتی 86.40% آن دقیقاً روی راس گره ۳ (H2-) قرار می‌گیرد.
+    - در LONG: وجود سایکل مثبت H1+ (کف به سقف) که تراز بازگشتی 86.40% آن دقیقاً روی کف گره ۳ (H2+) قرار می‌گیرد.
+    """
+    target_polarity = CyclePolarity.NEGATIVE if direction == Direction.SHORT else CyclePolarity.POSITIVE
+    candidate_cycles = [
+        oc
+        for oc in open_cycles
+        if oc.polarity == target_polarity and oc.extreme_node.x_coord < node3.x_coord
+    ]
 
-    if len(lows) < 3 or len(highs) < 2:
-        return False, None
-    h1_to_h2 = (lows[-1].price < lows[-2].price < lows[-3].price) and (
-        lows[-1].x_coord > lows[-2].x_coord > lows[-3].x_coord
-    )
-    has_open_pos = any(oc.polarity == CyclePolarity.POSITIVE for oc in open_cycles)
-    if h1_to_h2 and has_open_pos:
-        return True, HookType.TYPE_A
-    return False, HookType.TYPE_B
+    best_cycle: OpenCycleMarker | None = None
+    best_err = float("inf")
+
+    for oc in candidate_cycles:
+        err = abs(node3.price - oc.target_864) / max(abs(oc.target_864), 1e-9)
+        if err < best_err:
+            best_err = err
+            best_cycle = oc
+
+    if best_cycle is None:
+        return False, False, 0.0, None, None
+
+    near_864 = best_err <= tolerance_pct
+
+    # بررسی ساختار Hook-Hook-Rally (هوک اول H1 به هوک دوم H2 روی گره ۳)
+    if direction == Direction.SHORT:
+        has_h1_to_h2 = (
+            best_cycle.start_node.x_coord < best_cycle.extreme_node.x_coord < node3.x_coord
+            and len(highs) >= 3
+            and highs[-1].price > highs[-2].price > highs[-3].price
+        )
+    else:
+        has_h1_to_h2 = (
+            best_cycle.start_node.x_coord < best_cycle.extreme_node.x_coord < node3.x_coord
+            and len(lows) >= 3
+            and lows[-1].price < lows[-2].price < lows[-3].price
+        )
+
+    hook_type = HookType.TYPE_A if (has_h1_to_h2 and near_864) else HookType.TYPE_B
+    return near_864, has_h1_to_h2, best_cycle.target_864, hook_type, best_cycle
 
 
 class SignalSink(Protocol):
@@ -654,7 +760,9 @@ class NDSSuperScalpBot:
         self.cfg = cfg
         self.send_telegram_signal = SEND_TELEGRAM_SIGNALS
         self.sinks = sinks
-        self.kalman = KalmanLegEstimator()
+        # فیلتر کالمن مجزا برای هر جهت تا وضعیت SHORT و LONG با هم تداخل نداشته باشند
+        self.kalman_short = KalmanLegEstimator()
+        self.kalman_long = KalmanLegEstimator()
         self.hybrid_nn = HybridNeuralNDSModel(
             poly_degree=cfg.poly_degree,
             hidden_dim=cfg.nn_hidden_dim,
@@ -819,10 +927,13 @@ class NDSSuperScalpBot:
         if not (n3.price > n2.price > n1.price):
             return None
 
-        leg1 = abs(n2.price - n1.price)
+        # گره ۳ باید نزدیک انتهای چارت باشد تا ورود به موقع روی Flag انجام شود
+        if (len(active_candles) - 1) - int(round(n3.x_coord)) > 8:
+            return None
+
         leg2 = abs(n3.price - n2.price)
 
-        # 1. Flag (F) و نقطه ورود `e` پس از شکست/چرخش نزولی پرچم در گره ۳
+        # 1. Flag (F) در قله گره ۳ و نقطه ورود `e` پس از شکست نزولی پرچم
         flag_ok, flag_high_sl, flag_waist, entry_e, e_triggered = detect_flag_and_entry_e(
             active_candles, n3, Direction.SHORT, self.cfg, atr=atr
         )
@@ -832,30 +943,25 @@ class NDSSuperScalpBot:
             highs, lows, Direction.SHORT, atr, self.cfg.displacement_atr_mult, fractal_nsi_metrics
         )
 
-        # 3. Symmetry (L1 ~ L2 ~ L3 و انحراف تقارن کالمن S_t)
-        kalman_l, kalman_k, sym_dev, conf_delta = self.kalman.update(leg2, atr, hurst_h)
-        sym_ok, ratio_32 = validate_3node_symmetry(
-            highs, sym_dev, self.cfg.max_symmetry_deviation, self.cfg.retracement_math_86
+        # 3. 86.4% Hook Level و 5. Hook-Hook-Rally (H1- -> H2- -> 86.40%)
+        near_864, hhrr_ok, level_864, hook_type_cls, matched_cycle = find_matching_hhrr_hook_and_864(
+            highs, lows, n3, Direction.SHORT, open_cycles, self.cfg.level_tolerance_pct
         )
 
-        # 4. 86.4% Hook Level
-        cycle_base = lows[-1].price
-        level_864 = project_864_retracement(cycle_base, n3.price, CyclePolarity.POSITIVE, self.cfg.retracement_864)
-        level_860 = project_864_retracement(cycle_base, n3.price, CyclePolarity.POSITIVE, self.cfg.retracement_math_86)
-        near_864 = abs(n3.price - level_864) / max(abs(level_864), 1e-9) <= self.cfg.level_tolerance_pct
+        # 4. Symmetry (1- Legs, 2- Nodes) + فیلتر کالمن S_t
+        kalman_l, kalman_k, sym_dev, conf_delta = self.kalman_short.update(leg2, atr, hurst_h)
+        sym_ok, ratio_legs = validate_3node_symmetry(
+            highs, lows, sym_dev, self.cfg.max_symmetry_deviation, self.cfg.retracement_math_86
+        )
 
-        # 5. Hook-Hook-Rally (HHRR)
-        hhrr_ok, hook_type_cls = validate_hhrr_hook_progression(highs, lows, Direction.SHORT, open_cycles)
-
-        # هم‌سویی مدل ترکیبی چندجمله‌ای + شبکه عصبی برای ریزش پس از نقطه `e`
         nn_aligned = (nn_proj_next <= entry_e) and nn_trust_ok
 
         confirmations = {
             "flag_f": flag_ok,
             "entry_e_break": e_triggered,
             "sequencing_123": seq_123_ok,
-            "symmetry": sym_ok,
             "hook_864": near_864,
+            "symmetry": sym_ok,
             "hhrr_hook_context": hhrr_ok,
             "micro_123_displacement_1_5_atr": micro_math_ok,
             "hybrid_nn_alignment": nn_aligned,
@@ -863,30 +969,32 @@ class NDSSuperScalpBot:
 
         core_count = sum(
             1
-            for k in ("flag_f", "sequencing_123", "symmetry", "hook_864", "hhrr_hook_context")
+            for k in ("flag_f", "sequencing_123", "hook_864", "symmetry", "hhrr_hook_context")
             if confirmations[k]
         )
-        all_five_ok = (core_count == 5) if self.cfg.require_all_five_confirmations else (core_count >= 3)
-        if not (all_five_ok and e_triggered and micro_math_ok and nn_aligned):
+        all_five_ok = (core_count == 5) if self.cfg.require_all_five_confirmations else (core_count >= 4)
+        if not (all_five_ok and e_triggered and micro_math_ok):
             return None
 
-        # حد سود: کف گره ۱ یا سطوح بازگشتی پایین‌تر از ورود `e` / نقطه Z
-        node1_low_target = lows[-1].price if lows[-1].price < entry_e else 0.0
+        # حد سود (TP / Point Z): کف موج مرجع H1- یا بازگشت ۸۶٪ از صعود اخیر
+        cycle_extreme_low = matched_cycle.extreme_node.price if matched_cycle else lows[-1].price
+        retracement_86_drop = project_864_retracement(
+            cycle_extreme_low, n3.price, CyclePolarity.POSITIVE, self.cfg.retracement_math_86
+        )
         tp_candidates = [
             lvl
             for lvl in (
-                node1_low_target,
-                level_860,
-                level_864,
+                retracement_86_drop,
+                cycle_extreme_low,
                 z_target_from_poly_exp if z_target_from_poly_exp is not None else 0.0,
             )
             if 0.0 < lvl < entry_e
         ]
         if not tp_candidates:
             return None
-        tp_price = float(node1_low_target) if node1_low_target > 0.0 else float(tp_candidates[0])
+        tp_price = float(tp_candidates[0])
 
-        # حد ضرر: بالای راس Flag / گره ۳
+        # حد ضرر (Stop Loss): دقیقاً بالای راس Flag / گره ۳ مطابق شماتیک
         stop_loss = flag_high_sl if (flag_ok and flag_high_sl > entry_e) else n3.price
         spread_price = _get_broker_spread_price(symbol)
         eff_spread = max(float(spread_price), 0.0)
@@ -897,7 +1005,6 @@ class NDSSuperScalpBot:
         risk = effective_sl - entry_e
         reward = entry_e - tp_price
         rr = (reward / risk) if risk > 0 else 0.0
-
         if rr <= self.cfg.min_rr_math:
             return None
 
@@ -916,14 +1023,14 @@ class NDSSuperScalpBot:
             "hurst_h": hurst_h,
             "fractal_d": fractal_d,
             "level_864": level_864,
-            "level_860": level_860,
+            "level_860": retracement_86_drop,
             "flag_waist": flag_waist,
             "z_poly_exp_target": float(z_target_from_poly_exp if z_target_from_poly_exp is not None else tp_price),
             "kalman_leg_est": kalman_l,
             "kalman_gain": kalman_k,
             "kalman_conf_delta": conf_delta,
             "symmetry_deviation_st": sym_dev,
-            "leg_ratio_l3_l2": ratio_32,
+            "leg_ratio_l3_l2": ratio_legs,
             "displacement_magnitude": disp_val,
             "displacement_atr_ratio": (disp_val / atr) if atr > 0 else 0.0,
             "hybrid_nn_mse": nn_mse,
@@ -944,23 +1051,35 @@ class NDSSuperScalpBot:
         metrics.update(fractal_nsi_metrics)
 
         chart_annotations = {
-            "node_1": {"timestamp": n1.timestamp.isoformat(), "price": float(n1.price), "label": "Node 1"},
-            "node_2": {"timestamp": n2.timestamp.isoformat(), "price": float(n2.price), "label": "Node 2"},
-            "node_3": {"timestamp": n3.timestamp.isoformat(), "price": float(n3.price), "label": "Node 3"},
-            "entry_e": {"timestamp": active_candles[-1].timestamp.isoformat(), "price": float(entry_e), "label": "e (SHORT Entry)"},
-            "tp1": {"timestamp": active_candles[-1].timestamp.isoformat(), "price": float(tp_price), "label": "TP / Point Z"},
+            "h1_hook": (
+                {
+                    "start_ts": matched_cycle.start_node.timestamp.isoformat(),
+                    "start_price": float(matched_cycle.start_node.price),
+                    "extreme_ts": matched_cycle.extreme_node.timestamp.isoformat(),
+                    "extreme_price": float(matched_cycle.extreme_node.price),
+                    "label": "H1-",
+                }
+                if matched_cycle
+                else {}
+            ),
+            "node_1": {"timestamp": n1.timestamp.isoformat(), "price": float(n1.price), "label": "1"},
+            "node_2": {"timestamp": n2.timestamp.isoformat(), "price": float(n2.price), "label": "2"},
+            "node_3": {"timestamp": n3.timestamp.isoformat(), "price": float(n3.price), "label": "3 (H2-)"},
+            "entry_e": {"timestamp": active_candles[-1].timestamp.isoformat(), "price": float(entry_e), "label": "e (SHORT)"},
+            "stop_loss": {"timestamp": active_candles[-1].timestamp.isoformat(), "price": float(effective_sl), "label": "Stop Loss"},
+            "tp1": {"timestamp": active_candles[-1].timestamp.isoformat(), "price": float(tp_price), "label": "TP"},
             "flag": {
                 "timestamp": active_candles[-1].timestamp.isoformat(),
                 "price": float(flag_high_sl),
                 "waist": float(flag_waist),
                 "detected": True,
-                "label": "Flag (F)",
+                "label": "Flag",
             },
             "hook_864": {
                 "timestamp": active_candles[-1].timestamp.isoformat(),
                 "price": float(level_864),
                 "detected": True,
-                "label": "86.40% Level",
+                "label": "86.40%",
             },
         }
 
@@ -980,7 +1099,7 @@ class NDSSuperScalpBot:
             math_metrics=metrics,
             timestamp=active_candles[-1].timestamp,
             notes=[
-                f"1Min Super-Scalp SHORT at entry 'e' (Flag breakdown at Node 3 / 86.40%, scan={scan_n}).",
+                f"1Min Super-Scalp SHORT (H1- -> H2- @ 86.40%, 1-2-3 Flag breakdown, scan={scan_n}).",
                 f"R:R={rr:.2f} (>3.0), Disp={disp_val:.5f} (>=1.5*ATR), H={hurst_h:.3f}, D={fractal_d:.3f}.",
             ],
             chart_annotations=chart_annotations,
@@ -1013,10 +1132,12 @@ class NDSSuperScalpBot:
         if not (n3.price < n2.price < n1.price):
             return None
 
-        leg1 = abs(n1.price - n2.price)
+        if (len(active_candles) - 1) - int(round(n3.x_coord)) > 8:
+            return None
+
         leg2 = abs(n2.price - n3.price)
 
-        # 1. Flag (F) و نقطه ورود `e` پس از شکست/چرخش صعودی پرچم در گره ۳
+        # 1. Flag (F) در کف گره ۳ و نقطه ورود `e` پس از شکست صعودی پرچم
         flag_ok, flag_low_sl, flag_waist, entry_e, e_triggered = detect_flag_and_entry_e(
             active_candles, n3, Direction.LONG, self.cfg, atr=atr
         )
@@ -1026,30 +1147,25 @@ class NDSSuperScalpBot:
             highs, lows, Direction.LONG, atr, self.cfg.displacement_atr_mult, fractal_nsi_metrics
         )
 
-        # 3. Symmetry (L1 ~ L2 ~ L3 و انحراف تقارن کالمن S_t)
-        kalman_l, kalman_k, sym_dev, conf_delta = self.kalman.update(leg2, atr, hurst_h)
-        sym_ok, ratio_32 = validate_3node_symmetry(
-            lows, sym_dev, self.cfg.max_symmetry_deviation, self.cfg.retracement_math_86
+        # 3. 86.4% Hook Level و 5. Hook-Hook-Rally (H1+ -> H2+ -> 86.40%)
+        near_864, hhrr_ok, level_864, hook_type_cls, matched_cycle = find_matching_hhrr_hook_and_864(
+            highs, lows, n3, Direction.LONG, open_cycles, self.cfg.level_tolerance_pct
         )
 
-        # 4. 86.4% Hook Level
-        cycle_top = highs[-1].price
-        level_864 = project_864_retracement(cycle_top, n3.price, CyclePolarity.NEGATIVE, self.cfg.retracement_864)
-        level_860 = project_864_retracement(cycle_top, n3.price, CyclePolarity.NEGATIVE, self.cfg.retracement_math_86)
-        near_864 = abs(n3.price - level_864) / max(abs(level_864), 1e-9) <= self.cfg.level_tolerance_pct
+        # 4. Symmetry (1- Legs, 2- Nodes) + فیلتر کالمن S_t
+        kalman_l, kalman_k, sym_dev, conf_delta = self.kalman_long.update(leg2, atr, hurst_h)
+        sym_ok, ratio_legs = validate_3node_symmetry(
+            lows, highs, sym_dev, self.cfg.max_symmetry_deviation, self.cfg.retracement_math_86
+        )
 
-        # 5. Hook-Hook-Rally (HHRR)
-        hhrr_ok, hook_type_cls = validate_hhrr_hook_progression(highs, lows, Direction.LONG, open_cycles)
-
-        # هم‌سویی مدل ترکیبی چندجمله‌ای + شبکه عصبی برای رالی پس از نقطه `e`
         nn_aligned = (nn_proj_next >= entry_e) and nn_trust_ok
 
         confirmations = {
             "flag_f": flag_ok,
             "entry_e_break": e_triggered,
             "sequencing_123": seq_123_ok,
-            "symmetry": sym_ok,
             "hook_864": near_864,
+            "symmetry": sym_ok,
             "hhrr_hook_context": hhrr_ok,
             "micro_123_displacement_1_5_atr": micro_math_ok,
             "hybrid_nn_alignment": nn_aligned,
@@ -1057,30 +1173,32 @@ class NDSSuperScalpBot:
 
         core_count = sum(
             1
-            for k in ("flag_f", "sequencing_123", "symmetry", "hook_864", "hhrr_hook_context")
+            for k in ("flag_f", "sequencing_123", "hook_864", "symmetry", "hhrr_hook_context")
             if confirmations[k]
         )
-        all_five_ok = (core_count == 5) if self.cfg.require_all_five_confirmations else (core_count >= 3)
-        if not (all_five_ok and e_triggered and micro_math_ok and nn_aligned):
+        all_five_ok = (core_count == 5) if self.cfg.require_all_five_confirmations else (core_count >= 4)
+        if not (all_five_ok and e_triggered and micro_math_ok):
             return None
 
-        # حد سود: سقف گره ۱ یا سطوح بازگشتی بالاتر از ورود `e` / نقطه Z
-        node1_high_target = highs[-1].price if highs[-1].price > entry_e else 0.0
+        # حد سود (TP / Point Z): سقف موج مرجع H1+ یا بازگشت ۸۶٪ از ریزش اخیر
+        cycle_extreme_high = matched_cycle.extreme_node.price if matched_cycle else highs[-1].price
+        retracement_86_rally = project_864_retracement(
+            cycle_extreme_high, n3.price, CyclePolarity.NEGATIVE, self.cfg.retracement_math_86
+        )
         tp_candidates = [
             lvl
             for lvl in (
-                node1_high_target,
-                level_860,
-                level_864,
+                retracement_86_rally,
+                cycle_extreme_high,
                 z_target_from_poly_exp if z_target_from_poly_exp is not None else 0.0,
             )
             if lvl > entry_e
         ]
         if not tp_candidates:
             return None
-        tp_price = float(node1_high_target) if node1_high_target > 0.0 else float(tp_candidates[0])
+        tp_price = float(tp_candidates[0])
 
-        # حد ضرر: زیر راس Flag / گره ۳
+        # حد ضرر (Stop Loss): دقیقاً زیر راس Flag / گره ۳ مطابق شماتیک
         stop_loss = flag_low_sl if (flag_ok and flag_low_sl < entry_e) else n3.price
         spread_price = _get_broker_spread_price(symbol)
         effective_entry = entry_e + max(float(spread_price), 0.0)
@@ -1090,7 +1208,6 @@ class NDSSuperScalpBot:
         risk = effective_entry - stop_loss
         reward = tp_price - effective_entry
         rr = (reward / risk) if risk > 0 else 0.0
-
         if rr <= self.cfg.min_rr_math:
             return None
 
@@ -1109,14 +1226,14 @@ class NDSSuperScalpBot:
             "hurst_h": hurst_h,
             "fractal_d": fractal_d,
             "level_864": level_864,
-            "level_860": level_860,
+            "level_860": retracement_86_rally,
             "flag_waist": flag_waist,
             "z_poly_exp_target": float(z_target_from_poly_exp if z_target_from_poly_exp is not None else tp_price),
             "kalman_leg_est": kalman_l,
             "kalman_gain": kalman_k,
             "kalman_conf_delta": conf_delta,
             "symmetry_deviation_st": sym_dev,
-            "leg_ratio_l3_l2": ratio_32,
+            "leg_ratio_l3_l2": ratio_legs,
             "displacement_magnitude": disp_val,
             "displacement_atr_ratio": (disp_val / atr) if atr > 0 else 0.0,
             "hybrid_nn_mse": nn_mse,
@@ -1137,23 +1254,35 @@ class NDSSuperScalpBot:
         metrics.update(fractal_nsi_metrics)
 
         chart_annotations = {
-            "node_1": {"timestamp": n1.timestamp.isoformat(), "price": float(n1.price), "label": "Node 1"},
-            "node_2": {"timestamp": n2.timestamp.isoformat(), "price": float(n2.price), "label": "Node 2"},
-            "node_3": {"timestamp": n3.timestamp.isoformat(), "price": float(n3.price), "label": "Node 3"},
-            "entry_e": {"timestamp": active_candles[-1].timestamp.isoformat(), "price": float(entry_e), "label": "e (LONG Entry)"},
-            "tp1": {"timestamp": active_candles[-1].timestamp.isoformat(), "price": float(tp_price), "label": "TP / Point Z"},
+            "h1_hook": (
+                {
+                    "start_ts": matched_cycle.start_node.timestamp.isoformat(),
+                    "start_price": float(matched_cycle.start_node.price),
+                    "extreme_ts": matched_cycle.extreme_node.timestamp.isoformat(),
+                    "extreme_price": float(matched_cycle.extreme_node.price),
+                    "label": "H1+",
+                }
+                if matched_cycle
+                else {}
+            ),
+            "node_1": {"timestamp": n1.timestamp.isoformat(), "price": float(n1.price), "label": "1"},
+            "node_2": {"timestamp": n2.timestamp.isoformat(), "price": float(n2.price), "label": "2"},
+            "node_3": {"timestamp": n3.timestamp.isoformat(), "price": float(n3.price), "label": "3 (H2+)"},
+            "entry_e": {"timestamp": active_candles[-1].timestamp.isoformat(), "price": float(entry_e), "label": "e (LONG)"},
+            "stop_loss": {"timestamp": active_candles[-1].timestamp.isoformat(), "price": float(stop_loss), "label": "Stop Loss"},
+            "tp1": {"timestamp": active_candles[-1].timestamp.isoformat(), "price": float(tp_price), "label": "TP"},
             "flag": {
                 "timestamp": active_candles[-1].timestamp.isoformat(),
                 "price": float(flag_low_sl),
                 "waist": float(flag_waist),
                 "detected": True,
-                "label": "Flag (F)",
+                "label": "Flag",
             },
             "hook_864": {
                 "timestamp": active_candles[-1].timestamp.isoformat(),
                 "price": float(level_864),
                 "detected": True,
-                "label": "86.40% Level",
+                "label": "86.40%",
             },
         }
 
@@ -1173,7 +1302,7 @@ class NDSSuperScalpBot:
             math_metrics=metrics,
             timestamp=active_candles[-1].timestamp,
             notes=[
-                f"1Min Super-Scalp LONG at entry 'e' (Flag breakout at Node 3 / 86.40%, scan={scan_n}).",
+                f"1Min Super-Scalp LONG (H1+ -> H2+ @ 86.40%, 1-2-3 Flag breakout, scan={scan_n}).",
                 f"R:R={rr:.2f} (>3.0), Disp={disp_val:.5f} (>=1.5*ATR), H={hurst_h:.3f}, D={fractal_d:.3f}.",
             ],
             chart_annotations=chart_annotations,
@@ -1194,12 +1323,16 @@ class NDSSuperScalpBot:
             return None
 
         scan_n = compute_dynamic_scan_count(ltf_candles)
-        active_candles = ltf_candles[-scan_n:]
+        raw_slice = ltf_candles[-scan_n:]
+        active_candles = convert_to_heikin_ashi(raw_slice) if self.cfg.use_heikin_ashi else raw_slice
+
         atr = compute_atr(active_candles)
         if atr <= 0.0:
             return None
 
-        highs, lows, open_cycles = extract_nodes_and_open_cycles(active_candles)
+        highs, lows, open_cycles = extract_nodes_and_open_cycles(
+            active_candles, pivot_window=self.cfg.swing_pivot_window
+        )
         closes = np.array([c.close for c in active_candles], dtype=float)
         t_idx = np.arange(len(closes), dtype=float)
 
