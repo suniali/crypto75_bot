@@ -2223,24 +2223,25 @@
 
             <span class="text-slate-700 shrink-0">|</span>
 
-            <!-- ۳. معاملات باز با Floating PnL هر پوزیشن -->
-            <div id="liveTradesCompact" class="flex items-center gap-1.5 shrink-0">
-                <span class="text-slate-400">Open: 0</span>
-            </div>
-
+            
             <!-- ۴. دکمه بستن فوری همه پوزیشن‌های مجازی باز در انتهای نوار -->
             <button type="button" id="btnCloseAllVirtualTrades" onclick="closeAllVirtualTradesNow()"
                 title="بستن فوری تمام پوزیشن‌های مجازی باز"
                 class="ml-auto px-2.5 py-1 rounded-lg text-[10px] font-bold font-mono shrink-0 cursor-pointer transition-all duration-200
-                    bg-gradient-to-r from-rose-600/25 via-pink-600/25 to-amber-500/20
-                    hover:from-rose-500 hover:to-pink-600 text-rose-200 hover:text-white
+                bg-gradient-to-r from-rose-600/25 via-pink-600/25 to-amber-500/20
+                hover:from-rose-500 hover:to-pink-600 text-rose-200 hover:text-white
                     border border-rose-500/50 hover:border-pink-400
                     shadow-[0_0_12px_rgba(255,0,127,0.22)] hover:shadow-[0_0_18px_rgba(255,0,127,0.5)]
                     flex items-center gap-1.5 active:scale-95">
-                <span class="w-1.5 h-1.5 rounded-full bg-rose-400 animate-ping"></span>
-                <span>بستن همه مجازی</span>
+                    <span class="w-1.5 h-1.5 rounded-full bg-rose-400 animate-ping"></span>
+                    <span>بستن همه مجازی</span>
             </button>
-
+            
+            <!-- ۳. معاملات باز با Floating PnL هر پوزیشن -->
+            <div id="liveTradesCompact" class="flex items-center gap-1.5 shrink-0">
+                <span class="text-slate-400">Open: 0</span>
+            </div>
+                
         </div>
     </div>
     <!-- اسکریپت رندر نمودارها -->
@@ -3679,7 +3680,7 @@
             setInterval(checkForNewSignals, 5000);
 
             pollUnifiedLiveBar();
-            setInterval(pollUnifiedLiveBar, 2500);
+            setInterval(pollUnifiedLiveBar, 1500);
         });
 
         // 🟢 بستن فوری تمام معاملات مجازی باز  

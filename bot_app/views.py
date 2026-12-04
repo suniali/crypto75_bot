@@ -1,5 +1,6 @@
 import re
 import json
+import time
 import logging
 import hashlib
 from pathlib import Path
@@ -24,6 +25,10 @@ CACHE_DIR.mkdir(exist_ok=True)
 
 CURENCY_UNIT=config("CURENCY_UNIT", default="$")
 VERSION=config("VERSION", default="1.0.0")
+
+# کش بسیار کوتاه برای کاهش تاخیر پاسخ‌های مکرر api_live_telemetry (ثانیه)
+_TELEMETRY_CACHE_TTL = 0.8
+_TELEMETRY_CACHE: dict[str, tuple[float, dict]] = {}
 
 
 def _pick_num(features: dict, keys: list[str], default=0):
@@ -197,15 +202,21 @@ def _serialize_signal(sig, include_notification: bool = False) -> dict:
 
 @login_required
 def api_live_telemetry(request):
-    """وضعیت یکپارچه حساب، Floating PnL، انجین DVA و معاملات باز."""
-    from bot_app.services.mt5_service import (  # مسیر ایمپورت را با پروژه خودتان هماهنگ کنید
+    """وضعیت یکپارچه حساب، Floating PnL، انجین DVA و معاملات باز با کمترین تاخیر."""
+    from bot_app.services.mt5_service import (
         calculate_position_floating_pnl,
         get_broker_account_snapshot,
         get_symbol_pricing_specs,
     )
 
+    cache_key = f"user_{request.user.id}"
+    now_ts = time.monotonic()
+    cached = _TELEMETRY_CACHE.get(cache_key)
+    if cached and (now_ts - cached[0]) < _TELEMETRY_CACHE_TTL:
+        return JsonResponse(cached[1])
+
     profile = (
-        BotProfile.objects.filter(is_active=True).order_by("-updated_at").first()
+        BotProfile.objects.filter(is_active=True).order_by("-updated_at", "-id").first()
         or BotProfile.objects.order_by("-id").first()
     ) if BotProfile else None
 
@@ -217,24 +228,44 @@ def api_live_telemetry(request):
 
     mt5_account = get_broker_account_snapshot()
 
-    def get_latest_price(symbol, timeframe):
-        specs = get_symbol_pricing_specs(symbol)
-        # اولویت با قیمت لحظه‌ای بروکر (Bid/Ask)، سپس آخرین کندل دیتابیس
-        live_price = specs.get("bid") or specs.get("ask")
+    specs_cache: dict[str, dict] = {}
+    candle_cache: dict[tuple[str, str], float | None] = {}
+
+    def get_specs_cached(symbol: str) -> dict:
+        key = (symbol or "").upper()
+        if key not in specs_cache:
+            specs_cache[key] = get_symbol_pricing_specs(symbol) or {}
+        return specs_cache[key]
+
+    def get_latest_price(symbol: str, timeframe: str, side: str) -> float | None:
+        specs = get_specs_cached(symbol)
+        is_buy = (side or "").upper() in ("BUY", "LONG")
+        bid = specs.get("bid")
+        ask = specs.get("ask")
+
+        # برای بستن BUY از bid و برای بستن SELL از ask استفاده می‌شود؛ در صورت نبود یکی از دیگری استفاده می‌شود
+        live_price = (bid if is_buy else ask)
+        if live_price is None or float(live_price) <= 0:
+            live_price = ask if is_buy else bid
+
         if live_price is not None and float(live_price) > 0:
             return float(live_price)
 
         if not MarketCandle:
             return None
-        candle = (
-            MarketCandle.objects.filter(symbol=symbol, timeframe=timeframe)
-            .order_by("-open_time", "-id")
-            .first()
-            or MarketCandle.objects.filter(symbol=symbol)
-            .order_by("-open_time", "-id")
-            .first()
-        )
-        return float(candle.close_price) if candle and candle.close_price is not None else None
+
+        c_key = ((symbol or "").upper(), (timeframe or "").upper())
+        if c_key not in candle_cache:
+            candle = (
+                MarketCandle.objects.filter(symbol=symbol, timeframe=timeframe)
+                .order_by("-open_time", "-id")
+                .first()
+                or MarketCandle.objects.filter(symbol=symbol)
+                .order_by("-open_time", "-id")
+                .first()
+            )
+            candle_cache[c_key] = float(candle.close_price) if (candle and candle.close_price is not None) else None
+        return candle_cache[c_key]
 
     def calc_floating_pnl(vt, last_price):
         if last_price is None:
@@ -247,13 +278,19 @@ def api_live_telemetry(request):
         snap = vt.decision_log.features_snapshot if (vt.decision_log and isinstance(vt.decision_log.features_snapshot, dict)) else {}
         dva_risk = snap.get("dva_risk") if isinstance(snap.get("dva_risk"), dict) else {}
 
-        # اگر در اسنپ‌شات ارزش هر پوینت/لات ثبت شده باشد، در محاسبه fallback لحاظ می‌شود
         explicit_point_val = getattr(vt, "point_value_per_lot", None) or dva_risk.get("point_value_per_lot")
         if explicit_point_val is not None and float(explicit_point_val) > 0:
             direction = 1.0 if (vt.side or "").upper() in ("BUY", "LONG") else -1.0
             return round(direction * (float(last_price) - entry) * rem_vol * float(explicit_point_val), 2)
 
-        # محاسبه استاندارد بر اساس tick_value / tick_size یا contract_size واقعی نماد در MT5
+        specs = get_specs_cached(vt.symbol)
+        tick_val = specs.get("tick_value")
+        tick_sz = specs.get("tick_size")
+        if tick_val and tick_sz and float(tick_sz) > 0:
+            direction = 1.0 if (vt.side or "").upper() in ("BUY", "LONG") else -1.0
+            ticks = (direction * (float(last_price) - entry)) / float(tick_sz)
+            return round(float(ticks * float(tick_val) * rem_vol), 2)
+
         pnl = calculate_position_floating_pnl(
             symbol=vt.symbol,
             side=vt.side,
@@ -269,7 +306,7 @@ def api_live_telemetry(request):
     serialized_active = []
 
     for vt in active_trades_qs:
-        last_price = get_latest_price(vt.symbol, vt.timeframe)
+        last_price = get_latest_price(vt.symbol, vt.timeframe, vt.side)
         flt_pnl = calc_floating_pnl(vt, last_price)
         if flt_pnl is not None:
             total_floating_pnl += flt_pnl
@@ -320,7 +357,7 @@ def api_live_telemetry(request):
     if mt5_account and str(mt5_account.get("currency", "")).upper() in ("USC", "CENT"):
         currency_unit = "¢"
 
-    return JsonResponse({
+    payload = {
         "status": "success",
         "currency_unit": currency_unit,
         "account": {
@@ -342,7 +379,9 @@ def api_live_telemetry(request):
             "last_risk_amount_usd": latest_dva.get("risk_amount_usd"),
         },
         "active_trades": serialized_active,
-    })
+    }
+    _TELEMETRY_CACHE[cache_key] = (time.monotonic(), payload)
+    return JsonResponse(payload)
 
 @login_required
 @require_POST
