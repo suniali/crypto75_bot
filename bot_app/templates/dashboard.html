@@ -3137,8 +3137,46 @@
         document.addEventListener("DOMContentLoaded", function () {
             let lastSignalId = null;
             let toastTimeout;
+            let audioUnlocked = false;
+            let audioCtx = null;
 
-            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            function ensureAudioContext() {
+                if (!audioCtx) {
+                    const Ctx = window.AudioContext || window.webkitAudioContext;
+                    if (Ctx) {
+                        audioCtx = new Ctx();
+                    }
+                }
+                return audioCtx;
+            }
+
+            async function unlockAudioContext() {
+                const ctx = ensureAudioContext();
+                if (!ctx) return false;
+                try {
+                    if (ctx.state === "suspended") {
+                        await ctx.resume();
+                    }
+                    audioUnlocked = ctx.state === "running";
+                    return audioUnlocked;
+                } catch (err) {
+                    console.warn("AudioContext unlock failed:", err);
+                    return false;
+                }
+            }
+
+            // با اولین کلیک یا فشردن کلید، صدا را فعال کن
+            ["pointerdown", "click", "keydown"].forEach(evtName => {
+                document.addEventListener(evtName, async function onFirstInteraction() {
+                    const ok = await unlockAudioContext();
+                    if (ok) {
+                        console.log("🔊 Audio Unlocked! Sound is ready.");
+                        ["pointerdown", "click", "keydown"].forEach(e =>
+                            document.removeEventListener(e, onFirstInteraction)
+                        );
+                    }
+                }, { passive: true });
+            });
 
             function syncUnifiedBottomLayout() {
                 const bar = document.getElementById("unifiedLiveBar");
@@ -3146,7 +3184,6 @@
                 const barVisible = Boolean(bar && !bar.classList.contains("hidden"));
                 const barHeight = barVisible ? (bar.getBoundingClientRect().height || 44) : 0;
 
-                // بافر کافی تا هیچ محتوایی در انتهای صفحه زیر نوار یکپارچه نرود
                 const extraBuffer = barVisible ? 84 : 24;
                 document.body.style.paddingBottom = `${Math.ceil(barHeight + extraBuffer)}px`;
 
@@ -3157,14 +3194,6 @@
                     toast.style.zIndex = "100";
                 }
             }
-
-            document.addEventListener("click", function unlockAudio() {
-                if (audioCtx.state === "suspended") {
-                    audioCtx.resume().then(() => {
-                        console.log("🔊 Audio Unlocked! Sound is ready.");
-                    }).catch(() => {});
-                }
-            }, { once: true });
 
             function getFeat(sig) {
                 return (sig && typeof sig.features === "object" && sig.features !== null) ? sig.features : {};
@@ -3291,10 +3320,9 @@
             function shouldPlayAlertSound(signal) {
                 if (!isScalpSignal(signal)) return true;
                 const feat = getFeat(signal);
-                const approved = signal.ai_approved ?? feat.ai_approved;
-                // اگر مقدار تایید AI نامشخص یا خالی بود، اجازه پخش بده تا آلرت اسکلپ از دست نرود
+                const approved = signal.ai_approved ?? feat.ai_approved ?? signal.is_ai_approved ?? feat.is_ai_approved;
                 if (approved === undefined || approved === null || approved === "") return true;
-                return approved === true;
+                return Boolean(approved);
             }
 
             function getStrategyLabel(sig) {
@@ -3392,32 +3420,52 @@
                 return sig.stop_loss ?? feat.stop_loss ?? feat.sl;
             }
 
+            // اگر تابع خارجی renderCompactSignal وجود داشت صدا زده می‌شود، وگرنه بی‌خطا رد می‌شود
+            function safeRenderCompactSignal(signal, isToast = false) {
+                if (typeof window.renderCompactSignal === "function") {
+                    try {
+                        window.renderCompactSignal(signal, isToast);
+                    } catch (err) {
+                        console.warn("renderCompactSignal error:", err);
+                    }
+                }
+            }
+
             async function playAlertSound(isScalp = false) {
                 try {
-                    if (audioCtx.state === "suspended") {
-                        await audioCtx.resume();
+                    const ctx = ensureAudioContext();
+                    if (!ctx) return;
+
+                    if (ctx.state === "suspended") {
+                        await ctx.resume();
+                    }
+
+                    if (ctx.state !== "running") {
+                        console.warn("🔇 AudioContext هنوز قفل است؛ روی صفحه یک بار کلیک کنید تا صدا فعال شود.");
+                        return;
                     }
 
                     const playBeep = (freq, startTime, duration, volume, type = "sine") => {
-                        const osc = audioCtx.createOscillator();
-                        const gain = audioCtx.createGain();
+                        const osc = ctx.createOscillator();
+                        const gain = ctx.createGain();
                         osc.type = type;
                         osc.frequency.setValueAtTime(freq, startTime);
 
+                        const safeVol = Math.min(Math.max(volume, 0.05), 0.95);
                         gain.gain.setValueAtTime(0.001, startTime);
-                        gain.gain.exponentialRampToValueAtTime(Math.max(volume, 0.01), startTime + 0.02);
+                        gain.gain.exponentialRampToValueAtTime(safeVol, startTime + 0.02);
                         gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
                         osc.connect(gain);
-                        gain.connect(audioCtx.destination);
+                        gain.connect(ctx.destination);
                         osc.start(startTime);
-                        osc.stop(startTime + duration + 0.02);
+                        osc.stop(startTime + duration + 0.03);
                     };
 
-                    const now = audioCtx.currentTime + 0.03;
+                    const now = ctx.currentTime + 0.04;
                     if (isScalp) {
-                        playBeep(1174.66, now, 0.14, 0.5, "triangle");
-                        playBeep(1567.98, now + 0.17, 0.18, 0.5, "triangle");
+                        playBeep(1174.66, now, 0.16, 0.55, "triangle");
+                        playBeep(1567.98, now + 0.19, 0.22, 0.55, "triangle");
                     } else {
                         playBeep(659.25, now, 0.25, 0.85, "sine");
                         playBeep(880.00, now + 0.28, 0.25, 0.85, "sine");
@@ -3428,9 +3476,8 @@
                 }
             }
 
-
             function showToast(signal, apiPayload = {}) {
-                renderCompactSignal(signal, true);
+                safeRenderCompactSignal(signal, true);
                 syncUnifiedBottomLayout();
 
                 const toast = document.getElementById("signalToast");
@@ -3459,7 +3506,7 @@
                     ? "bg-[#050812] border border-amber-400/70 rounded-xl p-4 shadow-[0_0_16px_rgba(251,191,36,0.2)] flex items-start gap-4 min-w-[350px] max-w-[440px] relative"
                     : "bg-[#050812] border-2 border-[#00f3ff] rounded-xl p-4 shadow-[0_0_26px_rgba(0,243,255,0.4)] flex items-start gap-4 min-w-[350px] max-w-[440px] relative";
 
-                if (title) title.innerHTML = `سیگنال <span class="${actionColor}">${sideFa}</span> — ${signal.symbol}`;
+                if (title) title.innerHTML = `سیگنال <span class="${actionColor}">${sideFa}</span> — ${signal.symbol || "-"}`;
 
                 const tp1Val = signal.tp1 ?? getFeat(signal).tp1;
                 const tp1Text = (!isScalp && Number(tp1Val) > 0) ? ` | TP1: ${fmtPrice(tp1Val)}` : "";
@@ -3484,46 +3531,47 @@
 
             function checkForNewSignals() {
                 let url = "{% url 'api_check_signals' %}";
-                if (lastSignalId !== null) {
-                    url += "?last_seen_id=" + lastSignalId;
+                if (lastSignalId !== null && lastSignalId !== undefined) {
+                    url += "?last_seen_id=" + encodeURIComponent(lastSignalId);
                 }
 
-                fetch(url)
-                    .then(res => res.json())
+                fetch(url, { cache: "no-store" })
+                    .then(res => {
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        return res.json();
+                    })
                     .then(data => {
                         if (data.status === "init") {
-                            lastSignalId = data.last_id;
-                            syncLatestSignalBadge();
+                            if (data.last_id !== undefined && data.last_id !== null) {
+                                lastSignalId = Number(data.last_id);
+                            }
+                            // اگر سرور هم‌زمان روی init سیگنالی فرستاد، نمایش بده
+                            if (Array.isArray(data.new_signals) && data.new_signals.length > 0) {
+                                const ordered = [...data.new_signals].sort((a, b) => Number(a.id) - Number(b.id));
+                                ordered.forEach(sig => {
+                                    showToast(sig, data);
+                                    if (sig.id !== undefined && sig.id !== null) {
+                                        lastSignalId = Math.max(lastSignalId ?? 0, Number(sig.id));
+                                    }
+                                });
+                            }
                         } else if (data.status === "success" && Array.isArray(data.new_signals) && data.new_signals.length > 0) {
                             const ordered = [...data.new_signals].sort((a, b) => {
                                 const prioA = isScalpSignal(a) ? 1 : 0;
                                 const prioB = isScalpSignal(b) ? 1 : 0;
                                 if (prioA !== prioB) return prioA - prioB;
-                                return a.id - b.id;
+                                return Number(a.id) - Number(b.id);
                             });
 
                             ordered.forEach(sig => {
                                 showToast(sig, data);
-                                lastSignalId = Math.max(lastSignalId ?? 0, sig.id);
+                                if (sig.id !== undefined && sig.id !== null) {
+                                    lastSignalId = Math.max(lastSignalId ?? 0, Number(sig.id));
+                                }
                             });
-
-                            syncLatestSignalBadge();
                         }
                     })
                     .catch(err => console.error("Error checking signals:", err));
-            }
-
-            function syncLatestSignalBadge() {
-                fetch("{% url 'api_latest_signal' %}")
-                    .then(res => res.json())
-                    .then(data => {
-                        if (data.status === "no_signal" || !data.signal) {
-                            renderCompactSignal(null, false);
-                            return;
-                        }
-                        renderCompactSignal(data.signal, false);
-                    })
-                    .catch(err => console.error("Latest signal sync error:", err));
             }
 
             // 🟢 نوار یکپارچه بالانس، Equity، Floating PnL، DVA و معاملات باز
@@ -3537,7 +3585,7 @@
                 if (!bar) return;
 
                 try {
-                    const res = await fetch("{% url 'api_live_telemetry' %}");
+                    const res = await fetch("{% url 'api_live_telemetry' %}", { cache: "no-store" });
                     if (!res.ok) return;
                     const data = await res.json();
                     const unit = data.currency_unit || "$";
@@ -3621,16 +3669,14 @@
                 }
             }
 
-            
+            // برای دسترسی از دکمه بستن معاملات مجازی در بیرون DOMContentLoaded
+            window.pollUnifiedLiveBar = pollUnifiedLiveBar;
 
             window.addEventListener("resize", syncUnifiedBottomLayout);
 
             syncUnifiedBottomLayout();
             setTimeout(checkForNewSignals, 1000);
             setInterval(checkForNewSignals, 5000);
-
-            setTimeout(syncLatestSignalBadge, 500);
-            setInterval(syncLatestSignalBadge, 10000);
 
             pollUnifiedLiveBar();
             setInterval(pollUnifiedLiveBar, 2500);
