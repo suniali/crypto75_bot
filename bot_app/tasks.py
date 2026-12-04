@@ -4,7 +4,6 @@ import os
 from typing import Optional
 
 import numpy as np
-import pandas as pd
 from django.db import close_old_connections
 
 from bot_app.models import MarketCandle, TradeDecisionLog
@@ -13,7 +12,6 @@ from bot_app.services.market_data_service import (
     norm_tf,
     prepare_and_update_candles,
 )
-from bot_app.services.notification_service import enqueue_signal_for_notification
 from nds_bot.scalp_engine import (
     Candle,
     Direction,
@@ -27,15 +25,22 @@ logger = logging.getLogger(__name__)
 
 _LAST_PROCESSED_BAR: dict[str, str] = {}
 _BOT_INSTANCE: Optional[NDSSuperScalpBot] = None
+_DEFAULT_MODEL_PATH = "models/nds_hybrid_nn_default_state.npz"
 
-def _get_nds_bot(model_path: str) -> NDSSuperScalpBot:
+
+def _get_nds_bot(model_path: Optional[str] = None) -> NDSSuperScalpBot:
     global _BOT_INSTANCE
+    resolved_path = model_path or _DEFAULT_MODEL_PATH
     if _BOT_INSTANCE is None:
-        cfg = NDSConfig()
+        cfg = NDSConfig(scalp_timeframe="1Min")
         _BOT_INSTANCE = NDSSuperScalpBot(cfg=cfg, sinks=[])
-        if _BOT_INSTANCE.hybrid_nn.load_state(model_path):
-            logger.info("📂 Loaded NDS Hybrid NN state from %s (steps=%d)", model_path, _BOT_INSTANCE.hybrid_nn.trained_steps)
-    
+        if resolved_path and os.path.exists(resolved_path):
+            if _BOT_INSTANCE.hybrid_nn.load_state(resolved_path):
+                logger.info(
+                    "📂 Loaded NDS Hybrid NN state from %s (steps=%d)",
+                    resolved_path,
+                    _BOT_INSTANCE.hybrid_nn.trained_steps,
+                )
     return _BOT_INSTANCE
 
 
@@ -61,6 +66,17 @@ def _load_candles_from_db(symbol: str, tf: str, limit: int) -> list[Candle]:
     ]
 
 
+def _run_async_coro(coro) -> None:
+    try:
+        asyncio.run(coro)
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(coro)
+        finally:
+            loop.close()
+
+
 def _persist_and_notify_signal(
     symbol: str,
     ltf: str,
@@ -70,11 +86,21 @@ def _persist_and_notify_signal(
     htf_count: int,
     model_path: Optional[str] = None,
 ):
+    if not sigs:
+        return
+
+    bot = _get_nds_bot(model_path=model_path)
+
     for sig in sigs:
+        if sig is None:
+            continue
+
         action = "BUY" if sig.direction == Direction.LONG else "SELL"
         sym_dev = float(sig.math_metrics.get("symmetry_deviation_st", 0.0))
         confidence = float(np.clip(1.0 - sym_dev, 0.05, 0.99))
-        bot=_get_nds_bot(model_path=model_path)
+        confirmations = dict(sig.confirmations) if isinstance(sig.confirmations, dict) else {}
+        math_metrics = dict(sig.math_metrics) if isinstance(sig.math_metrics, dict) else {}
+        ai_approved = bool(confirmations.get("hybrid_nn_alignment", confidence >= 0.55))
 
         snapshot = {
             "strategy_type": "SUPER_SCALP",
@@ -83,32 +109,33 @@ def _persist_and_notify_signal(
             "htf": htf,
             "side": action,
             "nds_direction": sig.direction.value,
-            "entry_price": sig.entry_price,
-            "stop_loss": sig.stop_loss,
-            "tp": sig.take_profit_z,
-            "tp_z": sig.take_profit_z,
-            "take_profit": sig.take_profit_z,
-            "rr": sig.risk_reward,
-            "calculated_volume": sig.lot_size,
-            "cycle_polarity": sig.cycle_polarity.value,
+            "entry_price": float(sig.entry_price),
+            "stop_loss": float(sig.stop_loss),
+            "tp": float(sig.take_profit_z),
+            "tp_z": float(sig.take_profit_z),
+            "take_profit": float(sig.take_profit_z),
+            "rr": float(sig.risk_reward),
+            "final_rr": float(sig.risk_reward),
+            "calculated_volume": float(sig.lot_size),
+            "cycle_polarity": sig.cycle_polarity.value if sig.cycle_polarity else None,
             "hook_type": sig.hook_type.value if sig.hook_type else None,
-            "confirmations": sig.confirmations,
-            "math_metrics": sig.math_metrics,
+            "confirmations": confirmations,
+            "math_metrics": math_metrics,
+            "ai_prob": confidence,
+            "ai_approved": ai_approved,
             "nn_trained_steps": bot.hybrid_nn.trained_steps,
             "ltf_candles_used": ltf_count,
             "htf_candles_used": htf_count,
-            "analysis_log": sig.notes,
+            "analysis_log": list(sig.notes) if sig.notes else [],
             "dva_risk": {
-                "lot_size": sig.lot_size,
-                "current_drawdown_pct": sig.math_metrics.get("dva_current_drawdown_pct", 0.0),
-                "max_drawdown_pct": sig.math_metrics.get("dva_max_drawdown_pct", 0.10),
-                "loss_to_recover": sig.math_metrics.get("dva_loss_to_recover", 0.0),
-                "recovery_horizon_trades": sig.math_metrics.get("dva_recovery_horizon", 5.0),
-                "circuit_breaker_active": bool(sig.math_metrics.get("dva_circuit_breaker_active", 0.0)),
+                "lot_size": float(sig.lot_size),
+                "current_drawdown_pct": float(math_metrics.get("dva_current_drawdown_pct", 0.0)),
+                "max_drawdown_pct": float(math_metrics.get("dva_max_drawdown_pct", 0.10)),
+                "loss_to_recover": float(math_metrics.get("dva_loss_to_recover", 0.0)),
+                "recovery_horizon_trades": float(math_metrics.get("dva_recovery_horizon", 5.0)),
+                "circuit_breaker_active": bool(math_metrics.get("dva_circuit_breaker_active", 0.0)),
             },
             "chart_annotations": sig.chart_annotations,
-            "sequence_stage": sig.math_metrics.get("ns_sequence_stage", "NONE"),
-            "expected_next": sig.math_metrics.get("ns_expected_next", "NONE"),
         }
 
         log_entry = TradeDecisionLog.objects.create(
@@ -118,23 +145,18 @@ def _persist_and_notify_signal(
             features_snapshot=snapshot,
             notification_status="pending",
         )
-        
-        dispatch_signal_to_virtual_thread(sig=sig, decision_log=log_entry)
-        
-        if bot.send_telegram_signal and bot.sinks:
-            try:
-                asyncio.run(bot.dispatch_signal(sig))
-                logger.info(
-                    "✅ Live NDS Super-Scalp + Hybrid NN signal (#%s) created & queued for %s [%s] %s",
-                    log_entry.id,
-                    symbol,
-                    ltf,
-                    log_entry.action,
-                )
-            except RuntimeError:
-                loop = asyncio.get_event_loop()
-                loop.create_task(bot.dispatch_signal(sig))
 
+        dispatch_signal_to_virtual_thread(sig=sig, decision_log=log_entry)
+
+        if getattr(bot, "send_telegram_signal", False) and getattr(bot, "sinks", None):
+            _run_async_coro(bot.dispatch_signal(sig))
+            logger.info(
+                "✅ Live NDS Super-Scalp + Hybrid NN signal (#%s) created & queued for %s [%s] %s",
+                log_entry.id,
+                symbol,
+                ltf,
+                log_entry.action,
+            )
 
 
 def run_market_ai_analysis_task(
@@ -184,10 +206,9 @@ def run_market_ai_analysis_task(
             ltf_candles=ltf_candle_objs,
             htf_candles=htf_candle_objs or None,
         )
-        # ذخیره وضعیت مدل ترکیبی حتی وقتی سیگنالی صادر نشود (چون train_step داخل analyze_timeframe اجرا شده است)
         bot.hybrid_nn.save_state(model_path)
-        
-        if sigs is None:
+
+        if not sigs:
             return
 
         _persist_and_notify_signal(
@@ -197,7 +218,7 @@ def run_market_ai_analysis_task(
             sigs=sigs,
             ltf_count=len(ltf_candle_objs),
             htf_count=len(htf_candle_objs),
-            model_path=model_path
+            model_path=model_path,
         )
     except Exception as e:
         logger.exception("❌ Error in run_market_ai_analysis_task (%s, %s): %s", symbol, time_frame, e)

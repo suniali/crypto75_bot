@@ -1,13 +1,5 @@
-"""
-Django Management Command: Fast NDS Super-Scalp Backtester with Interactive Lightweight Charts (Heikin Ashi 1Min & 30Min)
-----------------------------------------------------------------------------------------------------------------------
-Usage:
-    python manage.py backtest_nds_scalp --symbol YM_l --bars 5000 --train-nn --model-path 
-"models/nds_hybrid_nn_YM_l_state.npz" --output "backtest_reports/nds_scalp_YM_l_report.html" 
+from __future__ import annotations
 
-Save path:
-    bot_app/management/commands/backtest_nds_scalp.py
-"""
 import json
 import math
 import os
@@ -31,8 +23,8 @@ except ImportError:
 from nds_bot.scalp_engine import (
     Candle,
     Direction,
-    NDSSuperScalpBot,
     NDSConfig,
+    NDSSuperScalpBot,
     ScalpSignal,
 )
 
@@ -64,17 +56,31 @@ class BacktestTrade:
     duration_bars: int = 0
 
 
+def _ts_to_epoch_sec(ts: Any) -> int:
+    if isinstance(ts, (int, float)):
+        return int(ts)
+    if isinstance(ts, datetime):
+        if ts.tzinfo is None:
+            return int(ts.replace(tzinfo=timezone.utc).timestamp())
+        return int(ts.timestamp())
+    return 0
+
+
 def build_setup_explanation_fa(sig: ScalpSignal) -> str:
     side_fa = "لانگ (خرید)" if sig.direction == Direction.LONG else "شورت (فروش)"
-    flag_txt = "تأیید شده (حجم پایین)" if sig.confirmations.get("flag_f") else "بدون تأیید حجمی"
+    flag_txt = "تأیید شده (حجم پایین)" if sig.confirmations.get("flag_f") else "تأیید نشده"
+    seq_txt = "تأیید شده" if sig.confirmations.get("sequencing_123") else "تأیید نشده"
     sym_txt = "در محدوده تقارن" if sig.confirmations.get("symmetry") else "خارج از تقارن"
+    hook_txt = "تراز ۸۶.۴٪ فعال" if sig.confirmations.get("hook_864") else "خارج از محدوده ۸۶.۴٪"
+    hhrr_txt = "تأیید شده" if sig.confirmations.get("hhrr_hook_context") else "تأیید نشده"
+    disp_txt = "تأیید شده (>=1.5 ATR)" if sig.confirmations.get("micro_123_displacement_1_5_atr") else "ناکافی"
     nn_txt = "هم‌راستا" if sig.confirmations.get("hybrid_nn_alignment") else "ناهم‌راستا"
-    p_txt = "هم‌راستا" if sig.confirmations.get("hhrr_p_trend") else "غیرهم‌راستا"
-    seq_txt = "هم‌راستا" if sig.confirmations.get("n1_n6_s1_s6_seq") else "خنثی/غیرهم‌راستا"
-    hook_txt = sig.hook_type.value if sig.hook_type else "نامشخص"
+    hook_type_txt = sig.hook_type.value if sig.hook_type else "نامشخص"
     return (
-        f"ستاپ {side_fa} | هوک: {hook_txt} | سکانس 1-2-3: تأیید | پرچم F: {flag_txt} | "
-        f"تقارن: {sym_txt} | مدل دو هوک P(t): {p_txt} | دنباله N1-N6/S1-S6: {seq_txt} | LS+NN: {nn_txt}"
+        f"سوپر-اسکلپ 1Min {side_fa} | نوع هوک: {hook_type_txt} | "
+        f"1) Flag F: {flag_txt} | 2) Seq 1-2-3: {seq_txt} | 3) Symmetry: {sym_txt} | "
+        f"4) Hook 86.4%: {hook_txt} | 5) HHRR: {hhrr_txt} | "
+        f"جابه‌جایی ریاضی: {disp_txt} | مدل ترکیبی LS+NN: {nn_txt}"
     )
 
 
@@ -85,7 +91,7 @@ def compute_heikin_ashi_series(candles: list[Candle]) -> list[dict[str, Any]]:
     prev_ha_close: Optional[float] = None
 
     for c in candles:
-        t_sec = int(c.timestamp.timestamp())
+        t_sec = _ts_to_epoch_sec(c.timestamp)
         ha_close = (c.open + c.high + c.low + c.close) / 4.0
         if prev_ha_open is None or prev_ha_close is None:
             ha_open = (c.open + c.close) / 2.0
@@ -120,14 +126,17 @@ def compute_backtest_metrics(trades: list[BacktestTrade], initial_balance: float
 
     gross_profit_r = sum(max(t.pnl_r, 0.0) for t in wins)
     gross_loss_r = abs(sum(min(t.pnl_r, 0.0) for t in losses))
-    profit_factor = (gross_profit_r / gross_loss_r) if gross_loss_r > 0 else (float("inf") if gross_profit_r > 0 else 0.0)
+    profit_factor = (
+        (gross_profit_r / gross_loss_r)
+        if gross_loss_r > 0
+        else (float("inf") if gross_profit_r > 0 else 0.0)
+    )
 
     net_r = sum(t.pnl_r for t in closed)
     expectancy_r = (net_r / total_closed) if total_closed > 0 else 0.0
     avg_win_r = (gross_profit_r / len(wins)) if wins else 0.0
     avg_loss_r = (gross_loss_r / len(losses)) if losses else 0.0
 
-    # محاسبه Max Drawdown بر اساس 1% ریسک ثابت در هر معامله (1R = 1% بالانس اولیه)
     risk_unit = initial_balance * 0.01
     equity = initial_balance
     peak = initial_balance
@@ -319,12 +328,6 @@ def generate_interactive_html_report(
     overflow: hidden;
     z-index: 10;
   }}
-  .sym-box {{
-    position: absolute;
-    border: 1.5px dashed #38bdf8;
-    background: rgba(56, 189, 248, 0.08);
-    border-radius: 3px;
-  }}
   .node-tag {{
     position: absolute;
     transform: translate(-50%, -50%);
@@ -371,7 +374,7 @@ def generate_interactive_html_report(
   </div>
   <div class="chart-panel">
     <div class="chart-title">
-      <span>🕯️ چارت هیکن آشی تایم‌فریم 30 دقیقه (کانتکست روند)</span>
+      <span>🕯️ چارت هیکن آشی تایم‌فریم 30 دقیقه (کانتکست مرجع)</span>
       <span id="chart30mInfo" style="font-family:monospace;">30Min Heikin Ashi</span>
     </div>
     <div id="chart30m"></div>
@@ -729,7 +732,8 @@ if (trades.length > 0) {{
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(html)
-        
+
+
 class Command(BaseCommand):
     help = "اجرای بکتست سریع روی دیتای تاریخی متاتریدر برای NDSSuperScalpBot همراه با خروجی چارت تعاملی Lightweight Charts"
 
@@ -741,7 +745,7 @@ class Command(BaseCommand):
         parser.add_argument("--cooldown", type=int, default=3, help="حداقل فاصله کندلی بین دو سیگنال متوالی")
         parser.add_argument("--allow-overlapping", action="store_true", help="اجازه باز شدن معامله جدید قبل از بسته شدن معامله قبلی")
         parser.add_argument("--train-nn", action="store_true", help="ذخیره وزن‌های آموزش‌دیده شبکه عصبی (.npz) در انتهای بکتست")
-        parser.add_argument("--model-path", type=str, default="models/nds_hybrid_nn_XAUUSD_l_state.npz", help="مسیر فایل وزن‌های شبکه عصبی")
+        parser.add_argument("--model-path", type=str, default="", help="مسیر فایل وزن‌های شبکه عصبی")
         parser.add_argument("--output", type=str, default="backtest_reports/nds_scalp_report.html", help="مسیر فایل خروجی HTML")
         parser.add_argument("--no-browser", action="store_true", help="عدم باز کردن خودکار مرورگر پس از پایان بکتست")
 
@@ -763,7 +767,6 @@ class Command(BaseCommand):
             if rates_1m is None or len(rates_1m) == 0:
                 raise CommandError(f"دیتای 1 دقیقه‌ای برای {symbol} از متاتریدر دریافت نشد.")
 
-            # تعداد کندل 30 دقیقه‌ای متناسب با بازه 1 دقیقه + حاشیه تاریخچه قبلی
             bars_30m = max(int(bars_1m / 30) + 250, 300)
             rates_30m = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_M30, 0, bars_30m)
             if rates_30m is None or len(rates_30m) == 0:
@@ -816,14 +819,17 @@ class Command(BaseCommand):
 
         bar_len = 30
         filled = min(bar_len, int(bar_len * pct / 100.0))
-        bar = "━" * filled + ("╸" if filled < bar_len else "") + "─" * max(0, bar_len - filled - (1 if filled < bar_len else 0))
+        bar = (
+            "━" * filled
+            + ("╸" if filled < bar_len else "")
+            + "─" * max(0, bar_len - filled - (1 if filled < bar_len else 0))
+        )
 
         line = (
             f"Backtest  [{bar}] {pct:6.2f}%  "
             f"({current}/{total})  Signals: {signals_count}  "
             f"{speed:,.0f} bar/s  ETA: {eta:4.1f}s"
         )
-        # پاک کردن کامل خط فعلی در ترمینال‌های ANSI و بازگشت به ابتدای خط
         sys.stdout.write(f"\x1b[2K\r{line}")
         sys.stdout.flush()
         return now
@@ -836,12 +842,16 @@ class Command(BaseCommand):
         cooldown: int = max(options["cooldown"], 1)
         allow_overlapping: bool = options["allow_overlapping"]
         train_nn: bool = options["train_nn"]
-        model_path: str = options["model_path"]
+        model_path: str = options["model_path"] or f"models/nds_hybrid_nn_{symbol}_state.npz"
         output_path: str = options["output"]
         no_browser: bool = options["no_browser"]
         analyzed_calls = 0
+        skipped_open_pos = 0
+        skipped_cooldown = 0
 
-        self.stdout.write(self.style.NOTICE(f"📥 دریافت {bars_1m} کندل 1 دقیقه و کندل‌های 30 دقیقه برای {symbol} از متاتریدر..."))
+        self.stdout.write(
+            self.style.NOTICE(f"📥 دریافت {bars_1m} کندل 1 دقیقه و کندل‌های 30 دقیقه برای {symbol} از متاتریدر...")
+        )
         candles_1m, candles_30m = self._fetch_mt5_candles(symbol, bars_1m)
         total_1m = len(candles_1m)
         self.stdout.write(
@@ -851,30 +861,31 @@ class Command(BaseCommand):
         if total_1m <= window + 5:
             raise CommandError(f"تعداد کندل دریافتی ({total_1m}) باید بیشتر از window ({window}) باشد.")
 
-        bot = NDSSuperScalpBot(cfg=NDSConfig(scalp_timeframe="1Min"), sinks=[])
+        cfg = NDSConfig(
+            scalp_timeframe="1Min",
+            require_all_five_confirmations=True,
+            min_rr_math=3.0,
+        )
+        bot = NDSSuperScalpBot(cfg=cfg, sinks=[])
         if os.path.exists(model_path):
             if bot.hybrid_nn.load_state(model_path):
                 self.stdout.write(f"🧠 وزن‌های قبلی شبکه عصبی از {model_path} بارگذاری شد.")
 
-        ts_30m = [c.timestamp.timestamp() for c in candles_30m]
+        ts_30m = [_ts_to_epoch_sec(c.timestamp) for c in candles_30m]
 
         trades: list[BacktestTrade] = []
-        open_positions: list[tuple[int, BacktestTrade]] = []  # (entry_bar_idx, trade)
+        open_positions: list[tuple[int, BacktestTrade]] = []
         last_signal_bar = -cooldown - 1
 
         sim_total = total_1m - window
         start_time = time.perf_counter()
-        update_interval = max(sim_total // 100, 10)
+        last_render_time = 0.0
 
         for idx in range(window, total_1m):
             c_now = candles_1m[idx]
-            now_ts = int(c_now.timestamp.timestamp())
+            now_ts = _ts_to_epoch_sec(c_now.timestamp)
 
-            # ۱) بررسی برخورد کندل فعلی به SL یا TP معاملات باز (بدون Look-Ahead Bias)
             still_open: list[tuple[int, BacktestTrade]] = []
-            sim_total = total_1m - window
-            start_time = time.perf_counter()
-            last_render_time = 0.0
             for entry_idx, tr in open_positions:
                 if idx <= entry_idx:
                     still_open.append((entry_idx, tr))
@@ -888,13 +899,14 @@ class Command(BaseCommand):
                 hit_sl = (c_now.low <= tr.stop_loss) if is_long else (c_now.high >= tr.stop_loss)
                 hit_tp = (c_now.high >= tr.take_profit) if is_long else (c_now.low <= tr.take_profit)
 
-                # در صورت برخورد هم‌زمان در یک کندل، اولویت محافظه‌کارانه با SL است
                 if hit_sl:
                     tr.status = "SL_HIT"
                     tr.exit_time = now_ts
                     tr.exit_time_str = c_now.timestamp.strftime("%Y-%m-%d %H:%M")
                     tr.exit_price = tr.stop_loss
-                    tr.pnl_points = round((tr.stop_loss - tr.entry_price) if is_long else (tr.entry_price - tr.stop_loss), 6)
+                    tr.pnl_points = round(
+                        (tr.stop_loss - tr.entry_price) if is_long else (tr.entry_price - tr.stop_loss), 6
+                    )
                     tr.pnl_r = -1.0
                     tr.duration_bars = idx - entry_idx
                 elif hit_tp:
@@ -902,7 +914,9 @@ class Command(BaseCommand):
                     tr.exit_time = now_ts
                     tr.exit_time_str = c_now.timestamp.strftime("%Y-%m-%d %H:%M")
                     tr.exit_price = tr.take_profit
-                    tr.pnl_points = round((tr.take_profit - tr.entry_price) if is_long else (tr.entry_price - tr.take_profit), 6)
+                    tr.pnl_points = round(
+                        (tr.take_profit - tr.entry_price) if is_long else (tr.entry_price - tr.take_profit), 6
+                    )
                     tr.pnl_r = round(abs(tr.take_profit - tr.entry_price) / risk_dist, 2)
                     tr.duration_bars = idx - entry_idx
                 else:
@@ -910,7 +924,6 @@ class Command(BaseCommand):
 
             open_positions = still_open
 
-            # ۲) اجرای تحلیل ربات روی پنجره کندل‌های تا لحظه idx (بدون ارسال تلگرام یا ذخیره دیتابیس)
             processed = idx - window + 1
             is_last = idx == total_1m - 1
             last_render_time = self._print_progress(
@@ -926,16 +939,18 @@ class Command(BaseCommand):
                 continue
 
             if not allow_overlapping and open_positions:
+                skipped_open_pos += 1
                 continue
 
             if (idx - last_signal_bar) < cooldown:
+                skipped_cooldown += 1
                 continue
 
             ltf_slice = candles_1m[idx - window + 1 : idx + 1]
-            htf_end = bisect_right(ts_30m, c_now.timestamp.timestamp())
+            htf_end = bisect_right(ts_30m, now_ts)
             htf_slice = candles_30m[max(0, htf_end - 120) : htf_end] if htf_end > 0 else None
 
-            sigs: list[ScalpSignal] = bot.analyze_timeframe(
+            sigs = bot.analyze_timeframe(
                 symbol=symbol,
                 timeframe="1Min",
                 ltf_candles=ltf_slice,
@@ -943,31 +958,31 @@ class Command(BaseCommand):
             )
             analyzed_calls += 1
             if sigs:
-              for sig in sigs:
-                if sig is not None:
-                    trade_obj = BacktestTrade(
-                        trade_id=len(trades) + 1,
-                        symbol=symbol,
-                        direction=sig.direction.value,
-                        entry_time=now_ts,
-                        entry_time_str=c_now.timestamp.strftime("%Y-%m-%d %H:%M"),
-                        entry_price=float(sig.entry_price),
-                        stop_loss=float(sig.stop_loss),
-                        take_profit=float(sig.take_profit_z),
-                        lot_size=float(sig.lot_size),
-                        risk_reward=float(sig.risk_reward),
-                        hook_type=sig.hook_type.value if sig.hook_type else "UNKNOWN",
-                        cycle_polarity=sig.cycle_polarity.value if sig.cycle_polarity else "UNKNOWN",
-                        confirmations=dict(sig.confirmations),
-                        math_metrics=dict(sig.math_metrics),
-                        notes=list(sig.notes),
-                        setup_explanation_fa=build_setup_explanation_fa(sig),
-                    )
-                    trades.append(trade_obj)
-                    open_positions.append((idx, trade_obj))
-                    last_signal_bar = idx
+                for sig in sigs:
+                    if sig is not None:
+                        trade_obj = BacktestTrade(
+                            trade_id=len(trades) + 1,
+                            symbol=symbol,
+                            direction=sig.direction.value,
+                            entry_time=now_ts,
+                            entry_time_str=c_now.timestamp.strftime("%Y-%m-%d %H:%M"),
+                            entry_price=float(sig.entry_price),
+                            stop_loss=float(sig.stop_loss),
+                            take_profit=float(sig.take_profit_z),
+                            lot_size=float(sig.lot_size),
+                            risk_reward=float(sig.risk_reward),
+                            hook_type=sig.hook_type.value if sig.hook_type else "UNKNOWN",
+                            cycle_polarity=sig.cycle_polarity.value if sig.cycle_polarity else "UNKNOWN",
+                            confirmations=dict(sig.confirmations),
+                            math_metrics=dict(sig.math_metrics),
+                            notes=list(sig.notes),
+                            setup_explanation_fa=build_setup_explanation_fa(sig),
+                        )
+                        trades.append(trade_obj)
+                        open_positions.append((idx, trade_obj))
+                        last_signal_bar = idx
 
-        sys.stdout.write("")
+        sys.stdout.write("\n")
         elapsed_total = time.perf_counter() - start_time
 
         if train_nn:
@@ -976,8 +991,10 @@ class Command(BaseCommand):
 
         metrics = compute_backtest_metrics(trades)
 
-        self.stdout.write("" + "=" * 64)
-        self.stdout.write(self.style.SUCCESS(f"📊 نتایج نهایی بکتست NDS Super-Scalp ({symbol}) — زمان اجرا: {elapsed_total:.2f}s"))
+        self.stdout.write("=" * 64)
+        self.stdout.write(
+            self.style.SUCCESS(f"📊 نتایج نهایی بکتست NDS Super-Scalp ({symbol}) — زمان اجرا: {elapsed_total:.2f}s")
+        )
         self.stdout.write("=" * 64)
         self.stdout.write(f"• کل سیگنال‌های صادرشده:     {metrics['total_signals']}")
         self.stdout.write(f"• معاملات بسته‌شده:         {metrics['closed_trades']} (باز مانده: {metrics['open_trades']})")
@@ -990,9 +1007,10 @@ class Command(BaseCommand):
         self.stdout.write(f"• میانگین سود / ضرر:        +{metrics['avg_win_r']}R / -{metrics['avg_loss_r']}R")
         self.stdout.write(f"• بیشترین دراودان (Max DD):  {metrics['max_drawdown_pct']}% (${metrics['max_drawdown_usd']})")
         self.stdout.write(f"• حداکثر برد/باخت متوالی:    {metrics['max_consec_wins']} / {metrics['max_consec_losses']}")
-        self.stdout.write("=" * 64 + "")
-        self.stdout.write(f"• تعداد دفعات اجرای analyze_timeframe: {analyzed_calls}")
-        self.stdout.write("=" * 64 + "")
+        self.stdout.write(f"• تعداد اجرای analyze_tf:    {analyzed_calls}")
+        self.stdout.write(f"• ردشده به دلیل پوزیشن باز:  {skipped_open_pos}")
+        self.stdout.write(f"• ردشده به دلیل cooldown:     {skipped_cooldown}")
+        self.stdout.write("=" * 64)
 
         self.stdout.write("🎨 در حال ساخت چارت‌های Heikin Ashi (1Min و 30Min) با Lightweight Charts...")
         ha_1m = compute_heikin_ashi_series(candles_1m)

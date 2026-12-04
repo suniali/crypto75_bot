@@ -29,81 +29,41 @@ bot = Bot(token=config('TELEGRAM_BOT_TOKEN'), request=request_config)
 async def security_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = await TelegramUser.objects.filter(is_blocked=False).afirst()
     if not user or update.effective_user.id != user.chat_id:
-        user_id = update.effective_user.id if update.effective_user else 'Unknown'
-        logger.warning(f'⚠️ Unauthorized access attempt by user ID: {user_id}')
+        user_id = update.effective_user.id if update.effective_user else "Unknown"
+        logger.warning(f"⚠️ Unauthorized access attempt by user ID: {user_id}")
         if update.message:
-            await update.message.reply_text('⛔ Access Denied.')
+            await update.message.reply_text("⛔ Access Denied.")
         return False
     return True
 
 
 # ==========================================
-# بخش ۲: ساخت متن پیام
+# بخش ۲: ساخت متن پیام و ابزارهای کمکی
 # ==========================================
-def _fmt_price(val, default: str = "-") -> str:
+def _run_coro_sync(coro):
+    """اجرای ایمن coroutine چه در محیط بدون event loop و چه در محیط دارای loop فعال."""
+    try:
+        return asyncio.run(coro)
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        try:
+            return loop.run_until_complete(coro)
+        finally:
+            loop.close()
+
+
+def _fmt_price(val, default: str = "-", decimals: int = 5) -> str:
     if val is None or val == "":
         return default
     try:
         num = float(val)
-        return f"{num:.2f}".rstrip("0").rstrip(".") if "." in f"{num:.2f}" else f"{num:.2f}"
+        if num == 0:
+            return default
+        formatted = f"{num:.{decimals}f}"
+        return formatted.rstrip("0").rstrip(".") if "." in formatted else formatted
     except (TypeError, ValueError):
         return html.escape(str(val))
 
-
-def build_nds_message(sig: ScalpSignal) -> str:
-    """تولید توضیح مختصر و خوانای ستاپ برای لاگ یا تلگرام بدون تغییر در منطق ربات."""
-    side_fa = "لانگ (خرید)" if sig.direction == Direction.LONG else "شورت (فروش)"
-    flag_txt = "تأیید شده با حجم پایین" if sig.confirmations.get("flag_f") else "در انتظار/بدون تأیید حجمی"
-    sym_txt = "در محدوده تقارن" if sig.confirmations.get("symmetry") else "خارج از محدوده تقارن"
-    nn_txt = "هم‌راستا" if sig.confirmations.get("hybrid_nn_alignment") else "ناهم‌راستا"
-    p_txt = "هم‌راستا" if sig.confirmations.get("hhrr_p_trend") else "غیرهم‌راستا"
-    hook_txt = sig.hook_type.value if sig.hook_type else "نامشخص"
-
-    return (
-        f"ستاپ {side_fa} روی {sig.symbol} [{sig.timeframe}] | "
-        f"ورود: {sig.entry_price:.5f}، حد ضرر: {sig.stop_loss:.5f}، حد سود: {sig.take_profit_z:.5f} | "
-        f"هوک: {hook_txt}، پرچم F: {flag_txt}، تقارن: {sym_txt}، "
-        f"مدل ترکیبی LS+NN: {nn_txt}، مدل دو هوک P(t): {p_txt}."
-    )
-
-# ==========================================
-# بخش ۳: موتور ارسال با قابلیت Retry (Outbox)
-# ==========================================
-async def _try_send_async(message: str, reply_markup=None) -> tuple:
-    """برمی‌گرداند: (موفقیت، message_id، متن خطا)"""
-    try:
-        # نکته: در نسخه‌های جدید python-telegram-bot استفاده از async with bot ضروری نیست
-        # مگر اینکه ربات را در حال خاموش کردن باشد. اما برای امنیت نگه می‌داریم.
-        user = await TelegramUser.objects.filter(is_blocked=False).afirst()
-        if not user:
-            return False, None, "No active user found"
-            
-        msg = await bot.send_message(
-            chat_id=user.chat_id,
-            text=message,
-            parse_mode='HTML',
-            reply_markup=reply_markup,
-        )
-        return True, msg.message_id, None
-    except Exception as e:
-        return False, None, str(e)
-
-
-def try_send_signal(signal_data: dict) -> tuple:
-    """ارسال سیگنال (توسط notification_service.py صدا زده می‌شود)"""
-    try:
-        message = build_nds_message(signal_data)
-        return asyncio.run(_try_send_async(message, reply_markup=MAIN_KEYBOARD))
-    except Exception as e:
-        return False, None, f"asyncio wrapper error: {e}"
-
-
-def try_send_text(text: str) -> tuple:
-    """ارسال پیام متنی ساده (مثلاً گزارش آموزش مدل توسط nds_trainer.py)"""
-    try:
-        return asyncio.run(_try_send_async(html.escape(text)))
-    except Exception as e:
-        return False, None, f"asyncio wrapper error: {e}"
 
 def _fmt_bool_badge(val: bool | None) -> str:
     if val is True:
@@ -113,22 +73,87 @@ def _fmt_bool_badge(val: bool | None) -> str:
     return "➖"
 
 
+def build_nds_message(sig) -> str:
+    """تولید توضیح مختصر و خوانای ستاپ برای لاگ یا تلگرام (پشتیبانی از ScalpSignal و dict)."""
+    if isinstance(sig, dict):
+        feat = sig.get("features") if isinstance(sig.get("features"), dict) else {}
+        conf = (
+            feat.get("confirmations")
+            if isinstance(feat.get("confirmations"), dict)
+            else (sig.get("confirmations") if isinstance(sig.get("confirmations"), dict) else {})
+        )
+        side_raw = str(
+            sig.get("action") or sig.get("side") or sig.get("nds_direction") or feat.get("side") or ""
+        ).upper()
+        is_long = side_raw in ("BUY", "LONG", "1", "+1")
+        symbol = html.escape(str(sig.get("symbol") or feat.get("symbol") or "-"))
+        tf = html.escape(str(sig.get("timeframe") or feat.get("timeframe") or "M1"))
+        entry_val = sig.get("entry_price") if sig.get("entry_price") is not None else feat.get("entry_price")
+        sl_val = sig.get("stop_loss") if sig.get("stop_loss") is not None else feat.get("stop_loss")
+        tp_val = (
+            sig.get("take_profit")
+            if sig.get("take_profit") is not None
+            else (sig.get("tp_z") if sig.get("tp_z") is not None else feat.get("take_profit"))
+        )
+        hook_txt = html.escape(str(sig.get("hook_type") or feat.get("hook_type") or "نامشخص"))
+        nn_align = sig.get("ai_approved") if sig.get("ai_approved") is not None else conf.get("hybrid_nn_alignment")
+        hhrr_align = (
+            conf.get("hhrr_hook_context") if conf.get("hhrr_hook_context") is not None else conf.get("hhrr_p_trend")
+        )
+    elif isinstance(sig, ScalpSignal):
+        is_long = sig.direction == Direction.LONG
+        symbol = html.escape(str(sig.symbol))
+        tf = html.escape(str(sig.timeframe))
+        entry_val = sig.entry_price
+        sl_val = sig.stop_loss
+        tp_val = sig.take_profit_z
+        conf = sig.confirmations or {}
+        hook_txt = html.escape(str(sig.hook_type.value)) if sig.hook_type else "نامشخص"
+        nn_align = conf.get("hybrid_nn_alignment")
+        hhrr_align = (
+            conf.get("hhrr_hook_context") if conf.get("hhrr_hook_context") is not None else conf.get("hhrr_p_trend")
+        )
+    else:
+        return html.escape(str(sig))
+
+    side_fa = "لانگ (خرید)" if is_long else "شورت (فروش)"
+    flag_txt = "تأیید شده با حجم پایین" if conf.get("flag_f") else "در انتظار/بدون تأیید حجمی"
+    sym_txt = "در محدوده تقارن" if conf.get("symmetry") else "خارج از محدوده تقارن"
+    nn_txt = "هم‌راستا" if nn_align else "ناهم‌راستا"
+    p_txt = "هم‌راستا" if hhrr_align else "غیرهم‌راستا"
+
+    return (
+        f"ستاپ {side_fa} روی {symbol} [{tf}] | "
+        f"ورود: {_fmt_price(entry_val)}، حد ضرر: {_fmt_price(sl_val)}، حد سود: {_fmt_price(tp_val)} | "
+        f"هوک: {hook_txt}، پرچم F: {flag_txt}، تقارن: {sym_txt}، "
+        f"مدل ترکیبی LS+NN: {nn_txt}، مدل دو هوک P(t): {p_txt}."
+    )
+
 
 def build_super_scalp_message(signal_data: dict) -> str:
     """قالب کاربرپسند، خوانا و منظم سیگنال Super-Scalp NDS همراه با کانفیدنس AI، DVA و خلاصه تحلیل."""
-    f = signal_data.get("features") or {}
-    conf = f.get("confirmations") or {}
-    chk = f.get("checklist") or {}
-    mm = f.get("math_metrics") or {}
-    dva = f.get("dva_risk") or {}
+    raw_f = signal_data.get("features")
+    f = raw_f if isinstance(raw_f, dict) and raw_f else signal_data
+
+    conf = (
+        f.get("confirmations")
+        if isinstance(f.get("confirmations"), dict)
+        else (signal_data.get("confirmations") if isinstance(signal_data.get("confirmations"), dict) else {})
+    )
+    chk = f.get("checklist") if isinstance(f.get("checklist"), dict) else {}
+    mm = (
+        f.get("math_metrics")
+        if isinstance(f.get("math_metrics"), dict)
+        else (signal_data.get("math_metrics") if isinstance(signal_data.get("math_metrics"), dict) else {})
+    )
+    dva = (
+        f.get("dva_risk")
+        if isinstance(f.get("dva_risk"), dict)
+        else (signal_data.get("dva_risk") if isinstance(signal_data.get("dva_risk"), dict) else {})
+    )
 
     symbol = html.escape(str(signal_data.get("symbol") or f.get("symbol") or ""))
-    side_raw = str(
-        signal_data.get("action")
-        or f.get("side")
-        or f.get("nds_direction")
-        or ""
-    ).upper()
+    side_raw = str(signal_data.get("action") or f.get("side") or f.get("nds_direction") or "").upper()
     if side_raw in ("BUY", "LONG", "1", "+1"):
         side_label = "🟢 خرید (BUY)"
     elif side_raw in ("SELL", "SHORT", "-1"):
@@ -137,14 +162,18 @@ def build_super_scalp_message(signal_data: dict) -> str:
         side_label = html.escape(side_raw or "N/A")
 
     timeframe = html.escape(str(signal_data.get("timeframe") or f.get("timeframe") or "M1"))
-    htf = html.escape(str(f.get("htf") or "M30"))
+    htf = html.escape(str(f.get("htf") or signal_data.get("htf") or "M30"))
 
-    raw_entry = f.get("entry_price") if f.get("entry_price") is not None else f.get("entry")
-    raw_sl = f.get("stop_loss") if f.get("stop_loss") is not None else f.get("sl")
+    raw_entry = f.get("entry_price") if f.get("entry_price") is not None else (signal_data.get("entry_price") or f.get("entry"))
+    raw_sl = f.get("stop_loss") if f.get("stop_loss") is not None else (signal_data.get("stop_loss") or f.get("sl"))
     raw_tp = (
         f.get("take_profit")
         if f.get("take_profit") is not None
-        else (f.get("tp_z") if f.get("tp_z") is not None else f.get("tp"))
+        else (
+            signal_data.get("take_profit")
+            if signal_data.get("take_profit") is not None
+            else (f.get("tp_z") if f.get("tp_z") is not None else f.get("tp"))
+        )
     )
 
     if raw_entry is None or raw_sl is None:
@@ -153,7 +182,7 @@ def build_super_scalp_message(signal_data: dict) -> str:
     entry = _fmt_price(raw_entry)
     sl = _fmt_price(raw_sl)
     tp = _fmt_price(raw_tp)
-    rr = _fmt_price(f.get("rr"))
+    rr = _fmt_price(f.get("rr") or signal_data.get("final_rr"), decimals=2)
 
     waist_val = mm.get("flag_waist") if mm.get("flag_waist") is not None else f.get("waist_price")
     lvl_864_val = mm.get("level_864") if mm.get("level_864") is not None else f.get("level_864")
@@ -207,7 +236,7 @@ def build_super_scalp_message(signal_data: dict) -> str:
         if signal_data.get("ai_approved") is not None
         else (f.get("ai_approved") if f.get("ai_approved") is not None else mm.get("ai_approved"))
     )
-    nn_steps = f.get("nn_trained_steps")
+    nn_steps = f.get("nn_trained_steps") if f.get("nn_trained_steps") is not None else signal_data.get("nn_trained_steps")
 
     if ai_approved is True:
         status_txt = "تایید"
@@ -225,7 +254,7 @@ def build_super_scalp_message(signal_data: dict) -> str:
         if signal_data.get("calculated_volume") is not None
         else (f.get("calculated_volume") if f.get("calculated_volume") is not None else dva.get("lot_size"))
     )
-    volume = _fmt_price(vol_raw, default="0")
+    volume = _fmt_price(vol_raw, default="0", decimals=2)
 
     risk_usd_raw = (
         signal_data.get("risk_amount_usd")
@@ -236,7 +265,7 @@ def build_super_scalp_message(signal_data: dict) -> str:
             else (mm.get("dva_risk_amount") if mm.get("dva_risk_amount") is not None else mm.get("risk_amount_usd"))
         )
     )
-    risk_usd = _fmt_price(risk_usd_raw, default="0")
+    risk_usd = _fmt_price(risk_usd_raw, default="0", decimals=2)
 
     risk_pct_raw = (
         f.get("risk_percentage")
@@ -249,9 +278,9 @@ def build_super_scalp_message(signal_data: dict) -> str:
         else f"ریسک: <code>{risk_usd}</code>$"
     )
 
-    cycle_pol = html.escape(str(f.get("cycle_polarity") or "-"))
-    hook_type = html.escape(str(f.get("hook_type") or "-"))
-    notes_list = f.get("analysis_log") or []
+    cycle_pol = html.escape(str(f.get("cycle_polarity") or signal_data.get("cycle_polarity") or "-"))
+    hook_type = html.escape(str(f.get("hook_type") or signal_data.get("hook_type") or "-"))
+    notes_list = f.get("analysis_log") or signal_data.get("analysis_log") or []
     summary_note = html.escape(str(notes_list[0])) if isinstance(notes_list, list) and notes_list else "-"
 
     log_id = html.escape(str(signal_data.get("log_id") or signal_data.get("id") or "N/A"))
@@ -259,14 +288,14 @@ def build_super_scalp_message(signal_data: dict) -> str:
     hurst_str = f"{float(hurst_val):.3f}" if hurst_val is not None else "-"
     seq_stage = html.escape(str(f.get("sequence_stage") or mm.get("ns_sequence_stage") or "NONE"))
     seq_next = html.escape(str(f.get("expected_next") or mm.get("ns_expected_next") or "NONE"))
-    dva_lot = _fmt_price(dva.get("lot_size") or mm.get("dva_lot_size"), default=volume)
+    dva_lot = _fmt_price(dva.get("lot_size") or mm.get("dva_lot_size"), default=volume, decimals=2)
     dva_dd_raw = dva.get("current_drawdown_pct", mm.get("dva_current_drawdown_pct", 0.0))
     dva_dd_num = float(dva_dd_raw or 0.0)
     dva_dd = f"{(dva_dd_num * 100 if dva_dd_num <= 1 else dva_dd_num):.1f}%"
     cb_active = bool(dva.get("circuit_breaker_active") or mm.get("dva_circuit_breaker_active"))
     dva_engine_status = "🔴 قفل (CB)" if cb_active else "🟢 نرمال"
     bal_raw = dva.get("account_balance") if dva.get("account_balance") is not None else mm.get("dva_account_balance")
-    bal_txt = f" | بالانس: <code>{_fmt_price(bal_raw)}</code>$" if bal_raw is not None else ""
+    bal_txt = f" | بالانس: <code>{_fmt_price(bal_raw, decimals=2)}</code>$" if bal_raw is not None else ""
 
     return "\n".join([
         f"<b>{symbol}</b> • {side_label} • <code>{timeframe}</code> ({m30_txt})",
@@ -282,6 +311,28 @@ def build_super_scalp_message(signal_data: dict) -> str:
         f"{risk_txt}  |  <code>#{log_id}</code>",
         f"📝 <i>تحلیل: {summary_note}</i>",
     ])
+
+
+# ==========================================
+# بخش ۳: موتور ارسال با قابلیت Retry (Outbox)
+# ==========================================
+async def _try_send_async(message: str, reply_markup=None) -> tuple:
+    """برمی‌گرداند: (موفقیت، message_id، متن خطا)"""
+    try:
+        user = await TelegramUser.objects.filter(is_blocked=False).afirst()
+        if not user:
+            return False, None, "No active user found"
+
+        msg = await bot.send_message(
+            chat_id=user.chat_id,
+            text=message,
+            parse_mode="HTML",
+            reply_markup=reply_markup,
+        )
+        return True, msg.message_id, None
+    except Exception as e:
+        return False, None, str(e)
+
 
 async def _try_send_photo_async(photo_bytes: bytes, caption: str, reply_markup=None) -> tuple:
     """ارسال عکس چارت همراه کپشن سیگنال به تلگرام و بازگرداندن (موفقیت، message_id، خطا)."""
@@ -302,17 +353,35 @@ async def _try_send_photo_async(photo_bytes: bytes, caption: str, reply_markup=N
         return True, msg.message_id, None
     except Exception as e:
         return False, None, str(e)
-    
+
+
+def try_send_signal(signal_data: dict) -> tuple:
+    """ارسال سیگنال (توسط notification_service.py صدا زده می‌شود)"""
+    try:
+        message = build_nds_message(signal_data)
+        return _run_coro_sync(_try_send_async(message, reply_markup=MAIN_KEYBOARD))
+    except Exception as e:
+        return False, None, f"telegram wrapper error: {e}"
+
+
+def try_send_text(text: str) -> tuple:
+    """ارسال پیام متنی ساده (مثلاً گزارش آموزش مدل توسط nds_trainer.py)"""
+    try:
+        return _run_coro_sync(_try_send_async(html.escape(text)))
+    except Exception as e:
+        return False, None, f"telegram wrapper error: {e}"
+
+
 def try_send_super_scalp_signal(signal_data: dict) -> tuple:
     """ارسال سیگنال Super-Scalp به تلگرام همراه با عکس چارت تحلیل در صورت امکان."""
     try:
         message = build_super_scalp_message(signal_data)
         chart_bytes = build_signal_chart_png(signal_data)
         if chart_bytes:
-            return asyncio.run(_try_send_photo_async(chart_bytes, caption=message, reply_markup=MAIN_KEYBOARD))
-        return asyncio.run(_try_send_async(message, reply_markup=MAIN_KEYBOARD))
+            return _run_coro_sync(_try_send_photo_async(chart_bytes, caption=message, reply_markup=MAIN_KEYBOARD))
+        return _run_coro_sync(_try_send_async(message, reply_markup=MAIN_KEYBOARD))
     except ValueError as ve:
         logger.warning("Skipped incomplete Super-Scalp signal: %s", ve)
         return False, None, str(ve)
     except Exception as e:
-        return False, None, f"asyncio wrapper error: {e}"
+        return False, None, f"telegram wrapper error: {e}"

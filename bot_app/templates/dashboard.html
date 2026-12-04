@@ -3587,7 +3587,9 @@
 
                 try {
                     const res = await fetch("{% url 'api_live_telemetry' %}", { cache: "no-store" });
-                    if (!res.ok) return;
+                    if (!res.ok) {
+                        throw new Error(`HTTP ${res.status}`);
+                    }
                     const data = await res.json();
                     const unit = data.currency_unit || "$";
                     const acc = data.account;
@@ -3622,6 +3624,8 @@
                                 : Number(acc.max_drawdown_pct || 0.10)).toFixed(1);
                             ddEl.textContent = `Peak: ${unit}${Number(acc.peak_balance || 0).toFixed(2)} | DD: ${curPct}%/${maxPct}%`;
                         }
+                    } else if (balEl) {
+                        balEl.textContent = "Bal: N/A";
                     }
 
                     if (dvaEl) {
@@ -3663,13 +3667,16 @@
                         }
                     }
 
-                    syncUnifiedBottomLayout();
+                    requestAnimationFrame(syncUnifiedBottomLayout);
                 } catch (e) {
                     console.error("Unified live bar error:", e);
-                    syncUnifiedBottomLayout();
+                    if (fltEl) {
+                        fltEl.textContent = "Float: خطا";
+                        fltEl.className = "px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300";
+                    }
+                    requestAnimationFrame(syncUnifiedBottomLayout);
                 }
             }
-
             // برای دسترسی از دکمه بستن معاملات مجازی در بیرون DOMContentLoaded
             window.pollUnifiedLiveBar = pollUnifiedLiveBar;
 
