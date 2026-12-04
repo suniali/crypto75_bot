@@ -15,6 +15,7 @@ from datetime import datetime
 from decouple import config
 
 from bot_app.models import MarketCandle
+from nds_bot.scalp_engine import Candle,ScalpSignal
 
 
 logger = logging.getLogger(__name__)
@@ -892,3 +893,132 @@ def build_signal_chart_png(signal_data: dict[str, Any]) -> bytes | None:
     plt.close(fig)
     buf.seek(0)
     return buf.getvalue()
+
+
+def render_nds_scalp_chart(candles: list[Candle], signal: ScalpSignal, output_path: str) -> str:
+    plt.style.use("dark_background")
+    fig, ax = plt.subplots(figsize=(13, 6.5), facecolor="#0d1117")
+    ax.set_facecolor("#0d1117")
+
+    # رسم کندل‌ها
+    for idx, c in enumerate(candles):
+        color = "#00ffaa" if c.close >= c.open else "#ff2a6d"
+        ax.plot([idx, idx], [c.low, c.high], color=color, linewidth=1.0, zorder=2)
+        body_low = min(c.open, c.close)
+        body_h = max(abs(c.close - c.open), 1e-6)
+        ax.add_patch(Rectangle((idx - 0.3, body_low), 0.6, body_h, facecolor=color, edgecolor=color, zorder=3))
+
+    ann = signal.chart_annotations or {}
+
+    # 1) رسم باکس‌های تقارن (Nodes Symmetry & Legs Symmetry)
+    for box in ann.get("symmetry_boxes") or []:
+        b_start = box["start_index"]
+        b_width = max(box["end_index"] - b_start, 1)
+        b_low = box["low"]
+        b_height = max(box["high"] - b_low, 1e-6)
+        b_color = box.get("color", "#ffd166")
+
+        ax.add_patch(
+            Rectangle(
+                (b_start, b_low),
+                b_width,
+                b_height,
+                facecolor=b_color,
+                alpha=0.11,
+                edgecolor=b_color,
+                linestyle="--",
+                linewidth=1.1,
+                zorder=1,
+            )
+        )
+        ax.text(
+            b_start + b_width / 2.0,
+            box["high"],
+            box["label"],
+            color=b_color,
+            fontsize=8,
+            ha="center",
+            va="bottom",
+            alpha=0.9,
+        )
+
+    # 2) رسم هوک بزرگ اول (H1- / H1+)
+    hook1 = ann.get("macro_hook")
+    if hook1 and hook1.get("high") and hook1.get("low"):
+        h1x = [hook1["high"]["index"], hook1["low"]["index"]]
+        h1y = [hook1["high"]["price"], hook1["low"]["price"]]
+        ax.plot(h1x, h1y, linestyle="--", linewidth=2.0, color="#00d2d3", label=hook1["label"], zorder=4)
+        ax.scatter(h1x, h1y, color="#00d2d3", s=45, zorder=5)
+        ax.text(h1x[0], h1y[0], f" {hook1['label']} High", color="#00d2d3", fontsize=9, fontweight="bold")
+        ax.text(h1x[1], h1y[1], f" {hook1['label']} Low", color="#00d2d3", fontsize=9, fontweight="bold")
+
+    # 3) رسم هوک دوم (H2- / H2+) منتهی به گره ۳
+    hook2 = ann.get("hook_2")
+    if hook2 and hook2.get("start") and hook2.get("end"):
+        h2x = [hook2["start"]["index"], hook2["end"]["index"]]
+        h2y = [hook2["start"]["price"], hook2["end"]["price"]]
+        ax.plot(h2x, h2y, linestyle="-.", linewidth=2.0, color="#38bdf8", label=hook2["label"], zorder=4)
+        ax.scatter([h2x[0]], [h2y[0]], color="#38bdf8", s=40, zorder=5)
+        ax.text(
+            (h2x[0] + h2x[1]) / 2.0,
+            (h2y[0] + h2y[1]) / 2.0,
+            f" {hook2['label']}",
+            color="#38bdf8",
+            fontsize=9.5,
+            fontweight="bold",
+        )
+
+    # 4) رسم مسیر نودهای 1 -> 2 -> 3
+    nodes = ann.get("nodes_123") or []
+    if nodes:
+        nx = [n["index"] for n in nodes]
+        ny = [n["price"] for n in nodes]
+        ax.plot(nx, ny, linestyle="-", linewidth=2.2, color="#ffd166", marker="o", markersize=7, zorder=6)
+        for n in nodes:
+            ax.annotate(
+                f"N{n['label']} ({n['price']:.5f})",
+                xy=(n["index"], n["price"]),
+                xytext=(0, 11 if n["kind"] == "HIGH" else -16),
+                textcoords="offset points",
+                ha="center",
+                color="#ffd166",
+                fontsize=9,
+                fontweight="bold",
+            )
+
+    # 5) رسم باکس Flag در گره ۳
+    flag_z = ann.get("flag_zone") or {}
+    if flag_z.get("detected"):
+        f_start = flag_z["start_index"]
+        f_width = max(flag_z["end_index"] - flag_z["start_index"], 1)
+        f_height = max(flag_z["high"] - flag_z["low"], 1e-6)
+        ax.add_patch(
+            Rectangle(
+                (f_start - 0.35, flag_z["low"]),
+                f_width + 0.7,
+                f_height,
+                facecolor="#00d2d3",
+                alpha=0.20,
+                edgecolor="#00d2d3",
+                linewidth=1.4,
+                zorder=4,
+            )
+        )
+        ax.text(f_start, flag_z["high"], " Flag", color="#00d2d3", fontsize=9, va="bottom", fontweight="bold")
+
+    # 6) خطوط افقی 86.40%، Entry، SL و TP
+    levels = ann.get("levels") or {}
+    if levels.get("hook_864"):
+        ax.axhline(levels["hook_864"], color="#00d2d3", linestyle=":", linewidth=1.3, label="86.40%")
+    ax.axhline(signal.entry_price, color="#ffffff", linestyle="-.", linewidth=1.1, label="Entry")
+    ax.axhline(signal.stop_loss, color="#ff2a6d", linestyle="--", linewidth=1.2, label="Stop Loss")
+    ax.axhline(signal.take_profit_z, color="#00ffaa", linestyle="--", linewidth=1.2, label="TP")
+
+    ax.set_title(f"{signal.symbol} | {signal.timeframe} | {signal.direction.value}", color="#e6edf3", fontsize=11)
+    ax.grid(True, color="#21262d", linestyle="--", linewidth=0.5)
+    ax.legend(loc="best", facecolor="#161b22", edgecolor="#30363d", fontsize=8)
+
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=150, facecolor=fig.get_facecolor())
+    plt.close(fig)
+    return output_path

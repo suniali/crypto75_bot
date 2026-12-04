@@ -1,26 +1,22 @@
 import asyncio
-import logging
 import html
 import io
+import logging
 
 from decouple import config
-
 from telegram import Bot, Update
 from telegram.ext import ContextTypes
 from telegram.request import HTTPXRequest
 
-from bot_app.utils.keyboard_helper import MAIN_KEYBOARD
-
-from nds_bot.scalp_engine import ScalpSignal,Direction
-from bot_app.services.chart_service import build_signal_chart_png
-
 from bot_app.models import TelegramUser
+from bot_app.services.chart_service import build_signal_chart_png
+from bot_app.utils.keyboard_helper import MAIN_KEYBOARD
+from nds_bot.scalp_engine import Direction, ScalpSignal
 
 logger = logging.getLogger(__name__)
 
-# کاهش تایم‌اوت‌ها برای اینکه در صورت قطعی شبکه، سریع شکست بخورد و برود سراغ Retry
 request_config = HTTPXRequest(connection_pool_size=8, read_timeout=10.0, connect_timeout=10.0)
-bot = Bot(token=config('TELEGRAM_BOT_TOKEN'), request=request_config)
+bot = Bot(token=config("TELEGRAM_BOT_TOKEN"), request=request_config)
 
 
 # ==========================================
@@ -71,6 +67,49 @@ def _fmt_bool_badge(val: bool | None) -> str:
     if val is False:
         return "❌"
     return "➖"
+
+
+def build_signal_payload_for_telegram(
+    sig: ScalpSignal,
+    snapshot: dict,
+    log_id: int | str | None = None,
+) -> dict:
+    """آماده‌سازی payload یکپارچه برای ارسال پیام، انوتیشن‌ها و رسم چارت."""
+    payload = dict(snapshot)
+    payload["log_id"] = log_id
+    payload["symbol"] = sig.symbol
+    payload["timeframe"] = sig.timeframe
+    payload["action"] = "BUY" if sig.direction == Direction.LONG else "SELL"
+    payload["calculated_volume"] = sig.lot_size
+    payload["features"] = snapshot
+    return payload
+
+
+def _build_annotations_summary_line(ann: dict) -> str:
+    """استخراج خلاصه هوک بزرگ، هوک دوم و نودهای 1-2-3 از chart_annotations."""
+    if not isinstance(ann, dict) or not ann:
+        return "🪝 انوتیشن: <code>-</code>"
+
+    macro_hook = ann.get("macro_hook") if isinstance(ann.get("macro_hook"), dict) else {}
+    hook_2 = ann.get("hook_2") if isinstance(ann.get("hook_2"), dict) else {}
+    nodes_123 = ann.get("nodes_123") if isinstance(ann.get("nodes_123"), list) else []
+
+    h1_lbl = html.escape(str(macro_hook.get("label") or "H1"))
+    h1_amp = _fmt_price(macro_hook.get("amplitude"))
+
+    h2_lbl = html.escape(str(hook_2.get("label") or "H2"))
+    h2_end = hook_2.get("end") if isinstance(hook_2.get("end"), dict) else {}
+    h2_price = _fmt_price(h2_end.get("price"))
+
+    nodes_txt = (
+        " &rarr; ".join(
+            f"N{html.escape(str(nd.get('label', '')))}@{_fmt_price(nd.get('price'))}"
+            for nd in nodes_123
+            if isinstance(nd, dict)
+        )
+        or "-"
+    )
+    return f"🪝 <code>{h1_lbl} (amp:{h1_amp})</code> | <code>{h2_lbl}@{h2_price}</code> | نودها: <code>{nodes_txt}</code>"
 
 
 def build_nds_message(sig) -> str:
@@ -131,7 +170,7 @@ def build_nds_message(sig) -> str:
 
 
 def build_super_scalp_message(signal_data: dict) -> str:
-    """قالب کاربرپسند، خوانا و منظم سیگنال Super-Scalp NDS همراه با کانفیدنس AI، DVA و خلاصه تحلیل."""
+    """قالب کاربرپسند، خوانا و منظم سیگنال Super-Scalp NDS همراه با انوتیشن‌ها، AI و DVA."""
     raw_f = signal_data.get("features")
     f = raw_f if isinstance(raw_f, dict) and raw_f else signal_data
 
@@ -150,6 +189,11 @@ def build_super_scalp_message(signal_data: dict) -> str:
         f.get("dva_risk")
         if isinstance(f.get("dva_risk"), dict)
         else (signal_data.get("dva_risk") if isinstance(signal_data.get("dva_risk"), dict) else {})
+    )
+    ann = (
+        f.get("chart_annotations")
+        if isinstance(f.get("chart_annotations"), dict)
+        else (signal_data.get("chart_annotations") if isinstance(signal_data.get("chart_annotations"), dict) else {})
     )
 
     symbol = html.escape(str(signal_data.get("symbol") or f.get("symbol") or ""))
@@ -296,12 +340,14 @@ def build_super_scalp_message(signal_data: dict) -> str:
     dva_engine_status = "🔴 قفل (CB)" if cb_active else "🟢 نرمال"
     bal_raw = dva.get("account_balance") if dva.get("account_balance") is not None else mm.get("dva_account_balance")
     bal_txt = f" | بالانس: <code>{_fmt_price(bal_raw, decimals=2)}</code>$" if bal_raw is not None else ""
+    ann_line = _build_annotations_summary_line(ann)
 
     return "\n".join([
         f"<b>{symbol}</b> • {side_label} • <code>{timeframe}</code> ({m30_txt})",
         "────────────────────",
         f"ورود: <code>{entry}</code>  |  حد ضرر: <code>{sl}</code>  |  حد سود: <code>{tp}</code>",
         f"نسبت سود به ضرر (R:R): <code>{rr}</code>  |  کمر فلگ: <code>{waist}</code>  |  تراز 86.4%: <code>{lvl_864}</code>",
+        ann_line,
         "────────────────────",
         checklist_line,
         f"چرخه: <code>{cycle_pol}</code>  |  هوک: <code>{hook_type}</code>  |  Hurst: <code>{hurst_str}</code>",
@@ -314,7 +360,7 @@ def build_super_scalp_message(signal_data: dict) -> str:
 
 
 # ==========================================
-# بخش ۳: موتور ارسال با قابلیت Retry (Outbox)
+# بخش ۳: موتور ارسال عکس و پیام به تلگرام
 # ==========================================
 async def _try_send_async(message: str, reply_markup=None) -> tuple:
     """برمی‌گرداند: (موفقیت، message_id، متن خطا)"""
@@ -356,7 +402,7 @@ async def _try_send_photo_async(photo_bytes: bytes, caption: str, reply_markup=N
 
 
 def try_send_signal(signal_data: dict) -> tuple:
-    """ارسال سیگنال (توسط notification_service.py صدا زده می‌شود)"""
+    """ارسال سیگنال متنی (توسط notification_service.py صدا زده می‌شود)."""
     try:
         message = build_nds_message(signal_data)
         return _run_coro_sync(_try_send_async(message, reply_markup=MAIN_KEYBOARD))
@@ -365,7 +411,7 @@ def try_send_signal(signal_data: dict) -> tuple:
 
 
 def try_send_text(text: str) -> tuple:
-    """ارسال پیام متنی ساده (مثلاً گزارش آموزش مدل توسط nds_trainer.py)"""
+    """ارسال پیام متنی ساده."""
     try:
         return _run_coro_sync(_try_send_async(html.escape(text)))
     except Exception as e:
@@ -378,7 +424,12 @@ def try_send_super_scalp_signal(signal_data: dict) -> tuple:
         message = build_super_scalp_message(signal_data)
         chart_bytes = build_signal_chart_png(signal_data)
         if chart_bytes:
-            return _run_coro_sync(_try_send_photo_async(chart_bytes, caption=message, reply_markup=MAIN_KEYBOARD))
+            photo_ok, msg_id, err = _run_coro_sync(
+                _try_send_photo_async(chart_bytes, caption=message, reply_markup=MAIN_KEYBOARD)
+            )
+            if photo_ok:
+                return True, msg_id, None
+            logger.warning("Photo send failed (%s); falling back to text message.", err)
         return _run_coro_sync(_try_send_async(message, reply_markup=MAIN_KEYBOARD))
     except ValueError as ve:
         logger.warning("Skipped incomplete Super-Scalp signal: %s", ve)

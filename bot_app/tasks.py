@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import os
 from typing import Optional
@@ -12,6 +11,10 @@ from bot_app.services.market_data_service import (
     norm_tf,
     prepare_and_update_candles,
 )
+from bot_app.services.telegram_service import (
+    build_signal_payload_for_telegram,
+    try_send_super_scalp_signal,
+)
 from nds_bot.scalp_engine import (
     Candle,
     Direction,
@@ -24,24 +27,38 @@ from nds_bot.virtual_trade_service import dispatch_signal_to_virtual_thread
 logger = logging.getLogger(__name__)
 
 _LAST_PROCESSED_BAR: dict[str, str] = {}
-_BOT_INSTANCE: Optional[NDSSuperScalpBot] = None
-_DEFAULT_MODEL_PATH = "models/nds_hybrid_nn_default_state.npz"
+_BOT_INSTANCES: dict[str, NDSSuperScalpBot] = {}
+_BOT_MODEL_PATHS: dict[str, str] = {}
 
 
-def _get_nds_bot(model_path: Optional[str] = None) -> NDSSuperScalpBot:
-    global _BOT_INSTANCE
-    resolved_path = model_path or _DEFAULT_MODEL_PATH
-    if _BOT_INSTANCE is None:
+def _default_model_path(symbol: str, ltf: str = "1Min") -> str:
+    safe_symbol = symbol.replace("/", "_").upper()
+    return f"models/nds_hybrid_nn_{safe_symbol}_{ltf}_state.npz"
+
+
+def _get_nds_bot(
+    symbol: str,
+    ltf: str = "1Min",
+    model_path: Optional[str] = None,
+) -> NDSSuperScalpBot:
+    key = f"{symbol.upper()}:{ltf}"
+    resolved_path = model_path or _default_model_path(symbol, ltf)
+    _BOT_MODEL_PATHS[key] = resolved_path
+
+    if key not in _BOT_INSTANCES:
         cfg = NDSConfig(scalp_timeframe="1Min")
-        _BOT_INSTANCE = NDSSuperScalpBot(cfg=cfg, sinks=[])
-        if resolved_path and os.path.exists(resolved_path):
-            if _BOT_INSTANCE.hybrid_nn.load_state(resolved_path):
+        bot = NDSSuperScalpBot(cfg=cfg, sinks=[])
+        if resolved_path and (os.path.exists(resolved_path) or os.path.exists(f"{resolved_path}.npz")):
+            if bot.hybrid_nn.load_state(resolved_path):
                 logger.info(
-                    "📂 Loaded NDS Hybrid NN state from %s (steps=%d)",
+                    "📂 Loaded NDS Hybrid NN state for %s from %s (steps=%d)",
+                    key,
                     resolved_path,
-                    _BOT_INSTANCE.hybrid_nn.trained_steps,
+                    bot.hybrid_nn.trained_steps,
                 )
-    return _BOT_INSTANCE
+        _BOT_INSTANCES[key] = bot
+
+    return _BOT_INSTANCES[key]
 
 
 def _load_candles_from_db(symbol: str, tf: str, limit: int) -> list[Candle]:
@@ -66,17 +83,6 @@ def _load_candles_from_db(symbol: str, tf: str, limit: int) -> list[Candle]:
     ]
 
 
-def _run_async_coro(coro) -> None:
-    try:
-        asyncio.run(coro)
-    except RuntimeError:
-        loop = asyncio.new_event_loop()
-        try:
-            loop.run_until_complete(coro)
-        finally:
-            loop.close()
-
-
 def _persist_and_notify_signal(
     symbol: str,
     ltf: str,
@@ -89,7 +95,12 @@ def _persist_and_notify_signal(
     if not sigs:
         return
 
-    bot = _get_nds_bot(model_path=model_path)
+    bot = _get_nds_bot(symbol=symbol, ltf=ltf, model_path=model_path)
+    resolved_path = _BOT_MODEL_PATHS.get(f"{symbol.upper()}:{ltf}") or model_path
+
+    # ذخیره وزن‌های شبکه عصبی دقیقاً هنگام دریافت/ثبت سیگنال
+    if resolved_path:
+        bot.hybrid_nn.save_state(resolved_path)
 
     for sig in sigs:
         if sig is None:
@@ -100,6 +111,7 @@ def _persist_and_notify_signal(
         confidence = float(np.clip(1.0 - sym_dev, 0.05, 0.99))
         confirmations = dict(sig.confirmations) if isinstance(sig.confirmations, dict) else {}
         math_metrics = dict(sig.math_metrics) if isinstance(sig.math_metrics, dict) else {}
+        chart_annotations = dict(sig.chart_annotations) if isinstance(sig.chart_annotations, dict) else {}
         ai_approved = bool(confirmations.get("hybrid_nn_alignment", confidence >= 0.55))
 
         snapshot = {
@@ -135,7 +147,7 @@ def _persist_and_notify_signal(
                 "recovery_horizon_trades": float(math_metrics.get("dva_recovery_horizon", 5.0)),
                 "circuit_breaker_active": bool(math_metrics.get("dva_circuit_breaker_active", 0.0)),
             },
-            "chart_annotations": sig.chart_annotations,
+            "chart_annotations": chart_annotations,
         }
 
         log_entry = TradeDecisionLog.objects.create(
@@ -148,15 +160,34 @@ def _persist_and_notify_signal(
 
         dispatch_signal_to_virtual_thread(sig=sig, decision_log=log_entry)
 
-        if getattr(bot, "send_telegram_signal", False) and getattr(bot, "sinks", None):
-            _run_async_coro(bot.dispatch_signal(sig))
-            logger.info(
-                "✅ Live NDS Super-Scalp + Hybrid NN signal (#%s) created & queued for %s [%s] %s",
-                log_entry.id,
-                symbol,
-                ltf,
-                log_entry.action,
+        if getattr(bot, "send_telegram_signal", False):
+            telegram_payload = build_signal_payload_for_telegram(
+                sig=sig,
+                snapshot=snapshot,
+                log_id=log_entry.id,
             )
+            sent_ok, msg_id, err_txt = try_send_super_scalp_signal(telegram_payload)
+            if sent_ok:
+                log_entry.notification_status = "sent"
+                log_entry.save(update_fields=["notification_status"])
+                logger.info(
+                    "✅ Live NDS Super-Scalp signal + chart (#%s, msg_id=%s) sent for %s [%s] %s",
+                    log_entry.id,
+                    msg_id,
+                    symbol,
+                    ltf,
+                    log_entry.action,
+                )
+            else:
+                log_entry.notification_status = "failed"
+                log_entry.save(update_fields=["notification_status"])
+                logger.warning(
+                    "⚠️ Failed sending Super-Scalp signal (#%s) for %s [%s]: %s",
+                    log_entry.id,
+                    symbol,
+                    ltf,
+                    err_txt,
+                )
 
 
 def run_market_ai_analysis_task(
@@ -165,10 +196,9 @@ def run_market_ai_analysis_task(
     ltf_candles: Optional[int] = None,
     htf_candles: Optional[int] = None,
 ):
-    model_path = f"models/nds_hybrid_nn_{symbol}_state.npz"
-
     close_old_connections()
     ltf = norm_tf(time_frame)
+    model_path = _default_model_path(symbol, ltf)
     trend_tfs = TREND_TFS_FOR.get(ltf, [])
     htf = trend_tfs[0] if trend_tfs else "M30"
 
@@ -199,13 +229,16 @@ def run_market_ai_analysis_task(
             return
         _LAST_PROCESSED_BAR[f"{symbol}:{ltf}"] = bar_key
 
-        bot = _get_nds_bot(model_path=model_path)
-        sigs: list[ScalpSignal] = bot.analyze_timeframe(
+        # در اولین بار لود وزن‌های ذخیره‌شده انجام می‌شود و در هر بار جدید analyze_timeframe آموزش را ادامه می‌دهد
+        bot = _get_nds_bot(symbol=symbol, ltf=ltf, model_path=model_path)
+        sigs = bot.analyze_timeframe(
             symbol=symbol,
             timeframe=ltf,
             ltf_candles=ltf_candle_objs,
             htf_candles=htf_candle_objs or None,
         )
+
+        # ذخیره پیشرفت آموزش روی کندل‌های جدید
         bot.hybrid_nn.save_state(model_path)
 
         if not sigs:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP
 import logging
 import threading
 import time
@@ -207,20 +207,11 @@ def open_virtual_trade_from_signal(
     sig: ScalpSignal,
     decision_log: Optional[TradeDecisionLog] = None,
 ) -> VirtualTrade:
-    """ثبت ورود مجازی در دیتابیس بدون ارسال هیچ دستوری به متاتریدر."""
+    """ثبت ورود مجازی در دیتابیس بدون خروج پله‌ای و بدون ارسال دستور به متاتریدر."""
     side = "BUY" if sig.direction == Direction.LONG else "SELL"
     entry_d = _to_decimal(sig.entry_price, ZERO)
     sl_d = _to_decimal(sig.stop_loss, ZERO)
     tp_d = _to_decimal(sig.take_profit_z, ZERO)
-
-    tp1_raw = None
-    if isinstance(sig.chart_annotations, dict) and isinstance(sig.chart_annotations.get("tp1"), dict):
-        tp1_raw = sig.chart_annotations["tp1"].get("price")
-    if tp1_raw is None and isinstance(sig.math_metrics, dict):
-        tp1_raw = sig.math_metrics.get("level_864")
-    tp1_d = _to_decimal(tp1_raw) if tp1_raw is not None else None
-    if tp1_d is not None and tp1_d <= ZERO:
-        tp1_d = None
 
     raw_vol = max(float(sig.lot_size or 0.01), 0.01)
     vol_d = _to_decimal(raw_vol, Decimal("0.0100")).quantize(FOUR_DECIMALS, rounding=ROUND_HALF_UP)
@@ -240,7 +231,7 @@ def open_virtual_trade_from_signal(
                     side=side,
                     entry_price=entry_d,
                     stop_loss=sl_d,
-                    tp1_price=tp1_d,
+                    tp1_price=None,
                     take_profit=tp_d,
                     initial_volume=vol_d,
                     remaining_volume=vol_d,
@@ -289,30 +280,9 @@ def _fetch_latest_market_price(symbol: str, timeframe: str, side: str = "BUY"):
     return high_p, low_p, exit_price
 
 
-def _calc_partial_tp1_volume(initial_vol: Decimal, remaining_vol: Decimal) -> Decimal:
-    """محاسبه حجم خروج در TP1 بدون باقی ماندن خُرده‌حجم ناخواسته."""
-    rem = _to_decimal(remaining_vol, ZERO)
-    init = _to_decimal(initial_vol, ZERO)
-    if rem <= ZERO:
-        return ZERO
-    if init <= Decimal("0.01"):
-        return rem
-
-    half_vol = (init / Decimal("2")).quantize(FOUR_DECIMALS, rounding=ROUND_DOWN)
-    if half_vol <= ZERO:
-        return rem
-
-    leftover = rem - half_vol
-    if ZERO < leftover < Decimal("0.01"):
-        return rem
-    return min(half_vol, rem)
-
-
 def process_virtual_trade_tick(trade_id: int, high_p: Decimal, low_p: Decimal) -> str:
     """
-    پایش یک معامله مجازی:
-    - اگر به TP1 برسد: نیمی از حجم را می‌بندد، سود آن را به پروفایل اضافه می‌کند و SL را روی entry_price (بریک‌ایون) می‌آورد.
-    - در تیک‌های بعدی اگر به SL/BE یا TP نهایی برسد، حجم باقیمانده را می‌بندد و سود/زیان را روی پروفایل ثبت می‌کند.
+    پایش یک معامله مجازی با خروج تک‌مرحله‌ای روی حد ضرر (SL) یا تارگت نهایی انجین (take_profit):
     """
     def _tick_op():
         with transaction.atomic():
@@ -337,49 +307,7 @@ def process_virtual_trade_tick(trade_id: int, high_p: Decimal, low_p: Decimal) -
                 vt.save(update_fields=["remaining_volume", "status", "closed_at"])
                 return "DONE"
 
-            # 1) بررسی رسیدن به TP1 و اجرای بریک‌ایون + خروج جزئی
-            if (not vt.tp1_hit) and (vt.tp1_price is not None) and (_to_decimal(vt.tp1_price) > ZERO):
-                tp1_d = _to_decimal(vt.tp1_price)
-                reached_tp1 = (high_p >= tp1_d) if is_buy else (low_p <= tp1_d)
-                if reached_tp1:
-                    partial_vol = _calc_partial_tp1_volume(_to_decimal(vt.initial_volume), rem_vol)
-                    leg_pnl = _calc_leg_pnl(
-                        side=vt.side,
-                        entry_price=_to_decimal(vt.entry_price),
-                        exit_price=tp1_d,
-                        volume=partial_vol,
-                        point_val=point_val,
-                        symbol=vt.symbol,
-                        vt=vt,
-                        profile=profile,
-                    )
-                    new_rem = max(ZERO, (rem_vol - partial_vol).quantize(FOUR_DECIMALS, rounding=ROUND_HALF_UP))
-                    vt.remaining_volume = new_rem
-                    vt.realized_pnl = ((vt.realized_pnl or MONEY_ZERO) + leg_pnl).quantize(
-                        TWO_DECIMALS, rounding=ROUND_HALF_UP
-                    )
-                    vt.stop_loss = vt.entry_price
-                    vt.tp1_hit = True
-
-                    if new_rem <= ZERO:
-                        vt.remaining_volume = ZERO
-                        vt.status = "TP_HIT"
-                        vt.closed_at = timezone.now()
-                        vt.save()
-                        _apply_pnl_to_profile(profile, leg_pnl)
-
-                        if vt.decision_log:
-                            vt.decision_log.result_status = "WIN" if vt.realized_pnl >= MONEY_ZERO else "LOSS"
-                            vt.decision_log.net_profit = vt.realized_pnl
-                            vt.decision_log.save(update_fields=["result_status", "net_profit"])
-                        return "DONE"
-
-                    vt.status = "PARTIAL_TP1"
-                    vt.save()
-                    _apply_pnl_to_profile(profile, leg_pnl)
-                    return "OPEN"
-
-            # 2) بررسی حد ضرر (که پس از TP1 روی entry_price یعنی BE قرار دارد)
+            # 1) بررسی حد ضرر
             sl_d = _to_decimal(vt.stop_loss, ZERO)
             if sl_d > ZERO:
                 hit_sl = (low_p <= sl_d) if is_buy else (high_p >= sl_d)
@@ -399,18 +327,17 @@ def process_virtual_trade_tick(trade_id: int, high_p: Decimal, low_p: Decimal) -
                     )
                     vt.remaining_volume = ZERO
                     vt.closed_at = timezone.now()
-                    is_be = abs(sl_d - _to_decimal(vt.entry_price)) <= Decimal("1e-8")
-                    vt.status = "BE_HIT" if is_be else "SL_HIT"
+                    vt.status = "SL_HIT"
                     vt.save()
                     _apply_pnl_to_profile(profile, leg_pnl)
 
                     if vt.decision_log:
-                        vt.decision_log.result_status = "BE" if is_be else "LOSS"
+                        vt.decision_log.result_status = "LOSS"
                         vt.decision_log.net_profit = vt.realized_pnl
                         vt.decision_log.save(update_fields=["result_status", "net_profit"])
                     return "DONE"
 
-            # 3) بررسی تارگت نهایی
+            # 2) بررسی تارگت نهایی تعریف‌شده در انجین
             tp_d = _to_decimal(vt.take_profit, ZERO)
             if tp_d > ZERO:
                 hit_tp = (high_p >= tp_d) if is_buy else (low_p <= tp_d)
@@ -512,7 +439,7 @@ def _get_current_close_price(vt: VirtualTrade) -> Decimal:
 
 
 def close_all_virtual_trades(reason: str = "MANUAL_FORCE_CLOSE") -> dict:
-    """بستن قطعی و فوری تمام پوزیشن‌های مجازی باز (OPEN و PARTIAL_TP1)."""
+    """بستن قطعی و فوری تمام پوزیشن‌های مجازی باز (OPEN)."""
     def _close_all_op():
         closed_count = 0
         total_closed_pnl = MONEY_ZERO
@@ -521,7 +448,7 @@ def close_all_virtual_trades(reason: str = "MANUAL_FORCE_CLOSE") -> dict:
             open_trades = list(
                 VirtualTrade.objects.select_for_update()
                 .select_related("profile", "decision_log")
-                .filter(status__in=["OPEN", "PARTIAL_TP1"])
+                .filter(status="OPEN")
             )
 
             for vt in open_trades:

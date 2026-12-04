@@ -7,7 +7,7 @@ import sys
 import time
 import webbrowser
 from bisect import bisect_right
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -47,6 +47,7 @@ class BacktestTrade:
     math_metrics: dict[str, float]
     notes: list[str]
     setup_explanation_fa: str
+    chart_annotations: dict[str, Any] = field(default_factory=dict)
     exit_time: Optional[int] = None
     exit_time_str: str = ""
     exit_price: Optional[float] = None
@@ -203,7 +204,7 @@ def generate_interactive_html_report(
         "trades": [asdict(t) for t in trades],
         "metrics": metrics,
     }
-    json_blob = json.dumps(payload, ensure_ascii=False)
+    json_blob = json.dumps(payload, ensure_ascii=False, default=str)
 
     html = f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
@@ -587,10 +588,8 @@ function renderTrade(idx) {{
   addTradePriceLines(c1.candleSeries, activePriceLines1m, t);
   addTradePriceLines(c30.candleSeries, activePriceLines30m, t);
 
-  const markers1m = buildTradeMarkers(t);
-  c1.candleSeries.setMarkers(markers1m);
-
-  const markers30m = [
+  c1.candleSeries.setMarkers(buildTradeMarkers(t));
+  c30.candleSeries.setMarkers([
     {{
       time: floorTo30Min(t.entry_time),
       position: t.direction === "LONG" ? "belowBar" : "aboveBar",
@@ -598,8 +597,7 @@ function renderTrade(idx) {{
       shape: t.direction === "LONG" ? "arrowUp" : "arrowDown",
       text: `#${{t.trade_id}} ${{t.direction}}`,
     }}
-  ];
-  c30.candleSeries.setMarkers(markers30m);
+  ]);
 
   const endTs = t.exit_time || (t.entry_time + 1800);
   c1.chart.timeScale().setVisibleRange({{
@@ -615,7 +613,6 @@ function renderTrade(idx) {{
     panel.overlay.innerHTML = "";
     const ts = panel.chart.timeScale();
     const ann = t.chart_annotations || {{}};
-    const flagInfo = ann.flag || {{}};
     const items = [];
     const COLOR_30M_ANALYSIS = "#38bdf8";
     const COLOR_1M_123FLAG = "#f59e0b";
@@ -641,6 +638,17 @@ function renderTrade(idx) {{
         }}
       }});
     }} else {{
+      const nodes123 = Array.isArray(ann.nodes_123) ? ann.nodes_123 : [];
+      nodes123.forEach((nd, i) => {{
+        if (nd && typeof nd === "object") {{
+          const p = Number(nd.price ?? nd.y);
+          const tSec = parseTs(nd.time ?? nd.timestamp);
+          if (Number.isFinite(p) && Number.isFinite(tSec)) {{
+            items.push({{ label: `1m ${{nd.label || `N${{i + 1}}`}}`, price: p, time: tSec, color: COLOR_1M_123FLAG }});
+          }}
+        }}
+      }});
+
       ["node_1", "node_2", "node_3"].forEach((key, i) => {{
         const nd = ann[key];
         if (nd && typeof nd === "object") {{
@@ -651,6 +659,28 @@ function renderTrade(idx) {{
           }}
         }}
       }});
+
+      const macroHook = ann.macro_hook;
+      if (macroHook && typeof macroHook === "object") {{
+        const mEnd = macroHook.end || macroHook.start || {{}};
+        const p = Number(mEnd.price ?? macroHook.price);
+        const tSec = parseTs(mEnd.timestamp ?? macroHook.timestamp);
+        if (Number.isFinite(p) && Number.isFinite(tSec)) {{
+          items.push({{ label: macroHook.label || "H1", price: p, time: tSec, color: "#a78bfa" }});
+        }}
+      }}
+
+      const hook2 = ann.hook_2;
+      if (hook2 && typeof hook2 === "object") {{
+        const h2End = hook2.end || hook2.start || {{}};
+        const p = Number(h2End.price ?? hook2.price);
+        const tSec = parseTs(h2End.timestamp ?? hook2.timestamp);
+        if (Number.isFinite(p) && Number.isFinite(tSec)) {{
+          items.push({{ label: hook2.label || "H2", price: p, time: tSec, color: "#38bdf8" }});
+        }}
+      }}
+
+      const flagInfo = ann.flag || {{}};
       if (flagInfo && typeof flagInfo === "object" && (flagInfo.price !== undefined || flagInfo.detected)) {{
         const p = Number(flagInfo.price ?? t.entry_price);
         const tSec = parseTs(flagInfo.time ?? flagInfo.timestamp);
@@ -658,18 +688,11 @@ function renderTrade(idx) {{
           items.push({{ label: flagInfo.label || "Flag (F)", price: p, time: tSec, color: COLOR_1M_123FLAG }});
         }}
       }}
-      if (ann.hook_864 && typeof ann.hook_864 === "object" && ann.hook_864.price !== undefined) {{
-        const p = Number(ann.hook_864.price);
-        const tSec = parseTs(ann.hook_864.timestamp ?? t.entry_time);
-        if (Number.isFinite(p) && Number.isFinite(tSec)) {{
-          items.push({{ label: ann.hook_864.label || "Hook 86.4% (H)", price: p, time: tSec, color: "#a78bfa" }});
-        }}
-      }}
-      if (ann.tp1 && typeof ann.tp1 === "object" && ann.tp1.price !== undefined) {{
-        const p = Number(ann.tp1.price);
-        const tSec = parseTs(ann.tp1.timestamp ?? t.entry_time);
-        if (Number.isFinite(p) && Number.isFinite(tSec)) {{
-          items.push({{ label: ann.tp1.label || "TP1", price: p, time: tSec, color: "#34d399" }});
+
+      if (ann.level_864 !== undefined && ann.level_864 !== null) {{
+        const p = Number(ann.level_864);
+        if (Number.isFinite(p)) {{
+          items.push({{ label: "86.4%", price: p, time: t.entry_time, color: "#a78bfa" }});
         }}
       }}
     }}
@@ -977,6 +1000,7 @@ class Command(BaseCommand):
                             math_metrics=dict(sig.math_metrics),
                             notes=list(sig.notes),
                             setup_explanation_fa=build_setup_explanation_fa(sig),
+                            chart_annotations=dict(sig.chart_annotations) if isinstance(sig.chart_annotations, dict) else {},
                         )
                         trades.append(trade_obj)
                         open_positions.append((idx, trade_obj))
