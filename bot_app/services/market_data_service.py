@@ -53,16 +53,34 @@ def _fetch_and_save(symbol: str, tf: str, limit: int) -> bool:
         logger.error("Error updating %s candles from MT5 -> %s", tf, msg)
         return False
 
+    if len(rates_data) == 0:
+        logger.warning("Empty rates_data for %s [%s]", symbol, tf)
+        return True
+
+    # حذف کندل در حال شکل‌گیری (آخرین کندل)
+    closed_rates = rates_data[:-1] if len(rates_data) > 1 else rates_data
+    last_closed_dt = datetime.fromtimestamp(int(closed_rates[-1]["time"]), tz=dt_tz.utc)
+
+    last_db_candle = (
+        MarketCandle.objects.filter(symbol=symbol, timeframe=tf)
+        .order_by("-open_time")
+        .first()
+    )
+    last_db_time = last_db_candle.open_time if last_db_candle else None
+    if last_db_time and timezone.is_naive(last_db_time):
+        last_db_time = timezone.make_aware(last_db_time, dt_tz.utc)
+
+    candidate_times = [
+        datetime.fromtimestamp(int(r["time"]), tz=dt_tz.utc) for r in closed_rates
+    ]
     existing_times = set(
-        MarketCandle.objects.filter(symbol=symbol, timeframe=tf).values_list("open_time", flat=True)
+        MarketCandle.objects.filter(
+            symbol=symbol, timeframe=tf, open_time__in=candidate_times
+        ).values_list("open_time", flat=True)
     )
 
     candles_to_create: list[MarketCandle] = []
-    # حذف کندل در حال شکل‌گیری (آخرین کندل)
-    closed_rates = rates_data[:-1] if len(rates_data) > 1 else rates_data
-
-    for rate in closed_rates:
-        open_time = datetime.fromtimestamp(int(rate["time"]), tz=dt_tz.utc)
+    for rate, open_time in zip(closed_rates, candidate_times):
         if open_time not in existing_times:
             vol_raw = rate["tick_volume"] if "tick_volume" in rate.dtype.names else rate["volume"]
             candles_to_create.append(
@@ -80,7 +98,21 @@ def _fetch_and_save(symbol: str, tf: str, limit: int) -> bool:
 
     if candles_to_create:
         MarketCandle.objects.bulk_create(candles_to_create, ignore_conflicts=True)
-        logger.info("✅ Saved %d new candles for %s [%s].", len(candles_to_create), symbol, tf)
+        logger.info(
+            "✅ Saved %d new candles for %s [%s] (latest_closed=%s).",
+            len(candles_to_create),
+            symbol,
+            tf,
+            last_closed_dt.isoformat(),
+        )
+    else:
+        logger.info(
+            "⏳ No new closed candle for %s [%s] (mt5_last_closed=%s, db_last=%s).",
+            symbol,
+            tf,
+            last_closed_dt.isoformat(),
+            last_db_time.isoformat() if last_db_time else "None",
+        )
     return True
 
 

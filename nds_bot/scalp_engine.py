@@ -755,7 +755,43 @@ class NDSSuperScalpBot:
             )
         )
 
-    def _calc_dva_position_size(
+    def sync_runtime_state(
+        self,
+        *,
+        account_balance: float | None = None,
+        current_drawdown_pct: float | None = None,
+        max_drawdown_pct: float | None = None,
+        loss_to_recover: float | None = None,
+        recovery_horizon_trades: int | None = None,
+        point_value_per_lot: float | None = None,
+        risk_per_trade_pct: float | None = None,
+    ) -> None:
+        if account_balance is not None:
+            self.cfg.account_balance = float(account_balance)
+        if current_drawdown_pct is not None:
+            self.cfg.current_drawdown_pct = float(current_drawdown_pct)
+        if max_drawdown_pct is not None:
+            self.cfg.max_drawdown_pct = float(max_drawdown_pct)
+        if loss_to_recover is not None:
+            self.cfg.loss_to_recover = float(loss_to_recover)
+        if recovery_horizon_trades is not None:
+            self.cfg.recovery_horizon_trades = int(recovery_horizon_trades)
+        if point_value_per_lot is not None:
+            self.cfg.point_value_per_lot = float(point_value_per_lot)
+        if risk_per_trade_pct is not None:
+            self.cfg.risk_per_trade_pct = float(risk_per_trade_pct)
+
+        self.dva_engine.sync_state(
+            account_balance=account_balance,
+            current_drawdown_pct=current_drawdown_pct,
+            max_drawdown_pct=max_drawdown_pct,
+            loss_to_recover=loss_to_recover,
+            recovery_horizon_trades=recovery_horizon_trades,
+            point_value_per_lot=point_value_per_lot,
+            risk_per_trade_pct=risk_per_trade_pct,
+        )
+
+    def calc_dva_position_size(
         self,
         entry: float,
         stop_loss: float,
@@ -767,7 +803,12 @@ class NDSSuperScalpBot:
         loss_to_recover: float | None = None,
         recovery_horizon_trades: int | None = None,
     ) -> float:
-        return self.dva_engine.calculate_position_size(
+        cur_dd = self.dva_engine.cfg.current_drawdown_pct if current_drawdown_pct is None else current_drawdown_pct
+        max_dd = self.dva_engine.cfg.max_drawdown_pct if max_drawdown_pct is None else max_drawdown_pct
+        if max_dd > 0 and cur_dd >= max_dd:
+            return 0.0
+
+        lot = self.dva_engine.calculate_position_size(
             entry=entry,
             stop_loss=stop_loss,
             take_profit=take_profit,
@@ -778,6 +819,60 @@ class NDSSuperScalpBot:
             loss_to_recover=loss_to_recover,
             recovery_horizon_trades=recovery_horizon_trades,
         )
+        if lot <= 0.0 and abs(entry - stop_loss) > 0:
+            return 0.01
+        return lot
+
+    def _build_dva_metrics(
+        self,
+        entry: float,
+        stop_loss: float,
+        take_profit: float | None,
+        atr: float,
+        spread_price: float,
+        lot: float,
+    ) -> dict[str, float]:
+        stop_dist = abs(entry - stop_loss)
+        vol_ref = atr if atr > 0 else max(stop_dist, 1e-9)
+        vol_scale = float(np.clip(stop_dist / max(vol_ref, 1e-9), 0.25, 1.5))
+
+        target_proximity_scale = 1.0
+        if take_profit is not None:
+            total_move = abs(take_profit - entry)
+            if total_move > 0:
+                midpoint = entry + (take_profit - entry) * 0.5
+                if (take_profit > entry and entry >= midpoint) or (take_profit < entry and entry <= midpoint):
+                    target_proximity_scale = 0.5
+                else:
+                    dist_to_target = abs(take_profit - entry)
+                    gain_ratio = float(
+                        np.clip(1.0 - (dist_to_target / max(total_move + stop_dist, 1e-9)), 0.0, 0.85)
+                    )
+                    target_proximity_scale = max(0.25, 1.0 - gain_ratio)
+
+        risk_amount = self.dva_engine.calculate_risk_amount(
+            vol_scale=vol_scale,
+            target_proximity_scale=target_proximity_scale,
+        )
+        cb_active = 1.0 if (
+            self.cfg.max_drawdown_pct > 0 and self.cfg.current_drawdown_pct >= self.cfg.max_drawdown_pct
+        ) else 0.0
+
+        return {
+            "dva_account_balance": float(self.cfg.account_balance),
+            "dva_risk_per_trade_pct": float(self.cfg.risk_per_trade_pct),
+            "dva_point_value_per_lot": float(self.cfg.point_value_per_lot),
+            "dva_spread_price": float(max(spread_price, 0.0)),
+            "dva_vol_scale": vol_scale,
+            "dva_target_proximity_scale": target_proximity_scale,
+            "dva_risk_amount": float(risk_amount),
+            "dva_current_drawdown_pct": float(self.cfg.current_drawdown_pct),
+            "dva_max_drawdown_pct": float(self.cfg.max_drawdown_pct),
+            "dva_loss_to_recover": float(self.cfg.loss_to_recover),
+            "dva_recovery_horizon": float(self.cfg.recovery_horizon_trades),
+            "dva_circuit_breaker_active": cb_active,
+            "dva_lot_size": float(lot),
+        }
 
     def _min_required_rr(self) -> float:
         return self.cfg.min_rr_strategy if self.cfg.enforce_rr_1_to_10 else self.cfg.min_rr_math
@@ -947,7 +1042,7 @@ class NDSSuperScalpBot:
                 risk = effective_entry - stop_loss
                 reward = tp_price - effective_entry
                 rr = (reward / risk) if risk > 0 else 0.0
-                lot = self._calc_dva_position_size(
+                lot = self.calc_dva_position_size(
                     entry=effective_entry,
                     stop_loss=stop_loss,
                     take_profit=tp_price,
@@ -989,6 +1084,16 @@ class NDSSuperScalpBot:
                         "dva_lot_size": float(lot),
                     }
                     metrics.update(fractal_p_metrics)
+                    metrics.update(
+                        self._build_dva_metrics(
+                            entry=effective_entry,
+                            stop_loss=stop_loss,
+                            take_profit=tp_price,
+                            atr=atr,
+                            spread_price=spread_price,
+                            lot=lot,
+                        )
+                    )
                     chart_annotations={
                             "node_1": {"timestamp": n1.timestamp.isoformat(), "price": float(n1.price), "label": "Node 1"},
                             "node_2": {"timestamp": n2.timestamp.isoformat(), "price": float(n2.price), "label": "Node 2"},
@@ -1149,7 +1254,7 @@ class NDSSuperScalpBot:
                 risk = effective_sl - entry_price
                 reward = entry_price - tp_price
                 rr = (reward / risk) if risk > 0 else 0.0
-                lot = self._calc_dva_position_size(
+                lot = self.calc_dva_position_size(
                     entry=entry_price,
                     stop_loss=effective_sl,
                     take_profit=tp_price,
@@ -1192,6 +1297,16 @@ class NDSSuperScalpBot:
                         "dva_lot_size": float(lot),
                     }
                     metrics.update(fractal_p_metrics)
+                    metrics.update(
+                        self._build_dva_metrics(
+                            entry=entry_price,
+                            stop_loss=effective_sl,
+                            take_profit=tp_price,
+                            atr=atr,
+                            spread_price=eff_spread,
+                            lot=lot,
+                        )
+                    )
                     chart_annotations={
                             "node_1": {"timestamp": n1.timestamp.isoformat(), "price": float(n1.price), "label": "Node 1"},
                             "node_2": {"timestamp": n2.timestamp.isoformat(), "price": float(n2.price), "label": "Node 2"},

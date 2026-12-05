@@ -21,6 +21,7 @@ from nds_bot.scalp_engine import (
     NDSSuperScalpBot,
     ScalpSignal,
 )
+from nds_bot.virtual_trade_service import dispatch_signal_to_virtual_thread
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +116,26 @@ def _persist_and_notify_signal(
             features_snapshot=snapshot,
             notification_status="pending",
         )
+        try:
+            vt = dispatch_signal_to_virtual_thread(
+                sig=sig,
+                decision_log=log_entry,
+                poll_seconds=2.0,
+            )
+            logger.info(
+                "🧵 Virtual trade #%s started in thread pool for %s [%s] %s",
+                vt.id,
+                symbol,
+                ltf,
+                action,
+            )
+        except Exception as vt_exc:
+            logger.exception(
+                "⚠️ Failed dispatching signal to virtual trade engine for %s [%s]: %s",
+                symbol,
+                ltf,
+                vt_exc,
+            )
         enqueue_signal_for_notification(log_entry.id)
         if bot.sinks:
             try:
