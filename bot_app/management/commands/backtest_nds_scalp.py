@@ -1,5 +1,12 @@
-from __future__ import annotations
+"""
+Django Management Command: Fast NDS Super-Scalp Backtester with Interactive Lightweight Charts (Heikin Ashi 1Min & 30Min)
+----------------------------------------------------------------------------------------------------------------------
+Usage:
+    python manage.py backtest_nds_scalp --symbol XAUUSD --bars 5000 --train-nn
 
+Save path:
+    bot_app/management/commands/backtest_nds_scalp.py
+"""
 import json
 import math
 import os
@@ -7,7 +14,7 @@ import sys
 import time
 import webbrowser
 from bisect import bisect_right
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -23,8 +30,8 @@ except ImportError:
 from nds_bot.scalp_engine import (
     Candle,
     Direction,
-    NDSConfig,
     NDSSuperScalpBot,
+    NDSConfig,
     ScalpSignal,
 )
 
@@ -47,7 +54,6 @@ class BacktestTrade:
     math_metrics: dict[str, float]
     notes: list[str]
     setup_explanation_fa: str
-    chart_annotations: dict[str, Any] = field(default_factory=dict)
     exit_time: Optional[int] = None
     exit_time_str: str = ""
     exit_price: Optional[float] = None
@@ -57,31 +63,17 @@ class BacktestTrade:
     duration_bars: int = 0
 
 
-def _ts_to_epoch_sec(ts: Any) -> int:
-    if isinstance(ts, (int, float)):
-        return int(ts)
-    if isinstance(ts, datetime):
-        if ts.tzinfo is None:
-            return int(ts.replace(tzinfo=timezone.utc).timestamp())
-        return int(ts.timestamp())
-    return 0
-
-
 def build_setup_explanation_fa(sig: ScalpSignal) -> str:
     side_fa = "لانگ (خرید)" if sig.direction == Direction.LONG else "شورت (فروش)"
-    flag_txt = "تأیید شده (حجم پایین)" if sig.confirmations.get("flag_f") else "تأیید نشده"
-    seq_txt = "تأیید شده" if sig.confirmations.get("sequencing_123") else "تأیید نشده"
+    flag_txt = "تأیید شده (حجم پایین)" if sig.confirmations.get("flag_f") else "بدون تأیید حجمی"
     sym_txt = "در محدوده تقارن" if sig.confirmations.get("symmetry") else "خارج از تقارن"
-    hook_txt = "تراز ۸۶.۴٪ فعال" if sig.confirmations.get("hook_864") else "خارج از محدوده ۸۶.۴٪"
-    hhrr_txt = "تأیید شده" if sig.confirmations.get("hhrr_hook_context") else "تأیید نشده"
-    disp_txt = "تأیید شده (>=1.5 ATR)" if sig.confirmations.get("micro_123_displacement_1_5_atr") else "ناکافی"
     nn_txt = "هم‌راستا" if sig.confirmations.get("hybrid_nn_alignment") else "ناهم‌راستا"
-    hook_type_txt = sig.hook_type.value if sig.hook_type else "نامشخص"
+    p_txt = "هم‌راستا" if sig.confirmations.get("hhrr_p_trend") else "غیرهم‌راستا"
+    seq_txt = "هم‌راستا" if sig.confirmations.get("n1_n6_s1_s6_seq") else "خنثی/غیرهم‌راستا"
+    hook_txt = sig.hook_type.value if sig.hook_type else "نامشخص"
     return (
-        f"سوپر-اسکلپ 1Min {side_fa} | نوع هوک: {hook_type_txt} | "
-        f"1) Flag F: {flag_txt} | 2) Seq 1-2-3: {seq_txt} | 3) Symmetry: {sym_txt} | "
-        f"4) Hook 86.4%: {hook_txt} | 5) HHRR: {hhrr_txt} | "
-        f"جابه‌جایی ریاضی: {disp_txt} | مدل ترکیبی LS+NN: {nn_txt}"
+        f"ستاپ {side_fa} | هوک: {hook_txt} | سکانس 1-2-3: تأیید | پرچم F: {flag_txt} | "
+        f"تقارن: {sym_txt} | مدل دو هوک P(t): {p_txt} | دنباله N1-N6/S1-S6: {seq_txt} | LS+NN: {nn_txt}"
     )
 
 
@@ -92,7 +84,7 @@ def compute_heikin_ashi_series(candles: list[Candle]) -> list[dict[str, Any]]:
     prev_ha_close: Optional[float] = None
 
     for c in candles:
-        t_sec = _ts_to_epoch_sec(c.timestamp)
+        t_sec = int(c.timestamp.timestamp())
         ha_close = (c.open + c.high + c.low + c.close) / 4.0
         if prev_ha_open is None or prev_ha_close is None:
             ha_open = (c.open + c.close) / 2.0
@@ -127,17 +119,14 @@ def compute_backtest_metrics(trades: list[BacktestTrade], initial_balance: float
 
     gross_profit_r = sum(max(t.pnl_r, 0.0) for t in wins)
     gross_loss_r = abs(sum(min(t.pnl_r, 0.0) for t in losses))
-    profit_factor = (
-        (gross_profit_r / gross_loss_r)
-        if gross_loss_r > 0
-        else (float("inf") if gross_profit_r > 0 else 0.0)
-    )
+    profit_factor = (gross_profit_r / gross_loss_r) if gross_loss_r > 0 else (float("inf") if gross_profit_r > 0 else 0.0)
 
     net_r = sum(t.pnl_r for t in closed)
     expectancy_r = (net_r / total_closed) if total_closed > 0 else 0.0
     avg_win_r = (gross_profit_r / len(wins)) if wins else 0.0
     avg_loss_r = (gross_loss_r / len(losses)) if losses else 0.0
 
+    # محاسبه Max Drawdown بر اساس 1% ریسک ثابت در هر معامله (1R = 1% بالانس اولیه)
     risk_unit = initial_balance * 0.01
     equity = initial_balance
     peak = initial_balance
@@ -204,7 +193,7 @@ def generate_interactive_html_report(
         "trades": [asdict(t) for t in trades],
         "metrics": metrics,
     }
-    json_blob = json.dumps(payload, ensure_ascii=False, default=str)
+    json_blob = json.dumps(payload, ensure_ascii=False)
 
     html = f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl">
@@ -281,7 +270,6 @@ def generate_interactive_html_report(
     font-family: monospace;
   }}
   .badge-win {{ background: rgba(16,185,129,0.2); color: #34d399; border: 1px solid #10b981; }}
-  .badge-be {{ background: rgba(56,189,248,0.2); color: #7dd3fc; border: 1px solid #38bdf8; }}
   .badge-loss {{ background: rgba(244,63,94,0.2); color: #fb7185; border: 1px solid #f43f5e; }}
   .badge-open {{ background: rgba(251,191,36,0.2); color: #fbbf24; border: 1px solid #f59e0b; }}
   .detail-box {{
@@ -322,26 +310,6 @@ def generate_interactive_html_report(
     font-family: monospace;
     font-size: 11px;
   }}
-  .overlay-layer {{
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    overflow: hidden;
-    z-index: 10;
-  }}
-  .node-tag {{
-    position: absolute;
-    transform: translate(-50%, -50%);
-    background: rgba(11, 18, 34, 0.92);
-    border: 1px solid #38bdf8;
-    color: #e2e8f0;
-    font-family: monospace;
-    font-size: 10px;
-    font-weight: bold;
-    padding: 1px 5px;
-    border-radius: 4px;
-    white-space: nowrap;
-  }}
 </style>
 </head>
 <body>
@@ -375,7 +343,7 @@ def generate_interactive_html_report(
   </div>
   <div class="chart-panel">
     <div class="chart-title">
-      <span>🕯️ چارت هیکن آشی تایم‌فریم 30 دقیقه (کانتکست مرجع)</span>
+      <span>🕯️ چارت هیکن آشی تایم‌فریم 30 دقیقه (کانتکست روند)</span>
       <span id="chart30mInfo" style="font-family:monospace;">30Min Heikin Ashi</span>
     </div>
     <div id="chart30m"></div>
@@ -412,7 +380,6 @@ function renderMetrics() {{
 
 function createChartInstance(containerId) {{
   const el = document.getElementById(containerId);
-  el.style.position = "relative";
   const chart = LightweightCharts.createChart(el, {{
     layout: {{
       background: {{ color: "#0b1222" }},
@@ -439,10 +406,7 @@ function createChartInstance(containerId) {{
     wickUpColor: "#10b981",
     wickDownColor: "#ef4444",
   }});
-  const overlay = document.createElement("div");
-  overlay.className = "overlay-layer";
-  el.appendChild(overlay);
-  return {{ chart, candleSeries, el, overlay }};
+  return {{ chart, candleSeries, el }};
 }}
 
 const c1 = createChartInstance("chart1m");
@@ -499,16 +463,14 @@ function buildTradeMarkers(t) {{
       text: `#${{t.trade_id}} ${{t.direction}} @ ${{t.entry_price.toFixed(5)}}`,
     }}
   ];
-  if (t.exit_time && (t.status === "TP_HIT" || t.status === "SL_HIT" || t.status === "BE_HIT")) {{
-    const isWin = t.status === "TP_HIT" || (t.status === "BE_HIT" && t.pnl_r > 0);
-    const isBe = t.status === "BE_HIT";
-    const rPrefix = t.pnl_r > 0 ? `+${{t.pnl_r}}R` : `${{t.pnl_r}}R`;
+  if (t.exit_time && (t.status === "TP_HIT" || t.status === "SL_HIT")) {{
+    const isWin = t.status === "TP_HIT";
     markers.push({{
       time: t.exit_time,
       position: isWin ? "aboveBar" : "belowBar",
-      color: isBe ? "#38bdf8" : (isWin ? "#10b981" : "#f43f5e"),
+      color: isWin ? "#10b981" : "#f43f5e",
       shape: "circle",
-      text: isBe ? `🔒 BE (${{rPrefix}})` : (isWin ? `✅ TP (${{rPrefix}})` : `❌ SL (${{rPrefix}})`),
+      text: isWin ? `✅ TP (+${{t.pnl_r}}R)` : `❌ SL (${{t.pnl_r}}R)`,
     }});
   }}
   return markers;
@@ -526,8 +488,6 @@ function renderTrade(idx) {{
   if (!trades.length) {{
     counter.innerText = "سیگنال 0 از 0";
     box.innerHTML = "هیچ سیگنالی در این بازه زمانی صادر نشد.";
-    c1.overlay.innerHTML = "";
-    c30.overlay.innerHTML = "";
     return;
   }}
 
@@ -539,9 +499,6 @@ function renderTrade(idx) {{
   if (t.status === "TP_HIT") {{
     badge.className = "badge badge-win";
     badge.innerText = `✅ تارگت شد (+${{t.pnl_r}}R)`;
-  }} else if (t.status === "BE_HIT") {{
-    badge.className = "badge badge-be";
-    badge.innerText = `🔒 سر‌به‌سر (${{t.pnl_r}}R)`;
   }} else if (t.status === "SL_HIT") {{
     badge.className = "badge badge-loss";
     badge.innerText = `❌ استاپ شد (${{t.pnl_r}}R)`;
@@ -549,16 +506,6 @@ function renderTrade(idx) {{
     badge.className = "badge badge-open";
     badge.innerText = "⏳ باز مانده تا انتهای دیتا";
   }}
-
-  const mm = t.math_metrics || {{}};
-  const hurstVal = mm.hurst_h;
-  const hurstStr = hurstVal !== undefined && hurstVal !== null && !Number.isNaN(Number(hurstVal))
-    ? Number(hurstVal).toFixed(3)
-    : "-";
-  const symDevVal = mm.symmetry_deviation_st ?? mm.symmetry_error;
-  const symDevStr = symDevVal !== undefined && symDevVal !== null && !Number.isNaN(Number(symDevVal))
-    ? `${{(Number(symDevVal) * 100).toFixed(2)}}%`
-    : "-";
 
   const confKeys = Object.entries(t.confirmations || {{}})
     .filter(([_, v]) => Boolean(v))
@@ -575,8 +522,6 @@ function renderTrade(idx) {{
       <span><b>استاپ (SL):</b> <span style="color:#fb7185">${{t.stop_loss.toFixed(5)}}</span></span>
       <span><b>تارگت (TP):</b> <span style="color:#34d399">${{t.take_profit.toFixed(5)}}</span></span>
       <span><b>R:R:</b> 1:${{t.risk_reward.toFixed(2)}}</span>
-      <span><b>Hurst:</b> ${{hurstStr}}</span>
-      <span><b>خطای تقارن:</b> ${{symDevStr}}</span>
       <span><b>زمان خروج:</b> ${{t.exit_time_str || "-"}} (${{t.duration_bars}} کندل)</span>
     </div>
     <div style="color:#38bdf8; font-weight:bold; margin-bottom:4px;">📌 ${{t.setup_explanation_fa}}</div>
@@ -588,8 +533,10 @@ function renderTrade(idx) {{
   addTradePriceLines(c1.candleSeries, activePriceLines1m, t);
   addTradePriceLines(c30.candleSeries, activePriceLines30m, t);
 
-  c1.candleSeries.setMarkers(buildTradeMarkers(t));
-  c30.candleSeries.setMarkers([
+  const markers1m = buildTradeMarkers(t);
+  c1.candleSeries.setMarkers(markers1m);
+
+  const markers30m = [
     {{
       time: floorTo30Min(t.entry_time),
       position: t.direction === "LONG" ? "belowBar" : "aboveBar",
@@ -597,8 +544,10 @@ function renderTrade(idx) {{
       shape: t.direction === "LONG" ? "arrowUp" : "arrowDown",
       text: `#${{t.trade_id}} ${{t.direction}}`,
     }}
-  ]);
+  ];
+  c30.candleSeries.setMarkers(markers30m);
 
+  // زوم هوشمند روی محدوده معامله در 1 دقیقه و 30 دقیقه
   const endTs = t.exit_time || (t.entry_time + 1800);
   c1.chart.timeScale().setVisibleRange({{
     from: t.entry_time - 45 * 60,
@@ -608,126 +557,12 @@ function renderTrade(idx) {{
     from: floorTo30Min(t.entry_time) - 24 * 1800,
     to: floorTo30Min(endTs) + 12 * 1800,
   }});
-
-  const drawAnnotations = (panel, dataSeries, is30m) => {{
-    panel.overlay.innerHTML = "";
-    const ts = panel.chart.timeScale();
-    const ann = t.chart_annotations || {{}};
-    const items = [];
-    const COLOR_30M_ANALYSIS = "#38bdf8";
-    const COLOR_1M_123FLAG = "#f59e0b";
-
-    const parseTs = (rawT) => {{
-      if (typeof rawT === "number" && Number.isFinite(rawT)) return rawT;
-      if (typeof rawT === "string" && rawT.trim()) {{
-        const normalized = rawT.trim().replace(" ", "T");
-        const withTz = /(?:Z|[+-][0-9]{{2}}:[0-9]{{2}})$/i.test(normalized) ? normalized : `${{normalized}}Z`;
-        const parsed = Date.parse(withTz);
-        if (!Number.isNaN(parsed)) return Math.floor(parsed / 1000);
-      }}
-      return t.entry_time;
-    }};
-
-    if (is30m) {{
-      const htfNodes = Array.isArray(ann.htf_30m_nodes) ? ann.htf_30m_nodes : [];
-      htfNodes.forEach((nd, i) => {{
-        const p = Number(nd.price ?? nd.y);
-        const tSec = floorTo30Min(parseTs(nd.time ?? nd.timestamp));
-        if (Number.isFinite(p) && Number.isFinite(tSec)) {{
-          items.push({{ label: nd.label || `30m N${{i + 1}}`, price: p, time: tSec, color: COLOR_30M_ANALYSIS }});
-        }}
-      }});
-    }} else {{
-      const nodes123 = Array.isArray(ann.nodes_123) ? ann.nodes_123 : [];
-      nodes123.forEach((nd, i) => {{
-        if (nd && typeof nd === "object") {{
-          const p = Number(nd.price ?? nd.y);
-          const tSec = parseTs(nd.time ?? nd.timestamp);
-          if (Number.isFinite(p) && Number.isFinite(tSec)) {{
-            items.push({{ label: `1m ${{nd.label || `N${{i + 1}}`}}`, price: p, time: tSec, color: COLOR_1M_123FLAG }});
-          }}
-        }}
-      }});
-
-      ["node_1", "node_2", "node_3"].forEach((key, i) => {{
-        const nd = ann[key];
-        if (nd && typeof nd === "object") {{
-          const p = Number(nd.price ?? nd.y);
-          const tSec = parseTs(nd.time ?? nd.timestamp);
-          if (Number.isFinite(p) && Number.isFinite(tSec)) {{
-            items.push({{ label: `1m ${{nd.label || `N${{i + 1}}`}}`, price: p, time: tSec, color: COLOR_1M_123FLAG }});
-          }}
-        }}
-      }});
-
-      const macroHook = ann.macro_hook;
-      if (macroHook && typeof macroHook === "object") {{
-        const mEnd = macroHook.end || macroHook.start || {{}};
-        const p = Number(mEnd.price ?? macroHook.price);
-        const tSec = parseTs(mEnd.timestamp ?? macroHook.timestamp);
-        if (Number.isFinite(p) && Number.isFinite(tSec)) {{
-          items.push({{ label: macroHook.label || "H1", price: p, time: tSec, color: "#a78bfa" }});
-        }}
-      }}
-
-      const hook2 = ann.hook_2;
-      if (hook2 && typeof hook2 === "object") {{
-        const h2End = hook2.end || hook2.start || {{}};
-        const p = Number(h2End.price ?? hook2.price);
-        const tSec = parseTs(h2End.timestamp ?? hook2.timestamp);
-        if (Number.isFinite(p) && Number.isFinite(tSec)) {{
-          items.push({{ label: hook2.label || "H2", price: p, time: tSec, color: "#38bdf8" }});
-        }}
-      }}
-
-      const flagInfo = ann.flag || {{}};
-      if (flagInfo && typeof flagInfo === "object" && (flagInfo.price !== undefined || flagInfo.detected)) {{
-        const p = Number(flagInfo.price ?? t.entry_price);
-        const tSec = parseTs(flagInfo.time ?? flagInfo.timestamp);
-        if (Number.isFinite(p) && Number.isFinite(tSec)) {{
-          items.push({{ label: flagInfo.label || "Flag (F)", price: p, time: tSec, color: COLOR_1M_123FLAG }});
-        }}
-      }}
-
-      if (ann.level_864 !== undefined && ann.level_864 !== null) {{
-        const p = Number(ann.level_864);
-        if (Number.isFinite(p)) {{
-          items.push({{ label: "86.4%", price: p, time: t.entry_time, color: "#a78bfa" }});
-        }}
-      }}
-    }}
-
-    items.forEach((it) => {{
-      const x = ts.timeToCoordinate(it.time);
-      const y = dataSeries.priceToCoordinate(it.price);
-      if (x !== null && y !== null) {{
-        const tag = document.createElement("div");
-        tag.className = "node-tag";
-        tag.style.borderColor = it.color;
-        tag.style.color = it.color;
-        tag.style.left = `${{x}}px`;
-        tag.style.top = `${{y}}px`;
-        tag.innerText = it.label;
-        panel.overlay.appendChild(tag);
-      }}
-    }});
-  }};
-
-  const refreshOverlays = () => {{
-    drawAnnotations(c1, c1.candleSeries, false);
-    drawAnnotations(c30, c30.candleSeries, true);
-  }};
-  requestAnimationFrame(refreshOverlays);
-  c1.chart.timeScale().subscribeVisibleTimeRangeChange(refreshOverlays);
-  c30.chart.timeScale().subscribeVisibleTimeRangeChange(refreshOverlays);
 }}
 
 document.getElementById("btnNext").addEventListener("click", () => renderTrade(currentIndex + 1));
 document.getElementById("btnPrev").addEventListener("click", () => renderTrade(currentIndex - 1));
 document.getElementById("btnAllMarkers").addEventListener("click", () => {{
   clearPriceLines();
-  c1.overlay.innerHTML = "";
-  c30.overlay.innerHTML = "";
   const allMarkers = [];
   trades.forEach(t => allMarkers.push(...buildTradeMarkers(t)));
   allMarkers.sort((a, b) => a.time - b.time);
@@ -768,7 +603,7 @@ class Command(BaseCommand):
         parser.add_argument("--cooldown", type=int, default=3, help="حداقل فاصله کندلی بین دو سیگنال متوالی")
         parser.add_argument("--allow-overlapping", action="store_true", help="اجازه باز شدن معامله جدید قبل از بسته شدن معامله قبلی")
         parser.add_argument("--train-nn", action="store_true", help="ذخیره وزن‌های آموزش‌دیده شبکه عصبی (.npz) در انتهای بکتست")
-        parser.add_argument("--model-path", type=str, default="", help="مسیر فایل وزن‌های شبکه عصبی")
+        parser.add_argument("--model-path", type=str, default="models/nds_hybrid_nn_XAUUSD_l_state.npz", help="مسیر فایل وزن‌های شبکه عصبی")
         parser.add_argument("--output", type=str, default="backtest_reports/nds_scalp_report.html", help="مسیر فایل خروجی HTML")
         parser.add_argument("--no-browser", action="store_true", help="عدم باز کردن خودکار مرورگر پس از پایان بکتست")
 
@@ -790,6 +625,7 @@ class Command(BaseCommand):
             if rates_1m is None or len(rates_1m) == 0:
                 raise CommandError(f"دیتای 1 دقیقه‌ای برای {symbol} از متاتریدر دریافت نشد.")
 
+            # تعداد کندل 30 دقیقه‌ای متناسب با بازه 1 دقیقه + حاشیه تاریخچه قبلی
             bars_30m = max(int(bars_1m / 30) + 250, 300)
             rates_30m = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_M30, 0, bars_30m)
             if rates_30m is None or len(rates_30m) == 0:
@@ -842,17 +678,14 @@ class Command(BaseCommand):
 
         bar_len = 30
         filled = min(bar_len, int(bar_len * pct / 100.0))
-        bar = (
-            "━" * filled
-            + ("╸" if filled < bar_len else "")
-            + "─" * max(0, bar_len - filled - (1 if filled < bar_len else 0))
-        )
+        bar = "━" * filled + ("╸" if filled < bar_len else "") + "─" * max(0, bar_len - filled - (1 if filled < bar_len else 0))
 
         line = (
             f"Backtest  [{bar}] {pct:6.2f}%  "
             f"({current}/{total})  Signals: {signals_count}  "
             f"{speed:,.0f} bar/s  ETA: {eta:4.1f}s"
         )
+        # پاک کردن کامل خط فعلی در ترمینال‌های ANSI و بازگشت به ابتدای خط
         sys.stdout.write(f"\x1b[2K\r{line}")
         sys.stdout.flush()
         return now
@@ -865,16 +698,12 @@ class Command(BaseCommand):
         cooldown: int = max(options["cooldown"], 1)
         allow_overlapping: bool = options["allow_overlapping"]
         train_nn: bool = options["train_nn"]
-        model_path: str = options["model_path"] or f"models/nds_hybrid_nn_{symbol}_state.npz"
+        model_path: str = options["model_path"]
         output_path: str = options["output"]
         no_browser: bool = options["no_browser"]
         analyzed_calls = 0
-        skipped_open_pos = 0
-        skipped_cooldown = 0
 
-        self.stdout.write(
-            self.style.NOTICE(f"📥 دریافت {bars_1m} کندل 1 دقیقه و کندل‌های 30 دقیقه برای {symbol} از متاتریدر...")
-        )
+        self.stdout.write(self.style.NOTICE(f"📥 دریافت {bars_1m} کندل 1 دقیقه و کندل‌های 30 دقیقه برای {symbol} از متاتریدر..."))
         candles_1m, candles_30m = self._fetch_mt5_candles(symbol, bars_1m)
         total_1m = len(candles_1m)
         self.stdout.write(
@@ -884,31 +713,30 @@ class Command(BaseCommand):
         if total_1m <= window + 5:
             raise CommandError(f"تعداد کندل دریافتی ({total_1m}) باید بیشتر از window ({window}) باشد.")
 
-        cfg = NDSConfig(
-            scalp_timeframe="1Min",
-            require_all_five_confirmations=True,
-            min_rr_math=3.0,
-        )
-        bot = NDSSuperScalpBot(cfg=cfg, sinks=[])
+        bot = NDSSuperScalpBot(cfg=NDSConfig(scalp_timeframe="1Min"), sinks=[])
         if os.path.exists(model_path):
             if bot.hybrid_nn.load_state(model_path):
                 self.stdout.write(f"🧠 وزن‌های قبلی شبکه عصبی از {model_path} بارگذاری شد.")
 
-        ts_30m = [_ts_to_epoch_sec(c.timestamp) for c in candles_30m]
+        ts_30m = [c.timestamp.timestamp() for c in candles_30m]
 
         trades: list[BacktestTrade] = []
-        open_positions: list[tuple[int, BacktestTrade]] = []
+        open_positions: list[tuple[int, BacktestTrade]] = []  # (entry_bar_idx, trade)
         last_signal_bar = -cooldown - 1
 
         sim_total = total_1m - window
         start_time = time.perf_counter()
-        last_render_time = 0.0
+        update_interval = max(sim_total // 100, 10)
 
         for idx in range(window, total_1m):
             c_now = candles_1m[idx]
-            now_ts = _ts_to_epoch_sec(c_now.timestamp)
+            now_ts = int(c_now.timestamp.timestamp())
 
+            # ۱) بررسی برخورد کندل فعلی به SL یا TP معاملات باز (بدون Look-Ahead Bias)
             still_open: list[tuple[int, BacktestTrade]] = []
+            sim_total = total_1m - window
+            start_time = time.perf_counter()
+            last_render_time = 0.0
             for entry_idx, tr in open_positions:
                 if idx <= entry_idx:
                     still_open.append((entry_idx, tr))
@@ -922,14 +750,13 @@ class Command(BaseCommand):
                 hit_sl = (c_now.low <= tr.stop_loss) if is_long else (c_now.high >= tr.stop_loss)
                 hit_tp = (c_now.high >= tr.take_profit) if is_long else (c_now.low <= tr.take_profit)
 
+                # در صورت برخورد هم‌زمان در یک کندل، اولویت محافظه‌کارانه با SL است
                 if hit_sl:
                     tr.status = "SL_HIT"
                     tr.exit_time = now_ts
                     tr.exit_time_str = c_now.timestamp.strftime("%Y-%m-%d %H:%M")
                     tr.exit_price = tr.stop_loss
-                    tr.pnl_points = round(
-                        (tr.stop_loss - tr.entry_price) if is_long else (tr.entry_price - tr.stop_loss), 6
-                    )
+                    tr.pnl_points = round((tr.stop_loss - tr.entry_price) if is_long else (tr.entry_price - tr.stop_loss), 6)
                     tr.pnl_r = -1.0
                     tr.duration_bars = idx - entry_idx
                 elif hit_tp:
@@ -937,9 +764,7 @@ class Command(BaseCommand):
                     tr.exit_time = now_ts
                     tr.exit_time_str = c_now.timestamp.strftime("%Y-%m-%d %H:%M")
                     tr.exit_price = tr.take_profit
-                    tr.pnl_points = round(
-                        (tr.take_profit - tr.entry_price) if is_long else (tr.entry_price - tr.take_profit), 6
-                    )
+                    tr.pnl_points = round((tr.take_profit - tr.entry_price) if is_long else (tr.entry_price - tr.take_profit), 6)
                     tr.pnl_r = round(abs(tr.take_profit - tr.entry_price) / risk_dist, 2)
                     tr.duration_bars = idx - entry_idx
                 else:
@@ -947,6 +772,7 @@ class Command(BaseCommand):
 
             open_positions = still_open
 
+            # ۲) اجرای تحلیل ربات روی پنجره کندل‌های تا لحظه idx (بدون ارسال تلگرام یا ذخیره دیتابیس)
             processed = idx - window + 1
             is_last = idx == total_1m - 1
             last_render_time = self._print_progress(
@@ -962,18 +788,16 @@ class Command(BaseCommand):
                 continue
 
             if not allow_overlapping and open_positions:
-                skipped_open_pos += 1
                 continue
 
             if (idx - last_signal_bar) < cooldown:
-                skipped_cooldown += 1
                 continue
 
             ltf_slice = candles_1m[idx - window + 1 : idx + 1]
-            htf_end = bisect_right(ts_30m, now_ts)
+            htf_end = bisect_right(ts_30m, c_now.timestamp.timestamp())
             htf_slice = candles_30m[max(0, htf_end - 120) : htf_end] if htf_end > 0 else None
 
-            sigs = bot.analyze_timeframe(
+            sigs: list[ScalpSignal] = bot.analyze_timeframe(
                 symbol=symbol,
                 timeframe="1Min",
                 ltf_candles=ltf_slice,
@@ -981,32 +805,31 @@ class Command(BaseCommand):
             )
             analyzed_calls += 1
             if sigs:
-                for sig in sigs:
-                    if sig is not None:
-                        trade_obj = BacktestTrade(
-                            trade_id=len(trades) + 1,
-                            symbol=symbol,
-                            direction=sig.direction.value,
-                            entry_time=now_ts,
-                            entry_time_str=c_now.timestamp.strftime("%Y-%m-%d %H:%M"),
-                            entry_price=float(sig.entry_price),
-                            stop_loss=float(sig.stop_loss),
-                            take_profit=float(sig.take_profit_z),
-                            lot_size=float(sig.lot_size),
-                            risk_reward=float(sig.risk_reward),
-                            hook_type=sig.hook_type.value if sig.hook_type else "UNKNOWN",
-                            cycle_polarity=sig.cycle_polarity.value if sig.cycle_polarity else "UNKNOWN",
-                            confirmations=dict(sig.confirmations),
-                            math_metrics=dict(sig.math_metrics),
-                            notes=list(sig.notes),
-                            setup_explanation_fa=build_setup_explanation_fa(sig),
-                            chart_annotations=dict(sig.chart_annotations) if isinstance(sig.chart_annotations, dict) else {},
-                        )
-                        trades.append(trade_obj)
-                        open_positions.append((idx, trade_obj))
-                        last_signal_bar = idx
+              for sig in sigs:
+                if sig is not None:
+                    trade_obj = BacktestTrade(
+                        trade_id=len(trades) + 1,
+                        symbol=symbol,
+                        direction=sig.direction.value,
+                        entry_time=now_ts,
+                        entry_time_str=c_now.timestamp.strftime("%Y-%m-%d %H:%M"),
+                        entry_price=float(sig.entry_price),
+                        stop_loss=float(sig.stop_loss),
+                        take_profit=float(sig.take_profit_z),
+                        lot_size=float(sig.lot_size),
+                        risk_reward=float(sig.risk_reward),
+                        hook_type=sig.hook_type.value if sig.hook_type else "UNKNOWN",
+                        cycle_polarity=sig.cycle_polarity.value if sig.cycle_polarity else "UNKNOWN",
+                        confirmations=dict(sig.confirmations),
+                        math_metrics=dict(sig.math_metrics),
+                        notes=list(sig.notes),
+                        setup_explanation_fa=build_setup_explanation_fa(sig),
+                    )
+                    trades.append(trade_obj)
+                    open_positions.append((idx, trade_obj))
+                    last_signal_bar = idx
 
-        sys.stdout.write("\n")
+        sys.stdout.write("")
         elapsed_total = time.perf_counter() - start_time
 
         if train_nn:
@@ -1015,10 +838,8 @@ class Command(BaseCommand):
 
         metrics = compute_backtest_metrics(trades)
 
-        self.stdout.write("=" * 64)
-        self.stdout.write(
-            self.style.SUCCESS(f"📊 نتایج نهایی بکتست NDS Super-Scalp ({symbol}) — زمان اجرا: {elapsed_total:.2f}s")
-        )
+        self.stdout.write("" + "=" * 64)
+        self.stdout.write(self.style.SUCCESS(f"📊 نتایج نهایی بکتست NDS Super-Scalp ({symbol}) — زمان اجرا: {elapsed_total:.2f}s"))
         self.stdout.write("=" * 64)
         self.stdout.write(f"• کل سیگنال‌های صادرشده:     {metrics['total_signals']}")
         self.stdout.write(f"• معاملات بسته‌شده:         {metrics['closed_trades']} (باز مانده: {metrics['open_trades']})")
@@ -1031,10 +852,9 @@ class Command(BaseCommand):
         self.stdout.write(f"• میانگین سود / ضرر:        +{metrics['avg_win_r']}R / -{metrics['avg_loss_r']}R")
         self.stdout.write(f"• بیشترین دراودان (Max DD):  {metrics['max_drawdown_pct']}% (${metrics['max_drawdown_usd']})")
         self.stdout.write(f"• حداکثر برد/باخت متوالی:    {metrics['max_consec_wins']} / {metrics['max_consec_losses']}")
-        self.stdout.write(f"• تعداد اجرای analyze_tf:    {analyzed_calls}")
-        self.stdout.write(f"• ردشده به دلیل پوزیشن باز:  {skipped_open_pos}")
-        self.stdout.write(f"• ردشده به دلیل cooldown:     {skipped_cooldown}")
-        self.stdout.write("=" * 64)
+        self.stdout.write("=" * 64 + "")
+        self.stdout.write(f"• تعداد دفعات اجرای analyze_timeframe: {analyzed_calls}")
+        self.stdout.write("=" * 64 + "")
 
         self.stdout.write("🎨 در حال ساخت چارت‌های Heikin Ashi (1Min و 30Min) با Lightweight Charts...")
         ha_1m = compute_heikin_ashi_series(candles_1m)

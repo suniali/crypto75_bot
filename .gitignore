@@ -8,6 +8,8 @@ __pycache__/
 # Database
 *.sqlite3
 *.sqlite3-journal
+*.sqlite3-shm
+*.sqlite3-wal
 *.db
 *.pkl
 *.age
@@ -55,3 +57,4 @@ htmlcov/
 # AI Models
 models/
 backtest_reports/
+signals/
