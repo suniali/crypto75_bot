@@ -624,14 +624,8 @@ def extract_nodes_and_open_cycles(candles: list[Candle]) -> tuple[list[Node], li
                     )
                 )
 
-    has_123_high_completed = (
-        len(highs) >= 3
-        and highs[-1].price > highs[-2].price > highs[-3].price
-    )
-    has_123_low_completed = (
-        len(lows) >= 3
-        and lows[-1].price < lows[-2].price < lows[-3].price
-    )
+    has_123_high_completed = is_strict_consecutive_123_nodes(highs, Direction.SHORT)
+    has_123_low_completed = is_strict_consecutive_123_nodes(lows, Direction.LONG)
 
     open_cycles: list[OpenCycleMarker] = []
 
@@ -673,6 +667,24 @@ def extract_nodes_and_open_cycles(candles: list[Candle]) -> tuple[list[Node], li
                 )
 
     return highs, lows, open_cycles
+
+
+def is_strict_consecutive_123_nodes(nodes: list[Node], direction: Direction) -> bool:
+    """
+    بررسی ترتیب متوالی و بدون پرش ۳ گره آخر صرفاً در یک سمت:
+    - در LONG: ۳ کف متوالی (lows[-3], lows[-2], lows[-1]) با اندیس‌های پشت‌سرهم و قیمت‌های نزولی پیوسته (n3 < n2 < n1)
+    - در SHORT: ۳ سقف متوالی (highs[-3], highs[-2], highs[-1]) با اندیس‌های پشت‌سرهم و قیمت‌های صعودی پیوسته (n3 > n2 > n1)
+    """
+    if len(nodes) < 3:
+        return False
+    n1, n2, n3 = nodes[-3], nodes[-2], nodes[-1]
+    consecutive_indices = (n2.index == n1.index + 1) and (n3.index == n2.index + 1)
+    chronological_order = n1.x_coord < n2.x_coord < n3.x_coord
+    if not (consecutive_indices and chronological_order):
+        return False
+    if direction == Direction.LONG:
+        return (n1.kind == "LOW" and n2.kind == "LOW" and n3.kind == "LOW") and (n3.price < n2.price < n1.price)
+    return (n1.kind == "HIGH" and n2.kind == "HIGH" and n3.kind == "HIGH") and (n3.price > n2.price > n1.price)
 
 
 def extract_htf_trend_context(
@@ -870,7 +882,7 @@ class NDSSuperScalpBot:
         htf_open_cycles: list[OpenCycleMarker],
     ) -> ScalpSignal | None:
         # ستاپ LONG: تارگت بالای نود 1 و 2 باز یا کمر فلگ + ترکیب با مدل ترکیبی عصبی
-        if len(lows) >= 3 and (htf_bias == Direction.LONG or seq_trend == Direction.LONG or hhrr_p_direction == Direction.LONG):
+        if is_strict_consecutive_123_nodes(lows, Direction.LONG) and (htf_bias == Direction.LONG or seq_trend == Direction.LONG or hhrr_p_direction == Direction.LONG):
             n1, n2, n3 = lows[-3], lows[-2], lows[-1]
             if n3.price < n2.price < n1.price:
                 leg1 = abs(n1.price - n2.price)
@@ -1018,7 +1030,7 @@ class NDSSuperScalpBot:
                         cycle_polarity=CyclePolarity.POSITIVE,
                         hook_type=(
                             HookType.TYPE_A
-                            if (len(highs) >= 3 and highs[-1].price > highs[-2].price > highs[-3].price)
+                            if is_strict_consecutive_123_nodes(highs, Direction.SHORT)
                             else HookType.TYPE_B
                         ),
                         open_cycles=open_cycles,
@@ -1069,7 +1081,7 @@ class NDSSuperScalpBot:
         htf_open_cycles: list[OpenCycleMarker],
     ) -> ScalpSignal | None:
         # ستاپ SHORT: بستن سایکل مثبت باز + ترکیب نقطه بازگشت Z (چندجمله‌ای+نمایی) و 86.4% و مدل ترکیبی عصبی
-        if len(highs) >= 3 and ((htf_bias is None or htf_bias == Direction.SHORT) or (seq_trend is None or seq_trend == Direction.SHORT) or (hhrr_p_direction is None or hhrr_p_direction == Direction.SHORT)):
+        if is_strict_consecutive_123_nodes(highs, Direction.SHORT) and ((htf_bias is None or htf_bias == Direction.SHORT) or (seq_trend is None or seq_trend == Direction.SHORT) or (hhrr_p_direction is None or hhrr_p_direction == Direction.SHORT)):
             n1, n2, n3 = highs[-3], highs[-2], highs[-1]
             if n3.price > n2.price > n1.price:
                 leg1 = abs(n2.price - n1.price)
@@ -1221,7 +1233,7 @@ class NDSSuperScalpBot:
                         cycle_polarity=CyclePolarity.NEGATIVE,
                         hook_type=(
                             HookType.TYPE_A
-                            if (len(lows) >= 3 and lows[-1].price < lows[-2].price < lows[-3].price)
+                            if is_strict_consecutive_123_nodes(lows, Direction.LONG)
                             else HookType.TYPE_B
                         ),
                         open_cycles=open_cycles,
