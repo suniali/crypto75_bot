@@ -4,7 +4,7 @@ import os
 from typing import Optional
 
 import numpy as np
-import pandas as pd
+from decouple import config
 from django.db import close_old_connections
 
 from bot_app.models import MarketCandle, TradeDecisionLog
@@ -24,6 +24,8 @@ from nds_bot.scalp_engine import (
 from nds_bot.virtual_trade_service import dispatch_signal_to_virtual_thread
 
 logger = logging.getLogger(__name__)
+SEND_TELEGRAM_SIGNALS=config("SEND_TELEGRAM_SIGNALS",True)
+ACTIVE_VIRTUAL_TRADER=config("ACTIVE_VIRTUAL_TRADER",True)
 
 _LAST_PROCESSED_BAR: dict[str, str] = {}
 _BOT_INSTANCE: Optional[NDSSuperScalpBot] = None
@@ -116,28 +118,31 @@ def _persist_and_notify_signal(
             features_snapshot=snapshot,
             notification_status="pending",
         )
-        try:
-            vt = dispatch_signal_to_virtual_thread(
-                sig=sig,
-                decision_log=log_entry,
-                poll_seconds=2.0,
-            )
-            logger.info(
-                "🧵 Virtual trade #%s started in thread pool for %s [%s] %s",
-                vt.id,
-                symbol,
-                ltf,
-                action,
-            )
-        except Exception as vt_exc:
-            logger.exception(
-                "⚠️ Failed dispatching signal to virtual trade engine for %s [%s]: %s",
-                symbol,
-                ltf,
-                vt_exc,
-            )
+        if ACTIVE_VIRTUAL_TRADER ==  True:
+            try:
+                vt = dispatch_signal_to_virtual_thread(
+                    sig=sig,
+                    decision_log=log_entry,
+                    poll_seconds=2.0,
+                )
+                logger.info(
+                    "🧵 Virtual trade #%s started in thread pool for %s [%s] %s",
+                    vt.id,
+                    symbol,
+                    ltf,
+                    action,
+                )
+            except Exception as vt_exc:
+                logger.exception(
+                    "⚠️ Failed dispatching signal to virtual trade engine for %s [%s]: %s",
+                    symbol,
+                    ltf,
+                    vt_exc,
+                )
+
         enqueue_signal_for_notification(log_entry.id)
-        if bot.sinks:
+        
+        if (SEND_TELEGRAM_SIGNALS == True) and bot.sinks:
             try:
                 asyncio.run(bot.dispatch_signal(sig))
                 logger.info(

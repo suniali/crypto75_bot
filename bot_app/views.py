@@ -25,9 +25,11 @@ CACHE_DIR.mkdir(exist_ok=True)
 
 CURENCY_UNIT=config("CURENCY_UNIT", default="$")
 VERSION=config("VERSION", default="1.0.0")
+ACTIVE_VIRTUAL_TRADER = config("active_virtual_trader", default=config("ACTIVE_VIRTUAL_TRADER", default=False, cast=bool), cast=bool)
+SEND_TELEGRAMSIGNAL = config("send_telegramsignal", default=config("SEND_TELEGRAMSIGNAL", default=False, cast=bool), cast=bool)
 
 # کش بسیار کوتاه برای کاهش تاخیر پاسخ‌های مکرر api_live_telemetry (ثانیه)
-_TELEMETRY_CACHE_TTL = 0.8
+_TELEMETRY_CACHE_TTL = 1.5
 _TELEMETRY_CACHE: dict[str, tuple[float, dict]] = {}
 
 
@@ -203,6 +205,9 @@ def _serialize_signal(sig, include_notification: bool = False) -> dict:
 @login_required
 def api_live_telemetry(request):
     """وضعیت یکپارچه حساب، Floating PnL، انجین DVA و معاملات باز با کمترین تاخیر."""
+    if not ACTIVE_VIRTUAL_TRADER:
+        return JsonResponse({"status": "disabled", "active_virtual_trader": False})
+
     from bot_app.services.mt5_service import (
         calculate_position_floating_pnl,
         get_broker_account_snapshot,
@@ -390,6 +395,7 @@ def api_close_all_virtual_trades(request):
     try:
         from nds_bot.virtual_trade_service import close_all_virtual_trades
         result = close_all_virtual_trades(reason="DASHBOARD_FORCE_CLOSE")
+        _TELEMETRY_CACHE.clear()
         return JsonResponse({
             "status": "success",
             "message": f"{result['closed_count']} پوزیشن مجازی بسته شد.",
@@ -401,6 +407,9 @@ def api_close_all_virtual_trades(request):
 
 @login_required
 def api_check_new_signals(request):
+    if not SEND_TELEGRAMSIGNAL:
+        return JsonResponse({"status": "disabled", "send_telegramsignal": False})
+
     last_seen_id = request.GET.get("last_seen_id")
     live_meta = _get_live_account_and_dva_payload()
 
@@ -531,7 +540,10 @@ def journal_dashboard(request):
         **metrics,
         'ai_analysis_data': ai_analysis_data,
         'unit':CURENCY_UNIT,
-        'version': VERSION,}
+        'version': VERSION,
+        'active_virtual_trader': ACTIVE_VIRTUAL_TRADER,
+        'send_telegramsignal': SEND_TELEGRAMSIGNAL,
+    }
 
     return render(request, 'dashboard.html', context)
 
@@ -553,7 +565,7 @@ def update_trade_note_api(request):
 
 
         if not ticket:
-            logger.warning("⚠️️ Update note request rejected: Missing trade ticket.")
+            logger.warning("⚠ Update note request rejected: Missing trade ticket.")
             return JsonResponse({'success': False, 'error': 'Missing ticket parameter'}, status=400)
 
         # Find the trade record in the journal database

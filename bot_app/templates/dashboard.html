@@ -32,21 +32,19 @@
             overflow-x: hidden;
         }
 
-        /* افکت شیشه‌ای مدرن با حاشیه نورانی گرادینتی */
+        /* افکت شیشه‌ای مدرن با حاشیه نورانی گرادینتی (بهینه‌شده بدون blur سنگین روی تک‌تک کارت‌ها) */
         .glass-card {
-            background: linear-gradient(135deg, rgba(17, 24, 39, 0.75) 0%, rgba(11, 15, 25, 0.85) 100%);
-            backdrop-filter: blur(16px);
-            -webkit-backdrop-filter: blur(16px);
+            background: linear-gradient(135deg, rgba(17, 24, 39, 0.92) 0%, rgba(11, 15, 25, 0.96) 100%);
             border: 1px solid rgba(255, 255, 255, 0.08);
             border-radius: 1.25rem;
-            transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+            transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
         }
 
         /* هاور زنده و سه‌بعدی کارت‌ها */
         .glass-card:hover {
-            transform: translateY(-4px);
+            transform: translateY(-3px);
             border-color: rgba(56, 189, 248, 0.3);
-            box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.7), 0 0 20px 1px rgba(56, 189, 248, 0.1);
+            box-shadow: 0 14px 28px -12px rgba(0, 0, 0, 0.65), 0 0 16px 1px rgba(56, 189, 248, 0.08);
         }
 
         /* انیمیشن پالس زنده برای قلب‌ها و نشانگرها */
@@ -88,13 +86,13 @@
         }
 
         details.group[open] summary ~ * {
-            animation: sweepOpen 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+            animation: sweepOpen 0.25s ease-out forwards;
         }
 
         @keyframes sweepOpen {
             0% {
                 opacity: 0;
-                transform: translateY(-10px);
+                transform: translateY(-6px);
             }
             100% {
                 opacity: 1;
@@ -170,7 +168,7 @@
             filter: blur(20px);
             opacity: 0;
             pointer-events: none;
-            transition: opacity .4s ease;
+            transition: opacity .3s ease;
         }
         .jv.is-open .jv-aura { opacity: .5; }
 
@@ -182,11 +180,9 @@
             padding: 4px 12px;
             border-radius: 0 0 16px 16px;
             background-color: #03060b;
-            backdrop-filter: blur(16px);
-            -webkit-backdrop-filter: blur(16px);
             max-height: 28px;
             overflow: hidden;
-            transition: max-height 0.35s cubic-bezier(0.16, 1, 0.3, 1), padding 0.35s ease, background-color 0.35s ease, box-shadow 0.35s ease;
+            transition: max-height 0.28s ease, padding 0.28s ease, background-color 0.28s ease, box-shadow 0.28s ease;
             box-shadow: 0 3px 12px rgba(0, 0, 0, 0.6);
         }
 
@@ -194,7 +190,7 @@
         .jv-island:hover {
             max-height: 210px; /* ارتفاع فشرده شده برای جلوگیری از فضای خالی زیاد */
             padding: 8px 12px;
-            background-color: rgba(11, 19, 33, 0.96);
+            background-color: rgba(11, 19, 33, 0.98);
             box-shadow: 0 6px 20px rgba(63, 224, 245, 0.15);
         }
 
@@ -261,7 +257,7 @@
 
         .jv.is-open .jv-gauge .bar, .jv-island:hover .jv-gauge .bar {
             opacity: 1;
-            transition: stroke-dasharray 1.4s .15s cubic-bezier(0.16, 1, 0.3, 1);
+            transition: stroke-dasharray 1.1s .1s cubic-bezier(0.16, 1, 0.3, 1);
         }
         .jv-gauge-value {
             position: absolute; inset: 0;
@@ -343,28 +339,12 @@
         body{
             background-color:var(--cy-ink) !important;
             background-image:
-                radial-gradient(circle at 15% 12%, rgba(0,243,255,.16), transparent 42%),
-                radial-gradient(circle at 85% 88%, rgba(255,0,127,.15), transparent 45%),
-                linear-gradient(to right, rgba(0,243,255,.05) 1px, transparent 1px),
-                linear-gradient(to bottom, rgba(255,0,127,.038) 1px, transparent 1px) !important;
+                radial-gradient(circle at 15% 12%, rgba(0,243,255,.14), transparent 42%),
+                radial-gradient(circle at 85% 88%, rgba(255,0,127,.13), transparent 45%),
+                linear-gradient(to right, rgba(0,243,255,.045) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(255,0,127,.035) 1px, transparent 1px) !important;
             background-size:100% 100%, 100% 100%, 26px 26px, 26px 26px !important;
-            background-attachment:fixed !important;
             color:#d9f7ff !important;
-        }
-
-        /* خط اسکنر نئونی سراسری (مثل پنل ورود) */
-        body::before{
-            content:"";
-            position:fixed; left:0; right:0; top:0; height:140px;
-            z-index:0; pointer-events:none;
-            background:linear-gradient(to bottom, transparent, rgba(0,243,255,.05) 55%, rgba(255,0,127,.035) 78%, transparent);
-            animation:cyberScan 11s linear infinite;
-        }
-        @keyframes cyberScan{
-            0%{ transform:translateY(-140px); opacity:0; }
-            14%{ opacity:1; }
-            86%{ opacity:1; }
-            100%{ transform:translateY(100vh); opacity:0; }
         }
 
         /* برند هدر با گلیچ نئونی */
@@ -385,15 +365,13 @@
             95%{ transform:translate(1.5px,0); text-shadow:4px 0 rgba(255,0,127,.95), -4px 0 rgba(0,243,255,.95); }
         }
 
-        /* کارت‌های اصلی ← پنل‌های سایبری */
+        /* کارت‌های اصلی ← پنل‌های سایبری (بدون backdrop-filter برای روانی اسکرول و تغییر تب) */
         .glass-card{
             position:relative;
-            background:linear-gradient(180deg, rgba(5,8,18,.96) 0%, rgba(9,13,26,.92) 100%) !important;
+            background:linear-gradient(180deg, rgba(5,8,18,.97) 0%, rgba(9,13,26,.95) 100%) !important;
             border:1px solid var(--cy-line) !important;
             border-radius:1.5rem !important;
-            box-shadow:0 0 0 1px rgba(0,243,255,.07), 0 0 34px rgba(0,243,255,.06), 0 26px 70px rgba(0,0,0,.85);
-            backdrop-filter:blur(18px);
-            -webkit-backdrop-filter:blur(18px);
+            box-shadow:0 0 0 1px rgba(0,243,255,.06), 0 16px 40px rgba(0,0,0,.78);
         }
         .glass-card::after{
             content:""; position:absolute; top:0; left:8%; right:8%; height:1px; border-radius:2px;
@@ -401,26 +379,26 @@
             opacity:.55; pointer-events:none;
         }
         .glass-card:hover{
-            transform:translateY(-3px);
+            transform:translateY(-2px);
             border-color:rgba(255,0,127,.35) !important;
-            box-shadow:0 0 0 1px rgba(0,243,255,.22), 0 0 46px rgba(0,243,255,.14), 0 0 64px rgba(255,0,127,.10), 0 30px 76px rgba(0,0,0,.9);
+            box-shadow:0 0 0 1px rgba(0,243,255,.2), 0 20px 44px rgba(0,0,0,.85);
         }
 
         /* هدر به سبک "کنسول" صفحه ورود */
         header.glass-card{
             border-color:rgba(0,243,255,.34) !important;
-            box-shadow:0 0 0 1px rgba(0,243,255,.18), 0 0 46px rgba(0,243,255,.16), 0 0 74px rgba(255,0,127,.10), 0 30px 90px rgba(0,0,0,.9) !important;
+            box-shadow:0 0 0 1px rgba(0,243,255,.16), 0 20px 50px rgba(0,0,0,.85) !important;
         }
         header.glass-card::after{ left:0; right:0; height:2px; opacity:.9; }
 
         /* سطوح داخلی پنل‌ها */
         [class*="bg-[#0f172a]"]{
-            background:linear-gradient(180deg, rgba(5,8,18,.96), rgba(9,13,26,.9)) !important;
+            background:linear-gradient(180deg, rgba(5,8,18,.97), rgba(9,13,26,.94)) !important;
             border-color:var(--cy-line) !important;
         }
-        [class*="bg-slate-950"]{ background-color:rgba(3,6,14,.92) !important; }
-        [class*="bg-slate-900"]{ background-color:rgba(5,10,22,.88) !important; }
-        [class*="bg-slate-800"]{ background-color:rgba(9,17,34,.85) !important; }
+        [class*="bg-slate-950"]{ background-color:rgba(3,6,14,.94) !important; }
+        [class*="bg-slate-900"]{ background-color:rgba(5,10,22,.92) !important; }
+        [class*="bg-slate-800"]{ background-color:rgba(9,17,34,.9) !important; }
         [class*="bg-gray-800"]{ background-color:rgba(0,243,255,.06) !important; }
         [class*="bg-sky-950"]{ background-color:rgba(0,243,255,.07) !important; }
         [class*="bg-rose-950"]{ background-color:rgba(255,0,127,.07) !important; }
@@ -464,22 +442,22 @@
         /* اسلایدر تب‌ها */
         #slider-indicator{
             background-image:linear-gradient(90deg, #00f3ff 0%, #facc15 52%, #ff007f 100%) !important;
-            box-shadow:0 0 18px rgba(0,243,255,.5), 0 0 32px rgba(255,0,127,.3) !important;
+            box-shadow:0 0 14px rgba(0,243,255,.45), 0 0 24px rgba(255,0,127,.25) !important;
         }
 
         /* دکمه‌های بازه زمانی (1D/1W/...) */
-        #period-pills a{ transition:all .25s ease; }
+        #period-pills a{ transition:all .2s ease; }
         #period-pills a[class~="bg-cyan-500"]{
             background-image:linear-gradient(90deg, #00f3ff, #facc15) !important;
             color:#02030a !important;
-            box-shadow:0 0 16px rgba(0,243,255,.45) !important;
+            box-shadow:0 0 12px rgba(0,243,255,.4) !important;
         }
 
         /* منوی دیتابیس */
         #dbDropdownMenu{
-            background:rgba(4,7,16,.98) !important;
+            background:rgba(4,7,16,.99) !important;
             border-color:rgba(0,243,255,.35) !important;
-            box-shadow:0 0 0 1px rgba(0,243,255,.15), 0 24px 60px rgba(0,0,0,.95), 0 0 40px rgba(0,243,255,.12) !important;
+            box-shadow:0 0 0 1px rgba(0,243,255,.15), 0 20px 50px rgba(0,0,0,.95) !important;
         }
 
         /* مودال‌ها */
@@ -489,7 +467,7 @@
             background:linear-gradient(180deg, rgba(5,8,18,.99), rgba(7,11,24,.99)) !important;
             border:1px solid rgba(0,243,255,.34) !important;
             border-radius:1.5rem !important;
-            box-shadow:0 0 0 1px rgba(0,243,255,.16), 0 0 60px rgba(0,243,255,.18), 0 0 90px rgba(255,0,127,.12), 0 40px 100px rgba(0,0,0,.95) !important;
+            box-shadow:0 0 0 1px rgba(0,243,255,.16), 0 30px 80px rgba(0,0,0,.95) !important;
         }
 
         /* جدول ژورنال */
@@ -507,7 +485,7 @@
         }
         .jv.is-open .jv-island,
         .jv-island:hover{
-            background-color:rgba(5,10,22,.97) !important;
+            background-color:rgba(5,10,22,.98) !important;
             box-shadow:0 6px 24px rgba(0,243,255,.18) !important;
         }
         .jv-card{ border-color:rgba(0,243,255,.28) !important; }
@@ -784,7 +762,7 @@
         </div>
     </div>
     <div class="max-w-[1700px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 space-y-6">
-        <header class="glass-card p-4 sm:p-5 flex flex-col xl:flex-row items-center justify-between gap-5 border-b border-cyan-500/30 relative backdrop-blur-2xl z-40 overflow-visible">
+        <header class="glass-card p-4 sm:p-5 flex flex-col xl:flex-row items-center justify-between gap-5 border-b border-cyan-500/30 relative z-40 overflow-visible">
             
             <!-- جلوه نوری زیرین (Backlight Flare) -->
             <div class="absolute -top-12 left-1/2 -translate-x-1/2 w-96 h-20 bg-gradient-to-r from-cyan-500/20 via-purple-500/20 to-emerald-500/20 blur-3xl pointer-events-none"></div>
@@ -897,7 +875,7 @@
                     </button>
                     
                     <!-- منوی کشویی کاملاً شناور با آیکون‌های تصویری گرافیکی -->
-                    <div id="dbDropdownMenu" class="absolute left-0 mt-3 w-60 rounded-2xl bg-slate-950 border border-cyan-500/40 shadow-[0_20px_50px_rgba(0,0,0,0.9)] py-2.5 hidden z-[999] backdrop-blur-2xl">
+                    <div id="dbDropdownMenu" class="absolute left-0 mt-3 w-60 rounded-2xl bg-slate-950 border border-cyan-500/40 shadow-[0_20px_50px_rgba(0,0,0,0.9)] py-2.5 hidden z-[999]">
                         
                         <!-- گزینه پشتیبان‌گیری با آیکون گرافیکی ابری (SVG) -->
                         <button type="button" id="backupBtn" onclick="triggerBackup(); closeDbMenu();" class="w-full text-right px-4 py-3 text-xs font-medium text-slate-200 hover:text-white hover:bg-cyan-500/20 flex items-center gap-3 transition-colors group cursor-pointer">
@@ -2100,7 +2078,7 @@
                 <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                     <div class="flex items-center gap-4">
                         <!-- کادر آیکون نئونی -->
-                        <div class="relative inline-flex items-center justify-center p-3 rounded-xl bg-slate-900/80 border border-fuchsia-500/40 backdrop-blur-md shadow-[0_0_20px_rgba(217,70,239,0.3)]">
+                        <div class="relative inline-flex items-center justify-center p-3 rounded-xl bg-slate-900/80 border border-fuchsia-500/40 shadow-[0_0_20px_rgba(217,70,239,0.3)]">
                             <!-- هاله پالس پشتی -->
                             <div class="absolute inset-0 rounded-xl bg-fuchsia-500/15 animate-ping opacity-30"></div>
                             
@@ -2112,7 +2090,7 @@
                                 width="1.5em" 
                                 height="1.5em" 
                                 fill="currentColor">
-                            <path d="M64 96c0-35.3 28.7-64 64-64H512c35.3 0 64 28.7 64 64V416c0 35.3-28.7 64-64 64H128c-35.3 0-64-28.7-64-64V96zM224 160V352H416V160H224zM128 64c-17.7 0-32 14.3-32 32v64H64c-17.7 0-32 14.3-32 32v64c0 17.7 14.3 32 32 32h32v64c0 17.7 14.3 32 32 32h64v32c0 17.7 14.3 32 32 32h64c17.7 0 32-14.3 32-32V448h64c17.7 0 32-14.3 32-32V352h32c17.7 0 32-14.3 32-32V256c0-17.7-14.3-32-32-32H544V160c0-17.7-14.3-32-32-32H448V96c0-17.7-14.3-32-32-32H352V32c0-17.7-14.3-32-32-32H256c-17.7 0-32 14.3-32 32V64H160c0-17.7-14.3-32-32 32z"/>
+                            <path d="M64 96c0-35.3 28.7-64 64-64H512c35.3 0 64 28.7 64 64V416c0 35.3-28.7 64-64 64H128c-35.3 0-64-28.7-64-64V96zM224 160V352H416V160H224zM128 64c-17.7 0-32 14.3-32 32v64H64c-17.7 0-32 14.3-32 32v64c0 17.7 14.3 32 32 32h32v64c0 17.7 14.3 32 32 32h64v32c0 17.7 14.3 32 32 32h64c17.7 0 32-14.3 32-32V448h64c17.7 0 32-14.3 32-32V352h32c17.7 0 32-14.3 32-32V256c0-17.7-14.3-32-32-32H544V160c0-17.7-14.3-32-32-32H448V96c0-17.7-14.3-32-32-32H352V32c0-17.7-14.3-32-32-32H256c-17.7 0-32 14.3-32 32V64H160c-17.7 0-32 14.3-32 32z"/>
                             </svg>
                         </div>
                         <div>
@@ -2156,7 +2134,7 @@
                                 width="5em" 
                                 height="5em" 
                                 fill="currentColor">
-                                <path d="M64 96c0-35.3 28.7-64 64-64H512c35.3 0 64 28.7 64 64V416c0 35.3-28.7 64-64 64H128c-35.3 0-64-28.7-64-64V96zM224 160V352H416V160H224zM128 64c-17.7 0-32 14.3-32 32v64H64c-17.7 0-32 14.3-32 32v64c0 17.7 14.3 32 32 32h32v64c0 17.7 14.3 32 32 32h64v32c0 17.7 14.3 32 32 32h64c17.7 0 32-14.3 32-32V448h64c17.7 0 32-14.3 32-32V352h32c17.7 0 32-14.3 32-32V256c0-17.7-14.3-32-32-32H544V160c0-17.7-14.3-32-32-32H448V96c0-17.7-14.3-32-32-32H352V32c0-17.7-14.3-32-32-32H256c-17.7 0-32 14.3-32 32V64H160c0-17.7-14.3-32-32 32z"/>
+                                <path d="M64 96c0-35.3 28.7-64 64-64H512c35.3 0 64 28.7 64 64V416c0 35.3-28.7 64-64 64H128c-35.3 0-64-28.7-64-64V96zM224 160V352H416V160H224zM128 64c-17.7 0-32 14.3-32 32v64H64c-17.7 0-32 14.3-32 32v64c0 17.7 14.3 32 32 32h32v64c0 17.7 14.3 32 32 32h64v32c0 17.7 14.3 32 32 32h64c17.7 0 32-14.3 32-32V448h64c17.7 0 32-14.3 32-32V352h32c17.7 0 32-14.3 32-32V256c0-17.7-14.3-32-32-32H544V160c0-17.7-14.3-32-32-32H448V96c0-17.7-14.3-32-32-32H352V32c0-17.7-14.3-32-32-32H256c-17.7 0-32 14.3-32 32V64H160c-17.7 0-32 14.3-32 32z"/>
                             </svg>
                             <span class="text-fuchsia-300 font-mono text-xs font-semibold tracking-wider drop-shadow-[0_0_6px_rgba(217,70,239,0.5)]">
                                 در حال پردازش داده ها...
@@ -2201,8 +2179,9 @@
 
 
     <!-- نوار یکپارچه وضعیت زنده: بالانس/Equity + DVA + آخرین سیگنال + معاملات باز -->
+    {% if active_virtual_trader %}
     <div id="unifiedLiveBar"
-        class="fixed bottom-0 left-0 right-0 z-[90] h-11 bg-[#050812]/95 backdrop-blur-md border-t border-cyan-500/40 px-3 text-[11px] font-mono text-slate-200 shadow-[0_-4px_20px_rgba(0,243,255,0.12)] flex items-center">
+        class="fixed bottom-0 left-0 right-0 z-[90] h-11 bg-[#050812]/95 border-t border-cyan-500/40 px-3 text-[11px] font-mono text-slate-200 shadow-[0_-4px_20px_rgba(0,243,255,0.12)] flex items-center">
         <div class="w-full max-w-[1760px] mx-auto flex items-center justify-start gap-2.5 overflow-x-auto whitespace-nowrap no-scrollbar">
 
             <!-- ۱. بالانس، Equity و Floating PnL -->
@@ -2244,8 +2223,12 @@
                 
         </div>
     </div>
+    {% endif %}
     <!-- اسکریپت رندر نمودارها -->
     <script>
+        const ACTIVE_VIRTUAL_TRADER = {% if active_virtual_trader %}true{% else %}false{% endif %};
+        const SEND_TELEGRAMSIGNAL = {% if send_telegramsignal %}true{% else %}false{% endif %};
+
         // تنظیم فونت سراسری برای تمامی نمودارها
         Chart.defaults.font.family = 'Vazirmatn, sans-serif';
 
@@ -2706,7 +2689,7 @@
             closeDbMenu();
         });
 
-        <!-- اسکریپت‌های مدیریت مودال معاملات روز -->
+        // اسکریپت‌های مدیریت مودال معاملات روز
         function openDayTradesModal(dateStr, event) {
             if(event) event.stopPropagation();
             const modal = document.getElementById('dayTradesModal');
@@ -2881,32 +2864,6 @@
                 }
             }
         });
-        
-        // انیمیشن ورود کارت‌ها با Intersection Observer
-        document.addEventListener("DOMContentLoaded", function() {
-            const observerOptions = {
-                threshold: 0.1,
-                rootMargin: "0px 0px -50px 0px"
-            };
-
-            const observer = new IntersectionObserver((entries, observer) => {
-                entries.forEach(entry => {
-                    if (entry.isIntersecting) {
-                        entry.target.style.opacity = "1";
-                        entry.target.style.transform = "translateY(0)";
-                        observer.unobserve(entry.target);
-                    }
-                });
-            }, observerOptions);
-
-            // اعمال حالت اولیه به کارت‌ها برای انیمیشن ورود
-            document.querySelectorAll('.glass-card').forEach(card => {
-                card.style.opacity = "0";
-                card.style.transform = "translateY(20px)";
-                card.style.transition = "opacity 0.6s ease-out, transform 0.6s ease-out";
-                observer.observe(card);
-            });
-        });
 
         // ایجاد افکت زنده (Live Ticker / Pulse) روی دکمه‌ها و وضعیت سیستم قلب‌ها
         setInterval(() => {
@@ -2949,7 +2906,9 @@
 
             // چارت‌ها وقتی در پنل hidden ساخته شوند اندازه‌شان صفر می‌شود؛ ریسایز کن
             if (tab === 'standard' && window.Chart) {
-                Object.values(Chart.instances || {}).forEach(c => c.resize());
+                requestAnimationFrame(() => {
+                    Object.values(Chart.instances || {}).forEach(c => c.resize());
+                });
             }
 
             if (tab === 'ai') loadAIAnalysis();
@@ -3007,7 +2966,7 @@
             });
         });
 
-        <!-- اسکریپت آپدیت زنده ساعت (فرانت‌اند) -->
+        // اسکریپت آپدیت زنده ساعت (فرانت‌اند)
         (function () {
             const root   = document.getElementById('jarvis-hud');
             const island = document.getElementById('jv-island');
@@ -3115,7 +3074,6 @@
             }));
 
             const dateEl  = document.getElementById('shared-date');
-            const dateFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
 
             function tick() {
                 const now = new Date();
@@ -3140,6 +3098,8 @@
             let toastTimeout;
             let audioUnlocked = false;
             let audioCtx = null;
+            let isCheckingSignals = false;
+            let isPollingTelemetry = false;
 
             function ensureAudioContext() {
                 if (!audioCtx) {
@@ -3183,15 +3143,13 @@
                 const bar = document.getElementById("unifiedLiveBar");
                 const toast = document.getElementById("signalToast");
                 const barVisible = Boolean(bar && !bar.classList.contains("hidden"));
-                const barHeight = barVisible ? (bar.getBoundingClientRect().height || 44) : 0;
+                const barHeight = barVisible ? 44 : 0;
 
-                const extraBuffer = barVisible ? 84 : 24;
-                document.body.style.paddingBottom = `${Math.ceil(barHeight + extraBuffer)}px`;
+                const extraBuffer = barVisible ? 64 : 24;
+                document.body.style.paddingBottom = `${barHeight + extraBuffer}px`;
 
                 if (toast) {
-                    toast.style.bottom = barVisible
-                        ? `${Math.ceil(barHeight + 16)}px`
-                        : "24px";
+                    toast.style.bottom = barVisible ? `${barHeight + 16}px` : "24px";
                     toast.style.zIndex = "100";
                 }
             }
@@ -3286,446 +3244,394 @@
             function formatLiveBalance(sig, apiPayload = {}) {
                 const dva = getDvaInfo(sig, apiPayload);
                 const balStr = fmtMoney(dva.balance);
-                if (balStr === null) return "بالانس: -";
-                const pnlNum = Number(dva.realizedPnl ?? NaN);
-                if (!Number.isNaN(pnlNum) && pnlNum !== 0) {
-                    const sign = pnlNum > 0 ? "+" : "";
-                    return `بالانس: $${balStr} (${sign}${pnlNum.toFixed(2)})`;
+                if (balStr !== null) {
+                    const pnlNum = Number(dva.realizedPnl);
+                    const pnlTag = !Number.isNaN(pnlNum) && dva.realizedPnl !== null && dva.realizedPnl !== undefined
+                        ? ` (${pnlNum >= 0 ? "+" : ""}${pnlNum.toFixed(2)})`
+                        : "";
+                    return `Bal: $${balStr}${pnlTag}`;
                 }
-                return `بالانس: $${balStr}`;
+                const riskStr = fmtMoney(dva.riskAmount);
+                return riskStr !== null ? `Risk: $${riskStr}` : "Live";
             }
 
-            function fmtAi(sig) {
-                const feat = getFeat(sig);
-                const prob = sig.ai_prob ?? feat.ai_prob;
-                const approved = sig.ai_approved ?? feat.ai_approved ?? getConfirmations(sig).hybrid_nn_alignment;
-                if (prob === null || prob === undefined || prob === "") {
-                    return approved === true ? "AI: هم‌راستا ✓" : (approved === false ? "AI: ناهماهنگ ✕" : "AI: -");
+            function formatDvaSummary(sig, apiPayload = {}) {
+                const dva = getDvaInfo(sig, apiPayload);
+                const parts = [];
+
+                if (dva.cbActive) {
+                    parts.push("CB: ON");
                 }
-                const num = Number(prob);
-                if (Number.isNaN(num)) return "AI: -";
-                const pct = num <= 1 ? (num * 100).toFixed(0) : num.toFixed(0);
-                const tag = approved === true ? " ✓" : (approved === false ? " ✕" : "");
-                return `AI: ${pct}%${tag}`;
-            }
-
-            function isScalpSignal(sig) {
-                const feat = getFeat(sig);
-                return Boolean(
-                    sig.is_super_scalp ||
-                    sig.strategy_type === "SUPER_SCALP" ||
-                    feat.strategy_type === "SUPER_SCALP"
-                );
-            }
-
-            function shouldPlayAlertSound(signal) {
-                if (!isScalpSignal(signal)) return true;
-                const feat = getFeat(signal);
-                const approved = signal.ai_approved ?? feat.ai_approved ?? signal.is_ai_approved ?? feat.is_ai_approved;
-                if (approved === undefined || approved === null || approved === "") return true;
-                return Boolean(approved);
-            }
-
-            function getStrategyLabel(sig) {
-                const feat = getFeat(sig);
-                const tf = sig.timeframe || feat.timeframe;
-                const htf = sig.htf || feat.htf;
-                const tfLabel = tf && htf ? `${tf}/${htf}` : (tf || "");
-
-                if (isScalpSignal(sig)) {
-                    return tfLabel ? `SCALP · ${tfLabel}` : "SCALP";
+                if (dva.lot !== undefined && dva.lot !== null && Number(dva.lot) > 0) {
+                    parts.push(`Lot ${fmtLot(dva.lot)}`);
                 }
-                if (sig.is_reentry_864 || feat.is_reentry_864) {
-                    return tfLabel ? `★ NDS · ${tfLabel} · 86.4%` : "★ NDS · 86.4%";
+                if (dva.riskAmount !== undefined && dva.riskAmount !== null && Number(dva.riskAmount) > 0) {
+                    parts.push(`Risk $${Number(dva.riskAmount).toFixed(2)}`);
                 }
-                return tfLabel ? `★ NDS · ${tfLabel}` : "★ NDS";
+                if (dva.curDd !== undefined && dva.curDd !== null) {
+                    const curDdPct = (Number(dva.curDd) * 100).toFixed(1);
+                    const maxDdPct = dva.maxDd !== undefined && dva.maxDd !== null
+                        ? `/${(Number(dva.maxDd) * 100).toFixed(1)}%`
+                        : "%";
+                    parts.push(`DD ${curDdPct}${maxDdPct}`);
+                }
+                if (dva.recover !== undefined && dva.recover !== null && Number(dva.recover) > 0) {
+                    const hTag = dva.horizon ? ` (${dva.horizon}t)` : "";
+                    parts.push(`Rec $${Number(dva.recover).toFixed(2)}${hTag}`);
+                }
+
+                return parts.length ? `DVA: ${parts.join(" | ")}` : "DVA: Ready";
             }
 
-            function getSetupSummary(sig) {
+            function getStrategyMeta(sig) {
                 const feat = getFeat(sig);
-                const conf = getConfirmations(sig);
                 const metrics = getMetrics(sig);
+                const conf = getConfirmations(sig);
 
-                if (typeof sig.setup_explanation === "string" && sig.setup_explanation.trim()) {
-                    return sig.setup_explanation.trim();
-                }
-                if (typeof feat.setup_explanation === "string" && feat.setup_explanation.trim()) {
-                    return feat.setup_explanation.trim();
-                }
-                if (Array.isArray(feat.analysis_log) && feat.analysis_log.length > 0) {
-                    return String(feat.analysis_log[0]).trim();
-                }
-                if (Array.isArray(sig.notes) && sig.notes.length > 0) {
-                    return String(sig.notes[0]).trim();
-                }
-                if (Array.isArray(feat.notes) && feat.notes.length > 0) {
-                    return String(feat.notes[0]).trim();
-                }
+                const rawType = String(
+                    sig.strategy_type || feat.strategy_type || feat.strategy || "NDS"
+                ).toUpperCase();
+
+                const isScalp = Boolean(
+                    sig.is_super_scalp || rawType.includes("SCALP")
+                );
+
+                const tf = sig.timeframe || feat.timeframe || (isScalp ? "M1" : "");
+                const label = isScalp
+                    ? `SUPER SCALP${tf ? " • " + tf : ""}`
+                    : `NDS${tf ? " • " + tf : ""}`;
+
+                const entry = sig.entry_price ?? feat.entry_price;
+                const sl = sig.stop_loss ?? feat.stop_loss;
+                const tp1 = sig.tp1 ?? feat.tp1;
+                const tpFinal = sig.take_profit ?? feat.take_profit;
 
                 const parts = [];
-                const hook = sig.hook_type || feat.hook_type;
-                if (hook) parts.push(`هوک ${hook}`);
-                if (conf.sequencing_123) parts.push("1-2-3");
-                if (conf.flag_f) parts.push("پرچم F");
-                if (conf.symmetry) parts.push("تقارن");
-                if (conf.hybrid_nn_alignment) parts.push("مدل LS+NN");
-                if (conf.hhrr_p_trend) parts.push("2 هوک + P(t)");
-                if (conf.n1_n6_s1_s6_seq) parts.push("دنباله N1-N6/S1-S6");
+                if (entry) parts.push(`Entry: ${fmtPrice(entry)}`);
+                if (sl) parts.push(`SL: ${fmtPrice(sl)}`);
+                if (tp1) parts.push(`TP1: ${fmtPrice(tp1)}`);
+                if (tpFinal) parts.push(`TP: ${fmtPrice(tpFinal)}`);
 
-                const htfHighs = Number(metrics.htf_high_nodes_count ?? NaN);
-                const htfLows = Number(metrics.htf_low_nodes_count ?? NaN);
-                if (!Number.isNaN(htfHighs) && !Number.isNaN(htfLows)) {
-                    parts.push(`HTF نود: ${htfHighs}/${htfLows}`);
-                }
+                const hookType = sig.hook_type || feat.hook_type || "";
+                const cyclePol = sig.cycle_polarity || feat.cycle_polarity || "";
+                const is864 = Boolean(sig.is_reentry_864 || Number(feat.is_reentry_864 || 0) === 1);
+                const nnApproved = sig.ai_approved ?? feat.ai_approved ?? conf.hybrid_nn_alignment;
+                const aiProb = sig.ai_prob ?? feat.ai_prob ?? sig.ai_confidence;
+                const lot = sig.calculated_volume ?? feat.calculated_volume ?? metrics.dva_lot_size;
+                const riskUsd = metrics.dva_risk_amount ?? sig.risk_amount_usd ?? feat.risk_amount_usd;
 
-                if (parts.length > 0) {
-                    return `ستاپ: ${parts.join(" · ")}`;
+                const setupBits = [];
+                if (hookType) setupBits.push(`Hook ${hookType}`);
+                if (cyclePol) setupBits.push(cyclePol);
+                if (is864) setupBits.push("86.4%");
+                if (lot) setupBits.push(`Lot: ${fmtLot(lot)}`);
+                if (riskUsd) setupBits.push(`Risk: $${Number(riskUsd).toFixed(2)}`);
+
+                let nnTag = "";
+                if (aiProb !== null && aiProb !== undefined && !Number.isNaN(Number(aiProb))) {
+                    const pct = (Number(aiProb) * 100).toFixed(1);
+                    nnTag = nnApproved === false ? `NN: Reject (${pct}%)` : `NN: ${pct}%`;
+                } else if (nnApproved !== null && nnApproved !== undefined) {
+                    nnTag = nnApproved ? "NN: OK" : "NN: Reject";
                 }
-                return isScalpSignal(sig) ? "ستاپ اسکلپ NDS (کمر فلگ)" : "ستاپ تحلیلی NDS";
+                if (nnTag) setupBits.push(nnTag);
+
+                return {
+                    isScalp,
+                    label,
+                    levelsText: parts.join(" | "),
+                    setupText: setupBits.join(" • ") || (isScalp ? "اسکلپ سریع مبتنی بر هوک و مومنتوم" : "ستاپ NDS ساختاریافته"),
+                    dvaText: formatDvaSummary(sig),
+                };
             }
 
-            function formatVolumeOrRisk(sig, apiPayload = {}) {
-                const feat = getFeat(sig);
-                const dva = getDvaInfo(sig, apiPayload);
-                if (dva.cbActive) return "DVA: قفل (Circuit Breaker)";
+            // بخش صوتی سیگنال
+            async function playSignalSound(action, isScalp = false) {
+                const ctx = ensureAudioContext();
+                if (!ctx) return;
 
-                const volNum = Number(dva.lot ?? NaN);
-                const riskAmtNum = Number(dva.riskAmount ?? NaN);
-                const riskPart = (!Number.isNaN(riskAmtNum) && riskAmtNum > 0) ? ` ($${riskAmtNum.toFixed(2)})` : "";
-                if (!Number.isNaN(volNum) && volNum > 0) {
-                    return `حجم DVA: ${fmtLot(volNum)} لات${riskPart}`;
-                }
-                const riskPct = Number(sig.risk_percentage ?? feat.risk_percentage ?? NaN);
-                if (!Number.isNaN(riskPct) && riskPct > 0) {
-                    return `ریسک: ${fmtLot(riskPct)}%${riskPart}`;
-                }
-                const finalRr = Number(sig.final_rr ?? feat.rr ?? NaN);
-                if (!Number.isNaN(finalRr) && finalRr > 0) {
-                    return `R:R: 1:${fmtLot(finalRr)}`;
-                }
-                return "حجم: تحلیلی";
-            }
-
-            function getTakeProfitValue(sig) {
-                const feat = getFeat(sig);
-                return sig.take_profit ?? feat.take_profit ?? feat.tp ?? feat.tp_z ?? sig.take_profit_z;
-            }
-
-            function getEntryValue(sig) {
-                const feat = getFeat(sig);
-                return sig.entry_price ?? feat.entry_price ?? feat.entry;
-            }
-
-            function getStopLossValue(sig) {
-                const feat = getFeat(sig);
-                return sig.stop_loss ?? feat.stop_loss ?? feat.sl;
-            }
-
-            // اگر تابع خارجی renderCompactSignal وجود داشت صدا زده می‌شود، وگرنه بی‌خطا رد می‌شود
-            function safeRenderCompactSignal(signal, isToast = false) {
-                if (typeof window.renderCompactSignal === "function") {
-                    try {
-                        window.renderCompactSignal(signal, isToast);
-                    } catch (err) {
-                        console.warn("renderCompactSignal error:", err);
-                    }
-                }
-            }
-
-            async function playAlertSound(isScalp = false) {
                 try {
-                    const ctx = ensureAudioContext();
-                    if (!ctx) return;
-
                     if (ctx.state === "suspended") {
                         await ctx.resume();
                     }
+                    if (ctx.state !== "running") return;
 
-                    if (ctx.state !== "running") {
-                        console.warn("🔇 AudioContext هنوز قفل است؛ روی صفحه یک بار کلیک کنید تا صدا فعال شود.");
-                        return;
-                    }
+                    const now = ctx.currentTime;
+                    const osc1 = ctx.createOscillator();
+                    const osc2 = ctx.createOscillator();
+                    const gain = ctx.createGain();
 
-                    const playBeep = (freq, startTime, duration, volume, type = "sine") => {
-                        const osc = ctx.createOscillator();
-                        const gain = ctx.createGain();
-                        osc.type = type;
-                        osc.frequency.setValueAtTime(freq, startTime);
+                    osc1.type = isScalp ? "triangle" : "sine";
+                    osc2.type = "triangle";
 
-                        const safeVol = Math.min(Math.max(volume, 0.05), 0.95);
-                        gain.gain.setValueAtTime(0.001, startTime);
-                        gain.gain.exponentialRampToValueAtTime(safeVol, startTime + 0.02);
-                        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
-
-                        osc.connect(gain);
-                        gain.connect(ctx.destination);
-                        osc.start(startTime);
-                        osc.stop(startTime + duration + 0.03);
-                    };
-
-                    const now = ctx.currentTime + 0.04;
-                    if (isScalp) {
-                        playBeep(1174.66, now, 0.16, 0.55, "triangle");
-                        playBeep(1567.98, now + 0.19, 0.22, 0.55, "triangle");
+                    if (action === "BUY") {
+                        osc1.frequency.setValueAtTime(isScalp ? 659.25 : 523.25, now);
+                        osc1.frequency.setValueAtTime(isScalp ? 880.0 : 659.25, now + 0.11);
+                        osc2.frequency.setValueAtTime(isScalp ? 1318.5 : 1046.5, now + 0.11);
                     } else {
-                        playBeep(659.25, now, 0.25, 0.85, "sine");
-                        playBeep(880.00, now + 0.28, 0.25, 0.85, "sine");
-                        playBeep(1174.66, now + 0.56, 0.45, 0.9, "sine");
+                        osc1.frequency.setValueAtTime(isScalp ? 698.46 : 587.33, now);
+                        osc1.frequency.setValueAtTime(isScalp ? 493.88 : 440.0, now + 0.11);
+                        osc2.frequency.setValueAtTime(isScalp ? 392.0 : 329.63, now + 0.11);
                     }
-                } catch (e) {
-                    console.error("Audio Error:", e);
+
+                    gain.gain.setValueAtTime(0.001, now);
+                    gain.gain.linearRampToValueAtTime(0.18, now + 0.02);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
+
+                    osc1.connect(gain);
+                    osc2.connect(gain);
+                    gain.connect(ctx.destination);
+
+                    osc1.start(now);
+                    osc2.start(now);
+                    osc1.stop(now + 0.58);
+                    osc2.stop(now + 0.58);
+                } catch (err) {
+                    console.warn("Audio playback failed:", err);
                 }
             }
 
-            function showToast(signal, apiPayload = {}) {
-                safeRenderCompactSignal(signal, true);
-                syncUnifiedBottomLayout();
-
-                const toast = document.getElementById("signalToast");
-                const toastCard = document.getElementById("toastCard");
-                const badge = document.getElementById("toastStrategyBadge");
-                const title = document.getElementById("toastTitle");
-                const desc = document.getElementById("toastDesc");
-                const setupEl = document.getElementById("toastSetup");
-                const sub = document.getElementById("toastSub");
-
-                if (!toast || !toastCard) return;
-
-                const isBuy = signal.action === "BUY" || signal.action === "LONG";
-                const isScalp = isScalpSignal(signal);
-                const actionColor = isBuy ? "text-emerald-400" : "text-rose-400";
-                const sideFa = isBuy ? "خرید (BUY)" : "فروش (SELL)";
-
-                if (badge) {
-                    badge.innerText = getStrategyLabel(signal);
-                    badge.className = isScalp
-                        ? "text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                        : "text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/50";
-                }
-
-                toastCard.className = isScalp
-                    ? "bg-[#050812] border border-amber-400/70 rounded-xl p-4 shadow-[0_0_16px_rgba(251,191,36,0.2)] flex items-start gap-4 min-w-[350px] max-w-[440px] relative"
-                    : "bg-[#050812] border-2 border-[#00f3ff] rounded-xl p-4 shadow-[0_0_26px_rgba(0,243,255,0.4)] flex items-start gap-4 min-w-[350px] max-w-[440px] relative";
-
-                if (title) title.innerHTML = `سیگنال <span class="${actionColor}">${sideFa}</span> — ${signal.symbol || "-"}`;
-
-                const tp1Val = signal.tp1 ?? getFeat(signal).tp1;
-                const tp1Text = (!isScalp && Number(tp1Val) > 0) ? ` | TP1: ${fmtPrice(tp1Val)}` : "";
-                if (desc) desc.innerText = `ورود: ${fmtPrice(getEntryValue(signal))} | SL: ${fmtPrice(getStopLossValue(signal))}${tp1Text} | TP: ${fmtPrice(getTakeProfitValue(signal))}`;
-                if (setupEl) setupEl.innerText = getSetupSummary(signal);
-                if (sub) sub.innerText = `${formatLiveBalance(signal, apiPayload)} | ${formatVolumeOrRisk(signal, apiPayload)} | ${fmtAi(signal)}`;
-
-                toast.classList.remove("translate-y-20", "opacity-0");
-                toast.classList.add("translate-y-0", "opacity-100");
-
-                if (shouldPlayAlertSound(signal)) {
-                    playAlertSound(isScalp);
-                }
-
-                if (toastTimeout) clearTimeout(toastTimeout);
-                const displayDuration = isScalp ? 10000 : 18000;
-                toastTimeout = setTimeout(() => {
-                    toast.classList.remove("translate-y-0", "opacity-100");
-                    toast.classList.add("translate-y-20", "opacity-0");
-                }, displayDuration);
-            }
-
-            function checkForNewSignals() {
-                let url = "{% url 'api_check_signals' %}";
-                if (lastSignalId !== null && lastSignalId !== undefined) {
-                    url += "?last_seen_id=" + encodeURIComponent(lastSignalId);
-                }
-
-                fetch(url, { cache: "no-store" })
-                    .then(res => {
-                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                        return res.json();
-                    })
-                    .then(data => {
-                        if (data.status === "init") {
-                            if (data.last_id !== undefined && data.last_id !== null) {
-                                lastSignalId = Number(data.last_id);
-                            }
-                            // اگر سرور هم‌زمان روی init سیگنالی فرستاد، نمایش بده
-                            if (Array.isArray(data.new_signals) && data.new_signals.length > 0) {
-                                const ordered = [...data.new_signals].sort((a, b) => Number(a.id) - Number(b.id));
-                                ordered.forEach(sig => {
-                                    showToast(sig, data);
-                                    if (sig.id !== undefined && sig.id !== null) {
-                                        lastSignalId = Math.max(lastSignalId ?? 0, Number(sig.id));
-                                    }
-                                });
-                            }
-                        } else if (data.status === "success" && Array.isArray(data.new_signals) && data.new_signals.length > 0) {
-                            const ordered = [...data.new_signals].sort((a, b) => {
-                                const prioA = isScalpSignal(a) ? 1 : 0;
-                                const prioB = isScalpSignal(b) ? 1 : 0;
-                                if (prioA !== prioB) return prioA - prioB;
-                                return Number(a.id) - Number(b.id);
-                            });
-
-                            ordered.forEach(sig => {
-                                showToast(sig, data);
-                                if (sig.id !== undefined && sig.id !== null) {
-                                    lastSignalId = Math.max(lastSignalId ?? 0, Number(sig.id));
-                                }
-                            });
-                        }
-                    })
-                    .catch(err => console.error("Error checking signals:", err));
-            }
-
-            // 🟢 نوار یکپارچه بالانس، Equity، Floating PnL، DVA و معاملات باز
-            async function pollUnifiedLiveBar() {
+            // بروزرسانی نوار یکپارچه وضعیت حساب، DVA و معاملات باز
+            function renderUnifiedLiveBar(data) {
+                if (!ACTIVE_VIRTUAL_TRADER) return;
                 const bar = document.getElementById("unifiedLiveBar");
+                if (!bar || !data || data.status !== "success") return;
+
+                const unit = data.currency_unit || "$";
+                const acc = data.account;
+                const dva = data.dva_engine || {};
+                const trades = Array.isArray(data.active_trades) ? data.active_trades : [];
+
                 const balEl = document.getElementById("liveBalanceCompact");
                 const fltEl = document.getElementById("liveFloatingCompact");
                 const ddEl = document.getElementById("liveDdCompact");
                 const dvaEl = document.getElementById("liveDvaCompact");
                 const tradesEl = document.getElementById("liveTradesCompact");
-                if (!bar) return;
 
+                if (acc && balEl) {
+                    const eqText = acc.equity !== null && acc.equity !== undefined
+                        ? ` | Eq: ${unit}${Number(acc.equity).toFixed(2)}`
+                        : "";
+                    balEl.textContent = `${acc.name}: ${unit}${Number(acc.balance).toFixed(2)}${eqText}`;
+                }
+
+                if (acc && fltEl) {
+                    const flt = Number(acc.floating_pnl || 0);
+                    fltEl.textContent = `Float: ${formatSignedMoney(flt, unit)}`;
+                    fltEl.className = flt > 0
+                        ? "px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold"
+                        : (flt < 0
+                            ? "px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 font-bold"
+                            : "px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300");
+                }
+
+                if (acc && ddEl) {
+                    const curDd = (Number(acc.current_drawdown_pct || 0) * 100).toFixed(2);
+                    const maxDd = (Number(acc.max_drawdown_pct || 0.1) * 100).toFixed(0);
+                    ddEl.textContent = `DD: ${curDd}%/${maxDd}%`;
+                }
+
+                if (dvaEl) {
+                    const parts = [];
+                    parts.push(dva.circuit_breaker_active ? "CB: ACTIVE" : "DVA: OK");
+                    if (dva.last_lot_size) parts.push(`Lot ${Number(dva.last_lot_size).toFixed(2)}`);
+                    if (dva.last_risk_amount_usd) parts.push(`Risk ${unit}${Number(dva.last_risk_amount_usd).toFixed(2)}`);
+                    if (Number(dva.loss_to_recover || 0) > 0) {
+                        const hz = dva.recovery_horizon_trades ? `/${dva.recovery_horizon_trades}t` : "";
+                        parts.push(`Rec ${unit}${Number(dva.loss_to_recover).toFixed(2)}${hz}`);
+                    }
+                    dvaEl.textContent = parts.join(" | ");
+                    dvaEl.className = dva.circuit_breaker_active
+                        ? "px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/50 text-rose-200 shrink-0 font-bold"
+                        : "px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 shrink-0";
+                }
+
+                if (tradesEl) {
+                    if (!trades.length) {
+                        tradesEl.innerHTML = `<span class="text-slate-400">Open: 0</span>`;
+                    } else {
+                        tradesEl.innerHTML = trades.map(t => {
+                            const isBuy = String(t.side).toUpperCase() === "BUY";
+                            const flt = t.floating_pnl;
+                            const pnlClass = flt > 0
+                                ? "text-emerald-300"
+                                : (flt < 0 ? "text-rose-300" : "text-slate-300");
+                            const sideClass = isBuy ? "text-emerald-400" : "text-rose-400";
+                            const tp1Tag = t.tp1_hit ? " TP1✓" : "";
+                            return `
+                                <span class="px-2 py-0.5 rounded bg-slate-900/95 border border-slate-700/80 inline-flex items-center gap-1">
+                                    <span class="${sideClass} font-bold">${t.side}</span>
+                                    <span class="text-white font-semibold">${t.symbol}</span>
+                                    <span class="text-slate-400">(${Number(t.remaining_volume).toFixed(2)})</span>
+                                    <span class="${pnlClass} font-bold">${formatSignedMoney(flt, unit)}</span>
+                                    <span class="text-amber-300">${tp1Tag}</span>
+                                </span>
+                            `;
+                        }).join("");
+                    }
+                }
+
+                syncUnifiedBottomLayout();
+            }
+
+            async function pollUnifiedLiveBar() {
+                if (!ACTIVE_VIRTUAL_TRADER || isPollingTelemetry) return;
+                isPollingTelemetry = true;
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 3000);
                 try {
-                    const res = await fetch("{% url 'api_live_telemetry' %}", { cache: "no-store" });
-                    if (!res.ok) {
-                        throw new Error(`HTTP ${res.status}`);
-                    }
+                    const res = await fetch("{% url 'api_live_telemetry' %}", { signal: controller.signal });
+                    if (!res.ok) return;
                     const data = await res.json();
-                    const unit = data.currency_unit || "$";
-                    const acc = data.account;
-                    const dva = data.dva_engine || {};
-                    const activeTrades = Array.isArray(data.active_trades) ? data.active_trades : [];
-
-                    if (acc) {
-                        const eqVal = acc.equity != null ? Number(acc.equity) : Number(acc.balance);
-                        if (balEl) {
-                            balEl.textContent = `Bal: ${unit}${Number(acc.balance).toFixed(2)} | Eq: ${unit}${eqVal.toFixed(2)}`;
-                        }
-
-                        if (fltEl) {
-                            const fltNum = acc.floating_pnl != null ? Number(acc.floating_pnl) : null;
-                            if (fltNum !== null) {
-                                fltEl.textContent = `Float: ${formatSignedMoney(fltNum, unit)}`;
-                                fltEl.className = fltNum >= 0
-                                    ? "px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-bold"
-                                    : "px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300 font-bold";
-                            } else {
-                                fltEl.textContent = "Float: N/A";
-                                fltEl.className = "px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-400";
-                            }
-                        }
-
-                        if (ddEl) {
-                            const curPct = (Number(acc.current_drawdown_pct || 0) <= 1
-                                ? Number(acc.current_drawdown_pct || 0) * 100
-                                : Number(acc.current_drawdown_pct || 0)).toFixed(1);
-                            const maxPct = (Number(acc.max_drawdown_pct || 0.10) <= 1
-                                ? Number(acc.max_drawdown_pct || 0.10) * 100
-                                : Number(acc.max_drawdown_pct || 0.10)).toFixed(1);
-                            ddEl.textContent = `Peak: ${unit}${Number(acc.peak_balance || 0).toFixed(2)} | DD: ${curPct}%/${maxPct}%`;
-                        }
-                    } else if (balEl) {
-                        balEl.textContent = "Bal: N/A";
-                    }
-
-                    if (dvaEl) {
-                        const cbState = dva.circuit_breaker_active ? "🔒 قفل (CB)" : "🟢 فعال";
-                        const recVal = Number(dva.loss_to_recover || 0);
-                        const recoverTxt = recVal > 0 ? ` | جبران: ${unit}${recVal.toFixed(2)}` : "";
-                        const lotTxt = dva.last_lot_size != null && Number(dva.last_lot_size) > 0
-                            ? ` | لات: ${Number(dva.last_lot_size).toFixed(2)}`
-                            : "";
-                        dvaEl.textContent = `DVA ${cbState}${lotTxt}${recoverTxt}`;
-                        dvaEl.className = dva.circuit_breaker_active
-                            ? "px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/40 text-rose-300 font-bold shrink-0"
-                            : "px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 shrink-0";
-                    }
-
-                    if (tradesEl) {
-                        if (!activeTrades.length) {
-                            tradesEl.innerHTML = `<span class="text-slate-400 shrink-0">Open: 0</span>`;
-                        } else {
-                            tradesEl.innerHTML = activeTrades.map(t => {
-                                const isBuy = (t.side || "").toUpperCase() === "BUY";
-                                const sideColor = isBuy
-                                    ? "text-emerald-300 border-emerald-500/35 bg-emerald-500/10"
-                                    : "text-rose-300 border-rose-500/35 bg-rose-500/10";
-                                const tp1Badge = t.tp1_hit ? ` · <span class="text-amber-300">TP1/BE ✓</span>` : "";
-                                const fPnlNum = t.floating_pnl != null ? Number(t.floating_pnl) : null;
-                                const fPnlHtml = fPnlNum !== null
-                                    ? ` · <strong class="${fPnlNum >= 0 ? "text-emerald-300" : "text-rose-300"}">${formatSignedMoney(fPnlNum, unit)}</strong>`
-                                    : "";
-
-                                return `
-                                    <span class="px-2 py-0.5 rounded border ${sideColor} shrink-0">
-                                        #${t.id} <strong>${t.symbol}</strong> ${t.side} [${t.status}${tp1Badge}]
-                                        · Vol:${Number(t.remaining_volume).toFixed(2)}/${Number(t.initial_volume).toFixed(2)}
-                                        · Entry:${t.entry_price} · SL:${t.stop_loss} · TP:${t.take_profit}${fPnlHtml}
-                                    </span>
-                                `;
-                            }).join("");
-                        }
-                    }
-
-                    requestAnimationFrame(syncUnifiedBottomLayout);
-                } catch (e) {
-                    console.error("Unified live bar error:", e);
-                    if (fltEl) {
-                        fltEl.textContent = "Float: خطا";
-                        fltEl.className = "px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300";
-                    }
-                    requestAnimationFrame(syncUnifiedBottomLayout);
+                    renderUnifiedLiveBar(data);
+                } catch (err) {
+                    // جلوگیری از انباشت درخواست در زمان تاخیر موقت
+                } finally {
+                    clearTimeout(timeoutId);
+                    isPollingTelemetry = false;
                 }
             }
-            // برای دسترسی از دکمه بستن معاملات مجازی در بیرون DOMContentLoaded
+
+            function showSignalToast(sig) {
+                const toast = document.getElementById("signalToast");
+                const card = document.getElementById("toastCard");
+                const iconBox = document.getElementById("toastIconBox");
+                const title = document.getElementById("toastTitle");
+                const badge = document.getElementById("toastStrategyBadge");
+                const desc = document.getElementById("toastDesc");
+                const setupEl = document.getElementById("toastSetup");
+                const sub = document.getElementById("toastSub");
+
+                const isBuy = sig.action === "BUY";
+                const meta = getStrategyMeta(sig);
+
+                syncUnifiedBottomLayout();
+
+                title.textContent = isBuy
+                    ? `سیگنال خرید (${sig.symbol})`
+                    : `سیگنال فروش (${sig.symbol})`;
+
+                badge.textContent = meta.label;
+                desc.textContent = meta.levelsText || `${sig.action} • ${sig.symbol}`;
+                setupEl.textContent = meta.setupText;
+                sub.textContent = meta.dvaText;
+
+                if (isBuy) {
+                    card.className = meta.isScalp
+                        ? "bg-[#050812] border border-cyan-400 rounded-xl p-4 shadow-[0_0_24px_rgba(34,211,238,0.35)] flex items-start gap-4 min-w-[350px] max-w-[440px] relative"
+                        : "bg-[#050812] border border-[#2bffd0] rounded-xl p-4 shadow-[0_0_20px_rgba(43,255,208,0.3)] flex items-start gap-4 min-w-[350px] max-w-[440px] relative";
+                    iconBox.className = "w-12 h-12 rounded-full flex items-center justify-center bg-emerald-900/40 text-[#2bffd0] shrink-0 mt-1";
+                    badge.className = meta.isScalp
+                        ? "text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-400/40"
+                        : "text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300";
+                } else {
+                    card.className = meta.isScalp
+                        ? "bg-[#050812] border border-amber-400 rounded-xl p-4 shadow-[0_0_24px_rgba(251,191,36,0.35)] flex items-start gap-4 min-w-[350px] max-w-[440px] relative"
+                        : "bg-[#050812] border border-[#ff007f] rounded-xl p-4 shadow-[0_0_20px_rgba(255,0,127,0.3)] flex items-start gap-4 min-w-[350px] max-w-[440px] relative";
+                    iconBox.className = "w-12 h-12 rounded-full flex items-center justify-center bg-rose-900/40 text-[#ff007f] shrink-0 mt-1";
+                    badge.className = meta.isScalp
+                        ? "text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40"
+                        : "text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300";
+                }
+
+                toast.classList.remove("translate-y-20", "opacity-0");
+                toast.classList.add("translate-y-0", "opacity-100");
+
+                clearTimeout(toastTimeout);
+                toastTimeout = setTimeout(() => {
+                    toast.classList.remove("translate-y-0", "opacity-100");
+                    toast.classList.add("translate-y-20", "opacity-0");
+                }, 10000);
+            }
+
+            async function checkForNewSignals() {
+                if (!SEND_TELEGRAMSIGNAL || isCheckingSignals) return;
+                isCheckingSignals = true;
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 3500);
+                try {
+                    const url = lastSignalId === null
+                        ? `{% url 'api_check_signals' %}`
+                        : `{% url 'api_check_signals' %}?last_seen_id=${lastSignalId}`;
+
+                    const response = await fetch(url, { signal: controller.signal });
+                    if (!response.ok) return;
+
+                    const data = await response.json();
+                    if (data.status === "disabled") return;
+
+                    if (data.status === "init") {
+                        lastSignalId = data.last_id;
+                        return;
+                    }
+
+                    if (data.status === "success" && Array.isArray(data.new_signals) && data.new_signals.length > 0) {
+                        data.new_signals.forEach(sig => {
+                            const meta = getStrategyMeta(sig);
+                            playSignalSound(sig.action, meta.isScalp);
+                            showSignalToast(sig);
+                            lastSignalId = Math.max(lastSignalId || 0, sig.id);
+                        });
+                    }
+                } catch (error) {
+                    // سکوت در صورت تایم‌اوت یا خطای موقت شبکه
+                } finally {
+                    clearTimeout(timeoutId);
+                    isCheckingSignals = false;
+                }
+            }
+
+            // بارگذاری اولیه هماهنگ‌شده با تنظیمات .env
+            syncUnifiedBottomLayout();
+            window.addEventListener("resize", syncUnifiedBottomLayout);
             window.pollUnifiedLiveBar = pollUnifiedLiveBar;
 
-            window.addEventListener("resize", syncUnifiedBottomLayout);
+            if (ACTIVE_VIRTUAL_TRADER) {
+                pollUnifiedLiveBar();
+                setInterval(pollUnifiedLiveBar, 2500);
+            }
 
-            syncUnifiedBottomLayout();
-            setTimeout(checkForNewSignals, 1000);
-            setInterval(checkForNewSignals, 5000);
-
-            pollUnifiedLiveBar();
-            setInterval(pollUnifiedLiveBar, 1500);
+            if (SEND_TELEGRAMSIGNAL) {
+                checkForNewSignals();
+                setInterval(checkForNewSignals, 5000);
+            }
         });
 
-        // 🟢 بستن فوری تمام معاملات مجازی باز  
         async function closeAllVirtualTradesNow() {
             const btn = document.getElementById("btnCloseAllVirtualTrades");
-            if (!btn || btn.disabled) return;
+            if (!btn || btn.dataset.busy === "1") return;
 
+            btn.dataset.busy = "1";
             const originalHtml = btn.innerHTML;
-            btn.disabled = true;
-            btn.innerHTML = `<span>در حال بستن...</span>`;
+            btn.innerHTML = `<span class="animate-spin inline-block">⏳</span><span>در حال بستن...</span>`;
+            btn.classList.add("opacity-70", "pointer-events-none");
 
             try {
-                const csrftoken = getCookie("csrftoken");
                 const res = await fetch("{% url 'api_close_all_virtual_trades' %}", {
                     method: "POST",
                     headers: {
-                        "X-CSRFToken": csrftoken || "{{ csrf_token }}",
+                        "X-CSRFToken": getCookie("csrftoken"),
                         "Content-Type": "application/json",
                     },
                 });
                 const data = await res.json();
-                if (res.ok && data.status === "success") {
-                    const tradesEl = document.getElementById("liveTradesCompact");
-                    const floatEl = document.getElementById("liveFloatingCompact");
-                    if (tradesEl) tradesEl.innerHTML = `<span class="text-slate-400">Open: 0</span>`;
-                    if (floatEl) floatEl.textContent = `Float: 0.00`;
-                    if (typeof pollUnifiedLiveBar === "function") {
-                        await pollUnifiedLiveBar();
+                if (data.status === "success") {
+                    btn.innerHTML = `<span>✅</span><span>${data.closed_count} بسته شد</span>`;
+                    if (typeof window.pollUnifiedLiveBar === "function") {
+                        await window.pollUnifiedLiveBar();
                     }
                 } else {
-                    alert("❌ خطا در بستن پوزیشن‌ها: " + (data.message || "نامشخص"));
+                    alert("خطا در بستن پوزیشن‌های مجازی: " + (data.message || "خطای نامشخص"));
                 }
             } catch (err) {
                 console.error("Close all virtual trades error:", err);
-                alert("❌ خطای ارتباط با سرور!");
+                alert("خطای ارتباط با سرور هنگام بستن پوزیشن‌های مجازی");
             } finally {
-                btn.disabled = false;
-                btn.innerHTML = originalHtml;
+                setTimeout(() => {
+                    btn.innerHTML = originalHtml;
+                    btn.classList.remove("opacity-70", "pointer-events-none");
+                    btn.dataset.busy = "0";
+                }, 1500);
             }
         }
     </script>

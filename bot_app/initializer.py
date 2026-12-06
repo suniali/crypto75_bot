@@ -15,11 +15,11 @@ from bot_app.loops.worker import start_ai_analysis_job,shutdown_ai_jobs,start_no
 from bot_app.models import TelegramUser,MarketCandle
 
 logger = logging.getLogger(__name__)
+ACTIVE_NDS_SIGNAL = config("ACTIVE_NDS_SIGNALS",True)
 
 
 
 async def on_startup(app):
-    await MarketCandle.objects.all().adelete()  # پاک کردن داده‌های کندل قبلی در هر بار راه‌اندازی  
     logger.info("⚡ Initializing MetaTrader 5 Connection...")
     mt5_initialized = await asyncio.to_thread(start_mt5_connection)
     if not mt5_initialized:
@@ -45,12 +45,15 @@ async def on_startup(app):
         ACTIVE_WORKERS["price_alert_monitor"] = price_alert_task
 
         # ۳. استارت ورکرهای RSI برای نمادهای واچ‌لیست کاربران
-        watchlist = await get_all_watchlist()
+        if ACTIVE_NDS_SIGNAL == True:
+            await MarketCandle.objects.all().adelete()  # پاک کردن داده‌های کندل قبلی در هر بار راه‌اندازی  
 
-        for item in watchlist:
-            start_ai_analysis_job(item.symbol,item.time_frame)
-        
-        start_notification_retry_job()
+            watchlist = await get_all_watchlist()
+
+            for item in watchlist:
+                start_ai_analysis_job(item.symbol,item.time_frame)
+            
+            start_notification_retry_job()
 
     except Exception as e:
         logger.exception("Error during background tasks startup: %s", e)
