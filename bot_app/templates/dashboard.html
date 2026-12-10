@@ -933,105 +933,110 @@
                 <details class="group" open>
 
                     <!-- ───────────── هدر ───────────── -->
-                    <summary class="flex cursor-pointer list-none flex-col items-start justify-between gap-4 md:flex-row md:items-center [&::-webkit-details-marker]:hidden">
+                    <summary class="flex cursor-pointer list-none flex-col items-stretch justify-between gap-3 xl:flex-row xl:items-center [&::-webkit-details-marker]:hidden">
 
-                        <div>
-                            <div class="flex flex-wrap items-center gap-2">
-                                <span class="rounded-lg border border-sky-500/20 bg-sky-500/10 px-2.5 py-0.5 font-mono text-xs font-bold text-sky-400">
+                        <!-- بخش عنوان و بج‌های وضعیت -->
+                        <div class="min-w-0 flex-1">
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="rounded-md border border-sky-500/20 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] font-bold text-sky-400">
                                     سطح {{ current_level_num }}
                                 </span>
-                                <span class="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 font-mono text-xs font-bold text-cyan-300">
+                                <span class="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[11px] font-bold text-cyan-300">
                                     DVA-AR · {{ dva_profile|default:"balanced"|upper }}
                                 </span>
-                                <span class="text-xs font-bold {{ trend_color }}">{{ trend_status }}</span>
+                                <span class="text-[11px] font-bold {{ trend_color }}">{{ trend_status }}</span>
 
                                 {% if dva_is_locked %}
-                                    <span class="rounded-lg border border-rose-500/50 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-rose-400">
-                                        🔒 قفل معامله · افت {{ dva_current_dd_pct }}% به سقف {{ dva_max_dd_limit_pct }}% رسید
+                                    <span class="rounded-md border border-rose-500/50 bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-400">
+                                        🔒 قفل · افت {{ dva_current_dd_pct }}% / سقف {{ dva_max_dd_limit_pct }}%
                                     </span>
                                 {% elif is_defensive %}
-                                    <span class="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-amber-300">
-                                        🛡️ حالت دفاعی (پله {{ defense_steps }} · -{{ defense_reduction_pct }}% ریسک) · افت {{ dva_current_dd_pct }}% از سقف {{ dva_max_dd_limit_pct }}%
+                                    <span class="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                                        🛡️ دفاعی · پله {{ defense_steps }} (-{{ defense_reduction_pct }}%) · افت {{ dva_current_dd_pct }}% / {{ dva_max_dd_limit_pct }}%
                                     </span>
                                 {% else %}
-                                    <span class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-400">
-                                        ✅ وضعیت عادی · افت {{ dva_current_dd_pct }}% از سقف {{ dva_max_dd_limit_pct }}%
+                                    <span class="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-400">
+                                        ✅ عادی · افت {{ dva_current_dd_pct }}% / {{ dva_max_dd_limit_pct }}%
                                     </span>
                                 {% endif %}
                             </div>
-                            <h2 class="mt-1 text-base font-bold tracking-tight text-white">نقشه راه رشد و مدیریت ریسک</h2>
+                            <h2 class="mt-1 text-sm font-bold tracking-tight text-white sm:text-base">نقشه راه رشد و مدیریت ریسک</h2>
                         </div>
 
-                        <div class="flex w-full flex-wrap items-stretch gap-2.5 border-t border-slate-800 pt-3 md:w-auto md:justify-end md:border-t-0 md:pt-0">
+                        <!-- کارت‌های متریک فشرده بدون حذف هیچ دیتایی -->
+                        <div class="flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-2 xl:flex-nowrap xl:border-t-0 xl:pt-0">
 
-                            <!-- پله دفاعی و درصد کاهش ریسک در هدر -->
-                            <div class="rounded-xl border {% if is_defensive or dva_is_locked %}border-amber-500/30 bg-amber-500/5{% else %}border-slate-800 bg-slate-900/90{% endif %} px-3 py-1.5">
-                                <span class="block text-[10px] text-slate-400">پله دفاعی</span>
-                                <div class="flex items-baseline gap-1.5">
-                                    <span class="font-mono text-sm font-black {% if dva_is_locked %}text-rose-400{% elif is_defensive %}text-amber-300{% else %}text-emerald-400{% endif %}">
+                            <!-- پله دفاعی و درصد کاهش ریسک -->
+                            <div class="whitespace-nowrap rounded-lg border {% if is_defensive or dva_is_locked %}border-amber-500/30 bg-amber-500/5{% else %}border-slate-800 bg-slate-900/90{% endif %} px-2.5 py-1">
+                                <span class="block text-[9px] leading-tight text-slate-400">پله دفاعی</span>
+                                <div class="flex items-baseline gap-1">
+                                    <span class="font-mono text-xs font-black {% if dva_is_locked %}text-rose-400{% elif is_defensive %}text-amber-300{% else %}text-emerald-400{% endif %}">
                                         پله {{ defense_steps }}
                                     </span>
                                     {% if dva_is_locked %}
-                                        <span class="font-mono text-[10px] font-bold text-rose-400">(-100%)</span>
+                                        <span class="font-mono text-[9px] font-bold text-rose-400">(-100%)</span>
                                     {% elif is_defensive and defense_reduction_pct > 0 %}
-                                        <span class="font-mono text-[10px] font-bold text-amber-300">(-{{ defense_reduction_pct }}%)</span>
+                                        <span class="font-mono text-[9px] font-bold text-amber-300">(-{{ defense_reduction_pct }}%)</span>
                                     {% endif %}
                                 </div>
                             </div>
 
-                            <!-- سلامت DVA به صورت درصد -->
-                            <div class="rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5">
-                                <span class="block text-[10px] text-slate-400">سلامت DVA</span>
-                                <span class="font-mono text-sm font-black
+                            <!-- سلامت DVA -->
+                            <div class="whitespace-nowrap rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1">
+                                <span class="block text-[9px] leading-tight text-slate-400">سلامت DVA</span>
+                                <span class="font-mono text-xs font-black
                                     {% if dva_is_locked or dva_health_pct < 35 %}text-rose-400{% elif dva_health_pct < 70 %}text-amber-300{% else %}text-cyan-300{% endif %}">
                                     {{ dva_health_pct }}%
                                 </span>
                             </div>
 
                             <!-- قلب‌های مرحله / جبران -->
-                            <div class="rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5">
-                                <span class="block text-[10px] text-slate-500">
+                            <div class="whitespace-nowrap rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1">
+                                <span class="block text-[9px] leading-tight text-slate-500">
                                     {% if is_in_loss %}قلب لازم برای جبران{% else %}قلب‌های این مرحله{% endif %}
                                 </span>
                                 {% if is_in_loss %}
-                                    <span class="font-mono text-sm font-black text-rose-400">❤️ {{ required_recovery_hearts }}</span>
+                                    <span class="font-mono text-xs font-black text-rose-400">❤️ {{ required_recovery_hearts }}</span>
                                 {% else %}
-                                    <span class="flex items-center gap-0.5 text-sm" dir="ltr">
+                                    <span class="inline-flex items-center gap-0.5 text-xs" dir="ltr">
                                         {% for filled in stage_heart_slots %}
                                             <span class="{% if filled %}opacity-100{% else %}opacity-25 grayscale{% endif %}">❤️</span>
                                         {% endfor %}
-                                        <span class="ml-1.5 font-mono text-xs font-bold text-sky-400">{{ earned_hearts_in_level }}/{{ target_hearts }}</span>
+                                        <span class="ml-1 font-mono text-[11px] font-bold text-sky-400">{{ earned_hearts_in_level }}/{{ target_hearts }}</span>
                                     </span>
                                 {% endif %}
                             </div>
 
                             <!-- ریسک معامله بعدی -->
-                            <div class="rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5">
-                                <span class="block text-[10px] text-slate-500">ریسک معامله بعدی</span>
-                                <span class="font-mono text-sm font-black {% if dva_is_locked %}text-rose-400{% elif is_defensive %}text-amber-300{% else %}text-emerald-400{% endif %}">
-                                    {% if dva_is_locked %}{{ unit }}0.00{% elif is_defensive %}{{ unit }}{{ current_risk }}{% else %}{{ unit }}{{ dva_next_total_risk }}{% endif %}
-                                </span>
-                                {% if not dva_is_locked and not is_defensive %}
-                                    <span class="font-mono text-[10px] text-slate-400">({{ dva_next_total_risk_pct }}%)</span>
-                                {% endif %}
+                            <div class="whitespace-nowrap rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1">
+                                <span class="block text-[9px] leading-tight text-slate-500">ریسک معامله بعدی</span>
+                                <div class="flex items-baseline gap-1">
+                                    <span class="font-mono text-xs font-black {% if dva_is_locked %}text-rose-400{% elif is_defensive %}text-amber-300{% else %}text-emerald-400{% endif %}">
+                                        {% if dva_is_locked %}{{ unit }}0.00{% elif is_defensive %}{{ unit }}{{ current_risk }}{% else %}{{ unit }}{{ dva_next_total_risk }}{% endif %}
+                                    </span>
+                                    {% if not dva_is_locked and not is_defensive %}
+                                        <span class="font-mono text-[9px] text-slate-400">({{ dva_next_total_risk_pct }}%)</span>
+                                    {% endif %}
+                                </div>
                             </div>
 
                             <!-- کیفیت معامله‌گر -->
-                            <div class="hidden rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-1.5 sm:block">
-                                <span class="block text-[10px] text-slate-500">کیفیت معامله‌گر</span>
-                                <span class="font-mono text-sm font-black
+                            <div class="whitespace-nowrap rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1">
+                                <span class="block text-[9px] leading-tight text-slate-500">کیفیت معامله‌گر</span>
+                                <span class="font-mono text-xs font-black
                                     {% if quality_score >= 70 %}text-emerald-400{% elif quality_score >= 40 %}text-amber-400{% else %}text-rose-400{% endif %}">
-                                    {{ quality_score }}<span class="text-[10px] font-bold text-slate-500">/۱۰۰</span>
+                                    {{ quality_score }}<span class="text-[9px] font-bold text-slate-500">/۱۰۰</span>
                                 </span>
                             </div>
 
                             <!-- دکمه جزئیات -->
-                            <div class="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-xs text-slate-400 transition-colors group-open:text-sky-400">
-                                <span class="text-[11px]">جزئیات</span>
-                                <svg class="h-4 w-4 transition-transform duration-300 group-open:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <div class="flex shrink-0 items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/80 px-2 py-1.5 text-[11px] text-slate-400 transition-colors group-open:text-sky-400">
+                                <span>جزئیات</span>
+                                <svg class="h-3.5 w-3.5 transition-transform duration-300 group-open:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                                 </svg>
                             </div>
+
                         </div>
                     </summary>
 
