@@ -246,14 +246,21 @@ def _broker_sync_worker():
             pending_trades = TradeJournal.objects.filter(result="PENDING")
             synced_count = 0
 
-            # گروه‌بندی همه‌ی دیل‌های خروج هر پوزیشن (برای خروج‌های جزئی)
             closing_deals = defaultdict(list)
+            opening_deals = defaultdict(list)
             for deal in deals:
                 if deal.type not in (mt5.DEAL_TYPE_BUY, mt5.DEAL_TYPE_SELL):
                     continue
-                if deal.entry not in (mt5.DEAL_ENTRY_OUT, mt5.DEAL_ENTRY_OUT_BY, mt5.DEAL_ENTRY_INOUT):
-                    continue
-                closing_deals[deal.position_id].append(deal)
+                if deal.entry in (mt5.DEAL_ENTRY_OUT, mt5.DEAL_ENTRY_OUT_BY, mt5.DEAL_ENTRY_INOUT):
+                    closing_deals[deal.position_id].append(deal)
+                elif deal.entry == mt5.DEAL_ENTRY_IN:
+                    opening_deals[deal.position_id].append(deal)
+
+            def _wavg(ds):
+                vol = sum((Decimal(str(d.volume)) for d in ds), Decimal("0"))
+                if vol <= 0:
+                    return Decimal(str(ds[-1].price))
+                return sum((Decimal(str(d.price)) * Decimal(str(d.volume)) for d in ds), Decimal("0")) / vol
 
             for ticket, pos_deals in closing_deals.items():
                 if TradeJournal.objects.filter(position_id=ticket).exists() and (
@@ -261,36 +268,38 @@ def _broker_sync_worker():
                 ):
                     continue
 
-                # اگر بخشی از پوزیشن هنوز باز است، هنوز بسته نشده؛ رد شو
+                # اگر بخشی از پوزیشن هنوز باز است، رد شو
                 if mt5.positions_get(ticket=ticket):
                     continue
 
+                in_deals = opening_deals.get(ticket, [])
+                all_deals = pos_deals + in_deals
                 last_deal = max(pos_deals, key=lambda d: d.time)
 
                 total_volume = sum((Decimal(str(d.volume)) for d in pos_deals), Decimal("0"))
-                commission = sum((Decimal(str(d.commission)) for d in pos_deals), Decimal("0"))
-                swap = sum((Decimal(str(d.swap)) for d in pos_deals), Decimal("0"))
-                net_profit = sum((Decimal(str(d.profit)) for d in pos_deals), Decimal("0"))
-                profit = net_profit + commission + swap
+                gross_profit = sum((Decimal(str(d.profit)) for d in all_deals), Decimal("0"))
+                commission = sum((Decimal(str(d.commission)) for d in all_deals), Decimal("0"))
+                swap = sum((Decimal(str(d.swap)) for d in all_deals), Decimal("0"))
 
-                # میانگین وزنی قیمت خروج
-                if total_volume > 0:
-                    exit_price = sum(
-                        (Decimal(str(d.price)) * Decimal(str(d.volume)) for d in pos_deals),
-                        Decimal("0"),
-                    ) / total_volume
+                exit_price = _wavg(pos_deals)
+                exit_time = datetime.fromtimestamp(last_deal.time, tz=timezone.utc)
+
+                if in_deals:
+                    first_in = min(in_deals, key=lambda d: d.time)
+                    entry_price = _wavg(in_deals)
+                    entry_time = datetime.fromtimestamp(first_in.time, tz=timezone.utc)
+                    trade_type = "BUY" if first_in.type == mt5.DEAL_TYPE_BUY else "SELL"
                 else:
-                    exit_price = Decimal(str(last_deal.price))
+                    # دیل ورود پیدا نشد: دیل بستن خلاف جهت پوزیشن است
+                    entry_price, entry_time = exit_price, exit_time
+                    trade_type = "SELL" if last_deal.type == mt5.DEAL_TYPE_BUY else "BUY"
 
-                if net_profit > 0:
+                if gross_profit > 0:
                     result = "WIN"
-                elif net_profit < 0:
+                elif gross_profit < 0:
                     result = "LOSS"
                 else:
                     result = "BE"
-
-                deal_time = datetime.fromtimestamp(last_deal.time, tz=timezone.utc)
-                trade_type = "BUY" if last_deal.type == mt5.DEAL_TYPE_BUY else "SELL"
 
                 TradeJournal.objects.update_or_create(
                     position_id=ticket,
@@ -300,15 +309,15 @@ def _broker_sync_worker():
                         market_type=MarketType.FOREX,
                         trade_type=trade_type,
                         volume=total_volume,
-                        entry_price=exit_price,
+                        entry_price=entry_price,
                         exit_price=exit_price,
-                        profit=profit,
+                        profit=gross_profit,          # ناخالص؛ کمیسیون و سواپ جدا در net_profit لحاظ می‌شود
                         commission=commission,
                         swap=swap,
                         result=result,
                         notes="همگام‌سازی ساده از متاتریدر",
-                        entry_time=deal_time,
-                        exit_time=deal_time,
+                        entry_time=entry_time,
+                        exit_time=exit_time,
                         is_active=True,
                     ),
                 )
