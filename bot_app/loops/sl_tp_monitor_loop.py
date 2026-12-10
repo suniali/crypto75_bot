@@ -5,7 +5,7 @@ import logging
 from decouple import config
 from datetime import datetime
 
-from bot_app.services.analysis_service import calculate_trading_metrics
+from bot_app.services.analysis_service import calculate_trading_metrics,format_dva_telegram_summary
 from bot_app.services.mt5_service import (
     check_recent_closed_positions,
     get_open_positions,
@@ -380,7 +380,7 @@ async def sl_tp_monitor_loop(chat_id: int, bot):
                     backup_database()  # ایجاد بک‌آپ قبل از ارسال  گزارش
 
                     user_obj = await TelegramUser.objects.filter(chat_id=chat_id).afirst()
-                    metrics = await asyncio.to_thread(calculate_trading_metrics,period='daily', user=user_obj)
+                    metrics = await asyncio.to_thread(calculate_trading_metrics, period='daily', user=user_obj)
 
                     if metrics and metrics.get('total_trades', 0) > 0:
                         # profits_history برای نمودار: اختلاف‌های منحنی تجمعی
@@ -395,16 +395,23 @@ async def sl_tp_monitor_loop(chat_id: int, bot):
 
                         net = metrics['total_net_profit']
                         net_icon = "🚀" if net >= 0 else "🔻"
+                        dva_summary = format_dva_telegram_summary(metrics)
+
                         short_caption = (
                             f"📊 <b>گزارش عملکرد امروز</b> ({datetime.now().strftime('%Y-%m-%d')})\n"
                             f"{net_icon} سود/زیان خالص: <b><code>{_money(net)}</code></b>\n"
                             f"🎯 وین‌ریت: <code>%{metrics['win_rate']:.1f}</code> | "
-                            f"🔢 معاملات: <code>{metrics['total_trades']}</code>"
+                            f"🔢 معاملات: <code>{metrics['total_trades']}</code>\n\n"
+                            f"{dva_summary}"
                         )
 
                         if chart_buf:
-                            await bot.send_photo(chat_id=chat_id, photo=chart_buf,
-                                                caption=short_caption, parse_mode="HTML")
+                            await bot.send_photo(
+                                chat_id=chat_id,
+                                photo=chart_buf,
+                                caption=short_caption,
+                                parse_mode="HTML",
+                            )
                             if hasattr(chart_buf, 'close'):
                                 chart_buf.close()
 
@@ -416,6 +423,7 @@ async def sl_tp_monitor_loop(chat_id: int, bot):
                                     buf.close()
 
                         sections = build_full_report_sections(metrics, "گزارش کامل عملکرد امروز")
+                        sections.append(dva_summary)
                         for part in pack_sections(sections):
                             await bot.send_message(chat_id=chat_id, text=part, parse_mode="HTML")
                     

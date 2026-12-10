@@ -1,5 +1,4 @@
 import io
-import os
 import json
 import math
 import logging
@@ -309,69 +308,12 @@ def current_loss_streak(trades):
             break
     return n
 
-def trader_quality_score(trades, base_risk):
-    """امتیاز کیفیت تریدر بین 0 تا 1. ترتیب trades باید زمانی باشد."""
-    kinds = [classify_trade(t) for t in trades]
-    profits = [Decimal(str(t.net_profit)) for t in trades]
-
-    n_wins = kinds.count('win')
-    n_losses = kinds.count('loss')
-    decisive = n_wins + n_losses              # بریک‌ایون‌ها حساب نمی‌شوند
-    if decisive < MIN_TRADES_FOR_SCORE:
-        return Decimal('0.5')
-
-    gross_win = sum((p for p, k in zip(profits, kinds) if k == 'win'), Decimal('0'))
-    gross_loss = -sum((p for p, k in zip(profits, kinds) if k == 'loss'), Decimal('0'))
-
-    # ۱) وین‌ریت: 40% -> 0 ، 70% -> 1
-    win_rate = Decimal(n_wins) / Decimal(decisive)
-    wr_score = _clamp01((win_rate - Decimal('0.40')) / Decimal('0.30'))
-
-    # ۲) پروفیت‌فاکتور: 1.0 -> 0 ، 2.0 -> 1
-    if gross_loss == 0:
-        pf_score = Decimal('1') if gross_win > 0 else Decimal('0')
-    else:
-        pf_score = _clamp01(gross_win / gross_loss - Decimal('1'))
-
-    # ۳) ثبات: حداکثر افت سرمایه (همه‌ی معاملات، چون پول واقعی است)
-    equity = peak = max_dd = Decimal('0')
-    for p in profits:
-        equity += p
-        peak = max(peak, equity)
-        max_dd = max(max_dd, peak - equity)
-    dd_hearts = max_dd / base_risk if base_risk > 0 else Decimal('10')
-    dd_score = _clamp01(Decimal('1') - dd_hearts / Decimal('10'))
-
-    return (Decimal('0.30') * wr_score +
-            Decimal('0.30') * pf_score +
-            Decimal('0.40') * dd_score)
-
 
 def target_hearts_from_score(score):
     """امتیاز 1 -> 4 قلب ، امتیاز 0 -> 10 قلب"""
     span = MAX_HEARTS_WEAK - MIN_HEARTS_STRONG
     return MAX_HEARTS_WEAK - int((score * span).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
-
-def smoothed_required_hearts(trades, base_risk):
-    """
-    از ابتدای تاریخچه جلو می‌رود؛ هر EVAL_EVERY معامله، امتیاز را روی
-    SCORE_WINDOW معامله‌ی آخر حساب می‌کند و required_hearts را حداکثر
-    یک پله به سمت هدف می‌برد. بدون نیاز به ذخیره در دیتابیس.
-    Returns: (required_hearts, آخرین امتیاز)
-    """
-    hearts = START_REQUIRED_HEARTS
-    score = Decimal('0.5')
-    for i in range(EVAL_EVERY, len(trades) + 1, EVAL_EVERY):
-        window = trades[max(0, i - SCORE_WINDOW):i]
-        score = trader_quality_score(window, base_risk)
-        target = target_hearts_from_score(score)
-        if target > hearts:
-            hearts += 1
-        elif target < hearts:
-            hearts -= 1
-    hearts = max(MIN_HEARTS_STRONG, min(MAX_HEARTS_WEAK, hearts))
-    return hearts, score
 
 
 def risk_from_reserve(reserve, base_risk, required_hearts, prev_risk=None):
@@ -416,17 +358,166 @@ def defensive_risk(base_risk, level_risk, total_net_profit, streak_steps=0):
         reason = 'streak'
     return risk, steps, reason
 
+def _normalize_dva_profile(user) -> str:
+    raw_profile = str(getattr(user, "risk_profile", "") or "").strip().lower()
+    alias_map = {
+        "low": "conservative",
+        "conservative": "conservative",
+        "moderate": "balanced",
+        "balanced": "balanced",
+        "high": "aggressive",
+        "aggressive": "aggressive",
+    }
+    return alias_map.get(raw_profile, "balanced")
+
+
+def _compute_peak_and_dd(trades, initial_bal: Decimal):
+    """محاسبه اوج سود خالص، موجودی فعلی، زیان تا قله و افت درصدی واقعی."""
+    running_pnl = Decimal("0.00")
+    peak_pnl = Decimal("0.00")
+    for t in trades:
+        running_pnl += Decimal(str(t.net_profit or 0))
+        if running_pnl > peak_pnl:
+            peak_pnl = running_pnl
+
+    current_equity = max(Decimal("0.01"), initial_bal + running_pnl)
+    peak_equity = max(current_equity, initial_bal + peak_pnl)
+    loss_to_recover = max(Decimal("0.00"), peak_equity - current_equity)
+    dd_pct = ((loss_to_recover / peak_equity) * Decimal("100")) if peak_equity > 0 else Decimal("0.00")
+    return running_pnl, current_equity, peak_equity, loss_to_recover, dd_pct
+
+def trader_quality_score(trades, base_risk, max_dd_pct: Decimal = Decimal("12.0")):
+    """امتیاز کیفیت تریدر بین 0 تا 1 با لحاظ انضباط DVA و تخطی از ریسک. ترتیب trades باید زمانی باشد."""
+    kinds = [classify_trade(t) for t in trades]
+    profits = [Decimal(str(t.net_profit)) for t in trades]
+
+    n_wins = kinds.count('win')
+    n_losses = kinds.count('loss')
+    decisive = n_wins + n_losses              # بریک‌ایون‌ها حساب نمی‌شوند
+    if decisive < MIN_TRADES_FOR_SCORE:
+        return Decimal('0.5')
+
+    gross_win = sum((p for p, k in zip(profits, kinds) if k == 'win'), Decimal('0'))
+    gross_loss = -sum((p for p, k in zip(profits, kinds) if k == 'loss'), Decimal('0'))
+
+    # ۱) وین‌ریت: 40% -> 0 ، 70% -> 1
+    win_rate = Decimal(n_wins) / Decimal(decisive)
+    wr_score = _clamp01((win_rate - Decimal('0.40')) / Decimal('0.30'))
+
+    # ۲) پروفیت‌فاکتور: 1.0 -> 0 ، 2.0 -> 1
+    if gross_loss == 0:
+        pf_score = Decimal('1') if gross_win > 0 else Decimal('0')
+    else:
+        pf_score = _clamp01(gross_win / gross_loss - Decimal('1'))
+
+    # ۳) ثبات و انضباط DVA: حداکثر افت سرمایه و تخطی از سقف ریسک
+    equity = peak = max_dd = Decimal('0')
+    violated_count = 0
+    risk_cap = base_risk * Decimal('1.25') if base_risk > 0 else Decimal('0')
+    for p, k in zip(profits, kinds):
+        equity += p
+        peak = max(peak, equity)
+        max_dd = max(max_dd, peak - equity)
+        if k == 'loss' and risk_cap > 0 and abs(p) > risk_cap:
+            violated_count += 1
+
+    dd_hearts = max_dd / base_risk if base_risk > 0 else Decimal('10')
+    dd_score = _clamp01(Decimal('1') - dd_hearts / Decimal('10'))
+
+    # جریمه انضباطی بر اساس نسبت معاملات متخلف
+    violation_ratio = Decimal(violated_count) / Decimal(max(1, n_losses))
+    dva_discipline_score = _clamp01(Decimal('1') - violation_ratio)
+
+    # در نظر گرفتن سقف افت مجاز پروفایل DVA
+    safe_dd_limit = max(Decimal('1.0'), max_dd_pct)
+    dd_ratio_score = _clamp01(Decimal('1') - (dd_hearts * Decimal('2.5')) / safe_dd_limit)
+    combined_stability = (dd_score + dd_ratio_score) / Decimal('2')
+
+    return (
+        Decimal('0.25') * wr_score
+        + Decimal('0.25') * pf_score
+        + Decimal('0.30') * combined_stability
+        + Decimal('0.20') * dva_discipline_score
+    )
+
+
+def smoothed_required_hearts(trades, base_risk, max_dd_pct: Decimal = Decimal("12.0")):
+    """
+    از ابتدای تاریخچه جلو می‌رود؛ هر EVAL_EVERY معامله، امتیاز را روی
+    SCORE_WINDOW معامله‌ی آخر حساب می‌کند و required_hearts را حداکثر
+    یک پله به سمت هدف می‌برد. بدون نیاز به ذخیره در دیتابیس.
+    Returns: (required_hearts, آخرین امتیاز)
+    """
+    hearts = START_REQUIRED_HEARTS
+    score = Decimal('0.5')
+    for i in range(EVAL_EVERY, len(trades) + 1, EVAL_EVERY):
+        window = trades[max(0, i - SCORE_WINDOW):i]
+        score = trader_quality_score(window, base_risk, max_dd_pct=max_dd_pct)
+        target = target_hearts_from_score(score)
+        if target > hearts:
+            hearts += 1
+        elif target < hearts:
+            hearts -= 1
+    hearts = max(MIN_HEARTS_STRONG, min(MAX_HEARTS_WEAK, hearts))
+    return hearts, score
+
+
+def _build_dva_engine_state(
+    user,
+    base_risk: Decimal,
+    current_equity: Decimal,
+    peak_equity: Decimal,
+    loss_to_recover: Decimal,
+    dd_pct: Decimal,
+):
+    """ساخت DVAARRiskEngine هماهنگ با پروفایل کاربر و استخراج وضعیت کامل DVA-AR."""
+    profile_name = _normalize_dva_profile(user)
+    cfg = DVAARConfig.from_profile(
+        profile_name,
+        account_balance=float(current_equity),
+        peak_balance=float(peak_equity),
+        risk_per_trade_pct=float(
+            (base_risk / current_equity) if current_equity > 0 else Decimal("0.01")
+        ),
+    )
+    engine = DVAARRiskEngine(cfg)
+    base_amt, adr_amt, is_locked = engine.risk_budget(
+        current_drawdown_pct=float(dd_pct / Decimal("100")),
+        loss_to_recover=float(loss_to_recover),
+    )
+    max_dd_limit_pct = (Decimal(str(cfg.max_drawdown_pct)) * Decimal("100")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    recovery_horizon = int(cfg.recovery_horizon_trades)
+    return {
+        "profile_name": profile_name,
+        "engine": engine,
+        "cfg": cfg,
+        "base_amt": Decimal(str(base_amt)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        "adr_amt": Decimal(str(adr_amt)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        "is_locked": bool(is_locked),
+        "max_dd_limit_pct": max_dd_limit_pct,
+        "recovery_horizon": recovery_horizon,
+    }
+
+
 def _resolve_dva_risk(
     user,
     base_risk: Decimal,
     defensive_val: Decimal,
     total_net_profit: Decimal,
     first_stage_target: Decimal,
+    dva_state: dict | None = None,
 ) -> Decimal:
+    if dva_state is not None:
+        if dva_state["is_locked"]:
+            return Decimal("0.00")
+        return defensive_val
+
     account_bal = float(
         (getattr(user, "initial_balance", None) or Decimal("100.0")) + total_net_profit
     )
-    max_dd_pct = 0.10
+    max_dd_pct = 0.12
     cur_dd_pct = (
         float(min(Decimal("1.0"), abs(total_net_profit) / first_stage_target))
         if total_net_profit < 0 and first_stage_target > 0
@@ -435,30 +526,23 @@ def _resolve_dva_risk(
     loss_to_recover = float(abs(total_net_profit)) if total_net_profit < 0 else 0.0
 
     engine = DVAARRiskEngine(
-        DVAARConfig(
+        DVAARConfig.from_profile(
+            _normalize_dva_profile(user),
             account_balance=max(account_bal, 0.0),
             risk_per_trade_pct=float(base_risk / Decimal(str(max(account_bal, 1.0)))),
             point_value_per_lot=1.0,
             current_drawdown_pct=cur_dd_pct,
             max_drawdown_pct=max_dd_pct,
             loss_to_recover=loss_to_recover,
-            recovery_horizon_trades=5,
         )
     )
-    dva_amount = Decimal(
-        str(
-            engine.calculate_risk_amount(
-                base_risk_amount=float(defensive_val),
-                vol_scale=1.0,
-                target_proximity_scale=1.0,
-                current_drawdown_pct=cur_dd_pct,
-                max_drawdown_pct=max_dd_pct,
-                loss_to_recover=loss_to_recover,
-                recovery_horizon_trades=5,
-            )
-        )
-    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-
+    base_amt, _, is_locked = engine.risk_budget(
+        current_drawdown_pct=cur_dd_pct,
+        loss_to_recover=loss_to_recover,
+    )
+    if is_locked:
+        return Decimal("0.00")
+    dva_amount = Decimal(str(base_amt)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     if total_net_profit < 0:
         return min(defensive_val, dva_amount) if dva_amount > 0 else defensive_val
     return dva_amount if dva_amount > 0 else defensive_val
@@ -471,13 +555,31 @@ def get_user_progression_plan(user):
         .order_by('exit_time', 'id')
     )
 
-    base_risk = (user.initial_balance / Decimal("100")
+    initial_bal = Decimal(str(getattr(user, 'initial_balance', None) or Decimal("100.0")))
+    base_risk = (initial_bal / Decimal("100")
                  if getattr(user, 'initial_balance', None) else Decimal("1.0"))
+
+    total_net_profit, current_equity, peak_equity, loss_to_recover_dec, dva_current_dd_pct = (
+        _compute_peak_and_dd(all_trades, initial_bal)
+    )
+
+    dva_state = _build_dva_engine_state(
+        user=user,
+        base_risk=base_risk,
+        current_equity=current_equity,
+        peak_equity=peak_equity,
+        loss_to_recover=loss_to_recover_dec,
+        dd_pct=dva_current_dd_pct,
+    )
+    profile_name = dva_state["profile_name"]
+    raw_adr_float = dva_state["adr_amt"]
+    dva_is_locked = dva_state["is_locked"]
+    dva_max_dd_limit_pct = dva_state["max_dd_limit_pct"]
+    recovery_horizon_trades = dva_state["recovery_horizon"]
 
     # ۱) کیفیت تریدر -> قلب لازم برای مرحله‌ی بعد (بین 4 تا 10)
     required_hearts, quality_score = smoothed_required_hearts(all_trades, base_risk)
 
-    total_net_profit = sum((Decimal(str(t.net_profit)) for t in all_trades), Decimal('0.0'))
     streak_steps = streak_defense_steps(all_trades)
     loss_streak = current_loss_streak(all_trades)
 
@@ -513,39 +615,59 @@ def get_user_progression_plan(user):
 
     earned_hearts_in_level = 0
     required_recovery_hearts = 0
+    first_stage_target = levels[0]['cumulative_profit']
 
-    # 🛑 حساب در ضرر
-    if total_net_profit < 0:
-        is_in_loss = True
+    # 🛑 حساب در ضرر یا قفل DVA
+    if loss_to_recover_dec > 0 or dva_is_locked:
+        is_in_loss = loss_to_recover_dec > 0
         current_level = levels[0]
         next_4_levels = levels[0:4]
 
-        first_stage_target = levels[0]['cumulative_profit']
-        calculated_drawdown = (abs(total_net_profit) / first_stage_target) * Decimal('100')
+        calculated_drawdown = (loss_to_recover_dec / first_stage_target) * Decimal('100') if first_stage_target > 0 else Decimal('100')
         completion_percentage = min(100, max(1, int(calculated_drawdown)))
 
-         # ریسک دفاعی (زیر ریسک پایه)
         normal_risk = current_level['risk_per_trade']
-        raw_def_risk, defense_steps, defense_reason = defensive_risk(
-            base_risk, normal_risk, total_net_profit, streak_steps
+        def_risk, defense_steps, defense_reason = defensive_risk(
+            base_risk, normal_risk, -loss_to_recover_dec, streak_steps
         )
+        if dva_is_locked:
+            max_steps = int((Decimal('1') - DEFENSE_MIN_FACTOR) / DEFENSE_STEP_DOWN)
+            defense_steps = max_steps
+            defense_reason = 'dva_lock'
+
         current_risk = _resolve_dva_risk(
             user=user,
             base_risk=base_risk,
-            defensive_val=raw_def_risk,
-            total_net_profit=total_net_profit,
+            defensive_val=def_risk,
+            total_net_profit=-loss_to_recover_dec,
             first_stage_target=first_stage_target,
+            dva_state=dva_state,
         )
 
-       # قلب‌های جبران بر اساس ریسک دفاعی فعلی
-        required_recovery_hearts = int(
-            (abs(total_net_profit) / current_risk).to_integral_value(rounding=ROUND_CEILING)
-        )
+        # جبران مستهلک‌شده (ADR) محدود به افق بازیابی و حداکثر نصف ریسک پایه
+        if dva_is_locked or loss_to_recover_dec <= 0 or current_risk <= 0:
+            dva_next_adr_risk = Decimal("0.00")
+        else:
+            horizon_share = loss_to_recover_dec / Decimal(str(max(1, recovery_horizon_trades)))
+            engine_adr = Decimal(str(raw_adr_float)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            adr_cap = (current_risk * Decimal("0.50")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            dva_next_adr_risk = min(horizon_share, engine_adr, adr_cap).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-        trend_status = f"حساب در ضرر (-{abs(total_net_profit):.1f}{CURENCY_UNIT}): نیازمند جبران ⚠️"
+        dva_next_base_risk = current_risk
+        dva_next_total_risk = (dva_next_base_risk + dva_next_adr_risk).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        if dva_is_locked:
+            required_recovery_hearts = 0
+            trend_status = f"قفل DVA ({dva_current_dd_pct:.2f}% / {dva_max_dd_limit_pct:.2f}%): معامله متوقف 🔒"
+        else:
+            step_for_hearts = current_risk if current_risk > 0 else Decimal("0.01")
+            required_recovery_hearts = int(
+                (loss_to_recover_dec / step_for_hearts).to_integral_value(rounding=ROUND_CEILING)
+            )
+            trend_status = f"حساب در ضرر (-{loss_to_recover_dec:.1f}{CURENCY_UNIT}): نیازمند جبران ⚠️"
         trend_color = "text-rose-400"
 
-    # 📈 حساب در سود
+    # 📈 حساب در سود و بدون قفل DVA
     else:
         is_in_loss = False
         active_level_idx = len(levels) - 1
@@ -556,17 +678,21 @@ def get_user_progression_plan(user):
 
         current_level = levels[active_level_idx]
         normal_risk = current_level['risk_per_trade']
-        raw_def_risk, defense_steps, defense_reason = defensive_risk(
+        def_risk, defense_steps, defense_reason = defensive_risk(
             base_risk, normal_risk, total_net_profit, streak_steps
         )
         current_risk = _resolve_dva_risk(
             user=user,
             base_risk=base_risk,
-            defensive_val=raw_def_risk,
+            defensive_val=def_risk,
             total_net_profit=total_net_profit,
-            first_stage_target=levels[0]['cumulative_profit'],
+            first_stage_target=first_stage_target,
+            dva_state=dva_state,
         )
-        
+        dva_next_base_risk = current_risk
+        dva_next_adr_risk = Decimal("0.00")
+        dva_next_total_risk = current_risk
+
         next_4_levels = levels[active_level_idx: active_level_idx + 4]
 
         prev_cumulative = (levels[active_level_idx - 1]['cumulative_profit']
@@ -592,17 +718,61 @@ def get_user_progression_plan(user):
         else:
             trend_status = "در آستانه شروع مرحله جدید 📊"
             trend_color = "text-amber-400"
-    
+
     heart_slots = [i <= required_hearts for i in range(1, 11)]
     stage_heart_slots = [i <= earned_hearts_in_level for i in range(1, TARGET_HEARTS_PER_LEVEL + 1)]
+
+    dva_next_total_risk_pct = (
+        (dva_next_total_risk / current_equity) * Decimal("100")
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    # سلامت DVA به صورت درصد (0% تا 100%) بر اساس فاصله تا سقف افت و ضرر متوالی
+    hearts_max = MAX_HEARTS_WEAK
+    if dva_is_locked:
+        dva_health_pct = Decimal("0.0")
+    else:
+        dd_consumed_pct = (
+            (dva_current_dd_pct / max(Decimal("0.01"), dva_max_dd_limit_pct)) * Decimal("100")
+        )
+        streak_consumed_pct = min(Decimal("100"), Decimal(loss_streak) * Decimal("10"))
+        total_consumed_pct = min(Decimal("100"), max(dd_consumed_pct, streak_consumed_pct))
+        dva_health_pct = (Decimal("100") - total_consumed_pct).quantize(
+            Decimal("0.1"), rounding=ROUND_HALF_UP
+        )
+
+    lost_hearts = int(
+        (((Decimal("100") - dva_health_pct) / Decimal("100")) * Decimal(hearts_max))
+        .to_integral_value(rounding=ROUND_CEILING)
+    )
+    hearts_remaining = max(0, hearts_max - min(hearts_max, max(0, lost_hearts)))
+    hearts_list = [i < hearts_remaining for i in range(hearts_max)]
+
+    # تعدیل کیفیت تریدر با وضعیت افت و قفل DVA
+    base_quality_int = int((quality_score * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+    dd_penalty_int = int(
+        min(Decimal('25'), (dva_current_dd_pct / max(Decimal("0.01"), dva_max_dd_limit_pct)) * Decimal('25'))
+    )
+    lock_penalty_int = 15 if dva_is_locked else 0
+    quality_score_int = max(0, min(100, base_quality_int - dd_penalty_int - lock_penalty_int))
+
+    # درصد کاهش ریسک نسبت به ریسک عادی برای نمایش در هدر و کشو
+    if dva_is_locked:
+        defense_reduction_pct = Decimal("100.0")
+    elif normal_risk > 0 and current_risk < normal_risk:
+        defense_reduction_pct = (((normal_risk - current_risk) / normal_risk) * Decimal("100")).quantize(
+            Decimal("0.1"), rounding=ROUND_HALF_UP
+        )
+    else:
+        defense_reduction_pct = Decimal("0.0")
 
     return {
         'current_level_num': current_level['level_num'],
         'current_risk': current_risk,
-        'normal_risk': normal_risk,               # ریسک عادی همین سطح، بدون دفاع
+        'normal_risk': normal_risk,
         'defense_steps': defense_steps,
-        'defense_reason': defense_reason,         # '' / 'loss' / 'streak'
-        'is_defensive': defense_steps > 0,
+        'defense_reason': defense_reason,
+        'defense_reduction_pct': defense_reduction_pct,
+        'is_defensive': defense_steps > 0 or dva_is_locked,
         'loss_streak': loss_streak,
         'WIN_STREAK_PER_STEP_BACK': WIN_STREAK_PER_STEP_BACK,
         'completion_percentage': completion_percentage,
@@ -610,15 +780,28 @@ def get_user_progression_plan(user):
         'earned_hearts_in_level': earned_hearts_in_level,
         'required_recovery_hearts': required_recovery_hearts,
         'target_hearts': current_level['target_hearts'],
-        'required_hearts': required_hearts,                 # جدید: 4 تا 10
-        'quality_score': int(quality_score * 100),          # جدید: 0 تا 100
+        'required_hearts': required_hearts,
+        'quality_score': quality_score_int,
         'next_4_levels': next_4_levels,
         'trend_status': trend_status,
         'trend_color': trend_color,
         'heart_slots': heart_slots,
-        'stage_heart_slots': stage_heart_slots, 
+        'stage_heart_slots': stage_heart_slots,
+        'dva_profile': profile_name,
+        'dva_is_locked': dva_is_locked,
+        'dva_current_dd_pct': dva_current_dd_pct.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        'dva_max_dd_limit_pct': dva_max_dd_limit_pct,
+        'dva_health_pct': dva_health_pct,
+        'dva_recovery_horizon': recovery_horizon_trades,
+        'dva_next_base_risk': dva_next_base_risk,
+        'dva_next_adr_risk': dva_next_adr_risk,
+        'dva_next_total_risk': dva_next_total_risk,
+        'dva_next_total_risk_pct': dva_next_total_risk_pct,
+        'hearts_list': hearts_list,
+        'hearts_remaining': hearts_remaining,
+        'hearts_max': hearts_max,
     }
-
+    
 RATIO_CAP = 99.0                       # سقف نسبت‌هایی که مخرج صفر دارند
 CLOSED_RESULTS = ['WIN', 'LOSS', 'BE']  # PENDING وارد محاسبات نمی‌شود
  
@@ -675,7 +858,6 @@ def compute_drawdown(pnls, start_equity: Decimal) -> dict:
         'max_dd_pct': max_dd_pct,
         'total': running,
     }
-
 # ----------------------------------------------------------------------
 # سشن‌های معاملاتی: ساعت‌ها به وقت محلی بازار هستند، پس DST خودکار اعمال می‌شود
 # ----------------------------------------------------------------------
@@ -1260,6 +1442,50 @@ def calculate_trading_metrics(period: str = 'weekly', req_year: int = None,
         context.update(get_user_progression_plan(account))
  
     return context
+
+def format_dva_telegram_summary(metrics: dict) -> str:
+    """تولید خلاصه شفاف وضعیت DVA، پله دفاعی و ریسک معامله بعدی برای تلگرام."""
+    profile = str(metrics.get('dva_profile') or 'balanced').upper()
+    health_pct = metrics.get('dva_health_pct', 100.0)
+    cur_dd = metrics.get('dva_current_dd_pct', 0.0)
+    max_dd = metrics.get('dva_max_dd_limit_pct', 12.0)
+    steps = metrics.get('defense_steps', 0)
+    red_pct = metrics.get('defense_reduction_pct', 0.0)
+    next_risk = metrics.get('dva_next_total_risk', metrics.get('current_risk', 0.0))
+    next_risk_pct = metrics.get('dva_next_total_risk_pct', 0.0)
+    req_hearts = metrics.get('required_hearts', 7)
+    qual_score = metrics.get('quality_score', 50)
+
+    if metrics.get('dva_is_locked'):
+        status_line = f"🔒 <b>قفل DVA</b> (افت <code>{cur_dd}%</code> از سقف <code>{max_dd}%</code>)"
+        risk_line = f"⛔ ریسک معامله بعدی: <b><code>{CURENCY_UNIT}0.00</code></b> (قفل‌شده)"
+    elif metrics.get('is_defensive'):
+        status_line = (
+            f"🛡️ <b>حالت دفاعی · پله {steps}</b> (<code>-{red_pct}%</code> ریسک) | "
+            f"افت <code>{cur_dd}%</code> / سقف <code>{max_dd}%</code>"
+        )
+        risk_line = f"🎯 ریسک معامله بعدی: <b><code>{CURENCY_UNIT}{next_risk}</code></b>"
+    else:
+        status_line = (
+            f"✅ <b>وضعیت عادی</b> | افت <code>{cur_dd}%</code> / سقف <code>{max_dd}%</code>"
+        )
+        risk_line = (
+            f"🎯 ریسک معامله بعدی: <b><code>{CURENCY_UNIT}{next_risk}</code></b> "
+            f"(<code>{next_risk_pct}%</code>)"
+        )
+
+    extra_line = ""
+    if metrics.get('is_in_loss') and not metrics.get('dva_is_locked'):
+        rec_hearts = metrics.get('required_recovery_hearts', 0)
+        extra_line = f"\n❤️‍🩹 قلب لازم برای جبران: <b><code>{rec_hearts}</code></b>"
+
+    return (
+        f"⚙️ <b>DVA-AR ({profile})</b> — سلامت DVA: <b><code>{health_pct}%</code></b>\n"
+        f"{status_line}\n"
+        f"{risk_line} | 📊 کیفیت: <b><code>{qual_score}/100</code></b> | "
+        f"🫀 قلب ذخیره لازم: <b><code>{req_hearts}</code></b>"
+        f"{extra_line}"
+    )
 
 # ------------------------------------------------------------------
 # Asynchronous AI Functions (Gemini 2.5 SDK)
