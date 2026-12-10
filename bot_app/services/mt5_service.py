@@ -3,7 +3,8 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Callable, List, Optional, Tuple, TypeVar
+from typing import Callable, Optional, TypeVar
+from collections import defaultdict
 
 import MetaTrader5 as mt5
 import numpy as np
@@ -230,7 +231,7 @@ def _broker_sync_worker():
             return None
         try:
             utc_from = datetime(2015, 1, 1, tzinfo=timezone.utc)
-            utc_to = datetime.now(timezone.utc)
+            utc_to = datetime.now(timezone.utc) + timedelta(days=2)
 
             deals = mt5.history_deals_get(utc_from, utc_to)
             if deals is None:
@@ -245,22 +246,41 @@ def _broker_sync_worker():
             pending_trades = TradeJournal.objects.filter(result="PENDING")
             synced_count = 0
 
+            # گروه‌بندی همه‌ی دیل‌های خروج هر پوزیشن (برای خروج‌های جزئی)
+            closing_deals = defaultdict(list)
             for deal in deals:
                 if deal.type not in (mt5.DEAL_TYPE_BUY, mt5.DEAL_TYPE_SELL):
                     continue
                 if deal.entry not in (mt5.DEAL_ENTRY_OUT, mt5.DEAL_ENTRY_OUT_BY, mt5.DEAL_ENTRY_INOUT):
                     continue
+                closing_deals[deal.position_id].append(deal)
 
-                ticket = deal.position_id
+            for ticket, pos_deals in closing_deals.items():
                 if TradeJournal.objects.filter(position_id=ticket).exists() and (
                     not pending_trades.filter(position_id=ticket).exists()
                 ):
                     continue
 
-                commission = Decimal(str(deal.commission))
-                swap = Decimal(str(deal.swap))
-                net_profit = Decimal(str(deal.profit))
+                # اگر بخشی از پوزیشن هنوز باز است، هنوز بسته نشده؛ رد شو
+                if mt5.positions_get(ticket=ticket):
+                    continue
+
+                last_deal = max(pos_deals, key=lambda d: d.time)
+
+                total_volume = sum((Decimal(str(d.volume)) for d in pos_deals), Decimal("0"))
+                commission = sum((Decimal(str(d.commission)) for d in pos_deals), Decimal("0"))
+                swap = sum((Decimal(str(d.swap)) for d in pos_deals), Decimal("0"))
+                net_profit = sum((Decimal(str(d.profit)) for d in pos_deals), Decimal("0"))
                 profit = net_profit + commission + swap
+
+                # میانگین وزنی قیمت خروج
+                if total_volume > 0:
+                    exit_price = sum(
+                        (Decimal(str(d.price)) * Decimal(str(d.volume)) for d in pos_deals),
+                        Decimal("0"),
+                    ) / total_volume
+                else:
+                    exit_price = Decimal(str(last_deal.price))
 
                 if net_profit > 0:
                     result = "WIN"
@@ -269,19 +289,19 @@ def _broker_sync_worker():
                 else:
                     result = "BE"
 
-                deal_time = datetime.fromtimestamp(deal.time, tz=timezone.utc)
-                trade_type = "BUY" if deal.type == mt5.DEAL_TYPE_BUY else "SELL"
+                deal_time = datetime.fromtimestamp(last_deal.time, tz=timezone.utc)
+                trade_type = "BUY" if last_deal.type == mt5.DEAL_TYPE_BUY else "SELL"
 
                 TradeJournal.objects.update_or_create(
                     position_id=ticket,
                     defaults=dict(
                         user=user,
-                        symbol=deal.symbol,
+                        symbol=last_deal.symbol,
                         market_type=MarketType.FOREX,
                         trade_type=trade_type,
-                        volume=Decimal(str(deal.volume)),
-                        entry_price=Decimal(str(deal.price)),
-                        exit_price=Decimal(str(deal.price)),
+                        volume=total_volume,
+                        entry_price=exit_price,
+                        exit_price=exit_price,
                         profit=profit,
                         commission=commission,
                         swap=swap,
