@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_FLOOR
 from statistics import NormalDist
 
@@ -29,18 +30,24 @@ PROFILES: dict[str, dict] = {
         recovery_horizon_trades=8,
         recovery_cap_pct=0.0025,
         max_drawdown_pct=0.06,
+        lock_cooldown_hours=48.0,
+        probation_trades=5,
     ),
     "balanced": dict(       # ریسک متوسط
         risk_per_trade_pct=0.01,
         recovery_horizon_trades=4,
         recovery_cap_pct=0.0075,
         max_drawdown_pct=0.12,
+        lock_cooldown_hours=24.0,
+        probation_trades=3,
     ),
     "aggressive": dict(     # پرریسک
         risk_per_trade_pct=0.02,
         recovery_horizon_trades=2,
         recovery_cap_pct=0.015,
         max_drawdown_pct=0.20,
+        lock_cooldown_hours=12.0,
+        probation_trades=2,
     ),
 }
 
@@ -56,6 +63,8 @@ class DVAARConfig:
     recovery_horizon_trades: int = 4
     recovery_cap_pct: float = 0.0075        # سقف جبران، درصد از موجودی فعلی
     max_drawdown_pct: float = 0.12          # آستانه‌ی کلید قطع
+    lock_cooldown_hours: float = 24.0       # مدت قفل بعد از رسیدن به سقف افت
+    probation_trades: int = 3               # تعداد معامله‌ی آزمایشی (ریسک دفاعی) بعد از باز شدن قفل
 
     # --- مدل ریاضی (مقادیر پیشنهادی؛ در اسلایدها نیامده) ---
     alpha_tail: float = 0.05                # z = Φ⁻¹(1-α) = 1.645
@@ -141,11 +150,82 @@ def midpoint(p_rev: float, p_target: float) -> float:
 
 
 # ---------------------------------------------------------------------------
+# وضعیت حساب: قله، افت، قفل و باز شدن خودکار قفل (بدون ذخیره در دیتابیس)
+# ---------------------------------------------------------------------------
+@dataclass
+class AccountState:
+    equity: float = 0.0
+    peak: float = 0.0                  # قله‌ی مبنا (بعد از هر باز شدن قفل از نو ساخته می‌شود)
+    drawdown_pct: float = 0.0          # کسری (0.05 = ۵٪)
+    loss_to_recover: float = 0.0
+    locked: bool = False
+    locked_at: datetime | None = None
+    unlock_at: datetime | None = None
+    probation_remaining: int = 0       # معامله‌ی آزمایشی باقی‌مانده بعد از باز شدن قفل
+
+
+def replay_account_state(
+    events,
+    initial_equity: float,
+    max_drawdown_pct: float,
+    lock_cooldown_hours: float = 24.0,
+    probation_trades: int = 3,
+    now: datetime | None = None,
+) -> AccountState:
+    """
+    معاملات را به ترتیب زمانی بازپخش می‌کند. events = [(زمان بسته شدن، سود/زیان خالص), ...]
+
+    قاعده:
+      ۱) وقتی افت از قله به سقف پروفایل برسد، حساب قفل می‌شود.
+      ۲) بعد از lock_cooldown_hours قفل خودکار باز می‌شود و قله‌ی مبنا برابر موجودی همان لحظه می‌شود
+         (وگرنه افت هنوز بالای سقف است و فوراً دوباره قفل می‌شد).
+      ۳) probation_trades معامله‌ی بعدی دوره‌ی آزمایشی است (ریسک دفاعی؛ اعمالش با فراخواننده).
+    """
+    cooldown = timedelta(hours=max(0.0, float(lock_cooldown_hours)))
+    equity = peak = max(float(initial_equity), 0.01)
+    locked_at: datetime | None = None
+    probation_left = 0
+    last_ts: datetime | None = None
+
+    if now is None:
+        now = datetime.now()
+
+    for ts, pnl in events:
+        ts = ts or last_ts or now
+        if locked_at is not None and ts >= locked_at + cooldown:
+            peak, probation_left, locked_at = equity, int(probation_trades), None
+        equity += float(pnl)
+        if locked_at is None and probation_left > 0:
+            probation_left -= 1
+        peak = max(peak, equity)
+        dd = (peak - equity) / peak if peak > 0 else 0.0
+        if locked_at is None and max_drawdown_pct > 0 and dd >= max_drawdown_pct:
+            locked_at, probation_left = ts, 0
+        last_ts = ts
+
+    if locked_at is not None and now >= locked_at + cooldown:
+        peak, probation_left, locked_at = equity, int(probation_trades), None
+
+    dd = (peak - equity) / peak if peak > 0 else 0.0
+    return AccountState(
+        equity=equity,
+        peak=peak,
+        drawdown_pct=max(0.0, dd),
+        loss_to_recover=max(0.0, peak - equity),
+        locked=locked_at is not None,
+        locked_at=locked_at,
+        unlock_at=(locked_at + cooldown) if locked_at is not None else None,
+        probation_remaining=probation_left,
+    )
+
+
+# ---------------------------------------------------------------------------
 # انجین
 # ---------------------------------------------------------------------------
 class DVAARRiskEngine:
     def __init__(self, cfg: DVAARConfig) -> None:
         self.cfg = cfg
+        self.lock_state: AccountState | None = None   # اگر ست شود، منبع حقیقت قفل است
         if self.cfg.peak_balance is None:
             self.cfg.peak_balance = self.cfg.account_balance
 
@@ -184,7 +264,10 @@ class DVAARRiskEngine:
         base = max(0.0, cfg.account_balance) * cfg.risk_per_trade_pct
 
         # کلید قطع
-        locked = cfg.max_drawdown_pct > 0 and dd >= cfg.max_drawdown_pct
+        if self.lock_state is not None:
+            locked = self.lock_state.locked
+        else:
+            locked = cfg.max_drawdown_pct > 0 and dd >= cfg.max_drawdown_pct
         if locked and cfg.circuit_breaker_mode == "full":
             return 0.0, 0.0, True
 
@@ -296,21 +379,3 @@ class DVAARRiskEngine:
         lam = abs(stop_distance / span)
         n = max(0.0, n_final * (1.0 - lam * progress))
         return _floor_to_step(n, self.cfg.lot_step)
-
-
-# ---------------------------------------------------------------------------
-# تست سریع با اعداد اسلایدها:  python dva_ar_engine_2.py
-# ---------------------------------------------------------------------------
-# if __name__ == "__main__":
-#     # مثال ۴ اسلاید: پرریسک، افت ۴۰۰ از ۱۰٬۰۰۰، فاصله‌ی ریسک ۵۰ ، گام لات ۰.۱
-#     eng = DVAARRiskEngine(DVAARConfig.from_profile(
-#         "aggressive", account_balance=9600, peak_balance=10000, lot_step=0.1, min_lot=0.1))
-#     r = eng.size_trade(entry=1000, stop_loss=950)
-#     print(f"مثال ۴: base={r.base_risk:.2f} adr={r.adr_risk:.2f} lot={r.lot}  (سند: 192 / 144 / 6.70)")
-
-#     # اسلاید ۱۱: متوسط، افت ۱۱٪ از آستانه‌ی ۱۲٪ -> ضریب ۰.۱۵۹۷
-#     print("میراسازی:", round(1 - (0.11 / 0.12) ** 2, 4), "(سند: 0.1597)")
-
-#     # کلید قطع
-#     eng2 = DVAARRiskEngine(DVAARConfig.from_profile("balanced", account_balance=8800, peak_balance=10000))
-#     print("قطع‌کننده:", eng2.size_trade(entry=1000, stop_loss=950).reason)

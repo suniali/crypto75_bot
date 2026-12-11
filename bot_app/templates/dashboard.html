@@ -930,7 +930,7 @@
         <div id="standard-panel" class="max-w-7xl mx-auto space-y-8">
             <!-- ۱.۵. کارت نقشه راه رشد اکانت (سیستم قلب‌ها) -->
             <div class="rounded-2xl border border-slate-800/80 bg-[#0f172a]/95 p-5 shadow-xl">
-                <details class="group" open>
+                <details class="group">
 
                     <!-- ───────────── هدر ───────────── -->
                     <summary class="flex cursor-pointer list-none flex-col items-stretch justify-between gap-3 xl:flex-row xl:items-center [&::-webkit-details-marker]:hidden">
@@ -948,7 +948,11 @@
 
                                 {% if dva_is_locked %}
                                     <span class="rounded-md border border-rose-500/50 bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-400">
-                                        🔒 قفل · افت {{ dva_current_dd_pct }}% / سقف {{ dva_max_dd_limit_pct }}%
+                                        🔒 قفل · افت {{ dva_current_dd_pct }}% / سقف {{ dva_max_dd_limit_pct }}% · باز شدن حدود {{ dva_lock_remaining_hours }} ساعت دیگر
+                                    </span>
+                                {% elif defense_reason == 'probation' %}
+                                    <span class="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                                        🧪 آزمایشی · {{ dva_probation_remaining }} از {{ dva_probation_trades }} معامله باقی‌مانده
                                     </span>
                                 {% elif is_defensive %}
                                     <span class="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
@@ -1047,7 +1051,15 @@
                             <div class="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] leading-5 text-amber-300">
                                 🛡️ حالت دفاعی (پله {{ defense_steps }}):
                                 {% if dva_is_locked %}
-                                    افت حساب ({{ dva_current_dd_pct }}%) به سقف مجاز پروفایل ({{ dva_max_dd_limit_pct }}%) رسیده و معامله جدید تا بازگشت افت به زیر این سقف قفل است.
+                                    افت حساب ({{ dva_current_dd_pct }}%) به سقف مجاز پروفایل ({{ dva_max_dd_limit_pct }}%) رسیده و معامله جدید
+                                    <span class="font-mono font-bold">حدود {{ dva_lock_remaining_hours }} ساعت</span> قفل است
+                                    (استراحت {{ dva_cooldown_hours|floatformat:0 }} ساعته).
+                                    بعد از باز شدن، {{ dva_probation_trades }} معامله‌ی آزمایشی با ریسک دفاعی انجام می‌شود و قله‌ی مبنا از نو ساخته می‌شود.
+                                {% elif defense_reason == 'probation' %}
+                                    قفل باز شده است. {{ dva_probation_remaining }} معامله‌ی آزمایشی از {{ dva_probation_trades }} باقی مانده؛
+                                    ریسک روی کف دفاعی
+                                    <span class="font-mono font-bold">{{ unit }}{{ current_risk }}</span>
+                                    (از {{ unit }}{{ normal_risk }}) است و بعد از این معاملات به وضعیت عادی برمی‌گردد.
                                 {% else %}
                                     {% if defense_reason == 'streak' %}
                                         به‌خاطر ضررهای متوالی اخیر،
