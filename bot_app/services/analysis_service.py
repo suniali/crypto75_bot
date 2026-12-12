@@ -31,7 +31,7 @@ from bot_app.services.mt5_service import get_rates_data
 from bot_app.utils.math_helpers import calculate_symbol_breakdown
 from bot_app.utils.month_calender_data import get_monthly_calendar_data,calculate_streaks
 from bot_app.utils.ai_modules import AI_MODULES
-from nds_bot.dva_ar_engine import DVAARConfig, DVAARRiskEngine, replay_account_state
+from nds_bot.dva_ar_engine import DVAARConfig, DVAARRiskEngine, replay_account_state, replay_return_state
 
 from bot_app.models import TradeJournal, TelegramUser
 
@@ -263,6 +263,9 @@ DEFENSE_MIN_FACTOR = Decimal('0.25')    # کف: ۲۵٪ ریسک پایه
 LOSS_STREAK_PER_STEP = 3         # هر ۳ ضرر متوالی = یک پله کاهش
 WIN_STREAK_PER_STEP_BACK = 2     # هر ۲ برد متوالی = یک پله برگشت
 DISCIPLINE_OUTLIER_MULT = Decimal('2.0')   # ضرر بیش از ۲× میانه‌ی ضررهای اخیر = تخطی از ریسک
+RETURN_STRONG_SCORE = Decimal('0.70')      # قفل بازگشت: کیفیت قوی -> ۱ برد لازم
+RETURN_MEDIUM_SCORE = Decimal('0.45')      # متوسط -> ۲ برد ، ضعیف‌تر -> ۳ برد
+RETURN_EXTRA_TRADES = 2                    # سقف ایمنی: برد لازم + ۲ معامله، بعد قفل به هر حال تمام می‌شود
 
 def classify_trade(t):
     """برمی‌گرداند: 'win' / 'loss' / 'be' بر اساس فیلد result"""
@@ -297,6 +300,36 @@ def streak_defense_steps(trades):
                 steps = max(steps - 1, 0)
         # 'be': هیچ اثری ندارد
     return steps
+
+def _return_requirements(score):
+    """کیفیت معامله‌گر -> (برد لازم، سقف معامله) برای قفل بازگشت. کیفیت بهتر = برد کمتر."""
+    s = Decimal(str(score))
+    wins = 1 if s >= RETURN_STRONG_SCORE else (2 if s >= RETURN_MEDIUM_SCORE else 3)
+    return wins, wins + RETURN_EXTRA_TRADES
+
+
+def _compute_return_state(trades, initial_bal: Decimal, max_dd_pct: Decimal,
+                          profile_name: str, has_open_trade: bool):
+    """
+    قفل بازگشت بعد از وقفه‌ی طولانی (مثل تعطیلات): ریسک روی کف دفاعی تا چند برد.
+    فقط وقتی ژورنال معامله دارد و از آخرین معامله بیش از آستانه‌ی پروفایل گذشته فعال است.
+    """
+    cfg = DVAARConfig.from_profile(profile_name)
+    prefix = [Decimal('0')]
+    for t in trades:
+        prefix.append(prefix[-1] + Decimal(str(t.net_profit or 0)))
+
+    def requirements(i):
+        lo = max(0, i - SCORE_WINDOW)
+        score = trader_quality_score(trades[lo:i], initial_bal + prefix[lo], max_dd_pct)
+        return _return_requirements(score)
+
+    events = []
+    for t in trades:
+        close = getattr(t, 'close_time', None)
+        events.append((getattr(t, 'entry_time', None) or close, close, classify_trade(t)))
+    return replay_return_state(events, timezone.now(), cfg.inactivity_days, requirements, has_open_trade)
+
 
 def _history_stats(trades):
     """آمار واقعی ژورنال برای پیش‌فرض شبیه‌ساز: وین‌ریت و میانگین ریوارد (برد ÷ ضرر). کمتر از ۱۰ معامله = None"""
@@ -629,6 +662,11 @@ def get_user_progression_plan(user):
     streak_steps = streak_defense_steps(all_trades)
     loss_streak = current_loss_streak(all_trades)
 
+    # ── قفل بازگشت (وقفه‌ی طولانی) ──
+    has_open_trade = TradeJournal.active_objects.filter(user=user, result='PENDING').exists()
+    return_state = _compute_return_state(all_trades, initial_bal, max_dd_limit_pct, profile_name, has_open_trade)
+    return_active = return_state.active
+
     # ── مرحله‌ی فعلی از روی سود تجمعی (زیر صفر = مرحله‌ی ۱) ──
     levels = _build_level_table(base_risk, required_hearts)
     first_stage_target = levels[0]['cumulative_profit']
@@ -658,6 +696,14 @@ def get_user_progression_plan(user):
     elif probation_left > 0:
         # دوره‌ی آزمایشی بعد از باز شدن قفل: ریسک روی کف دفاعی
         defense_steps, defense_reason = max_defense_steps, 'probation'
+        current_risk = max(
+            (normal_risk * DEFENSE_MIN_FACTOR).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+            Decimal("0.01"),
+        )
+        next_adr = Decimal("0.00")
+    elif return_active:
+        # بازگشت آرام بعد از وقفه: ریسک کف دفاعی تا چند برد (ضرر پیشرفت را صفر نمی‌کند)
+        defense_steps, defense_reason = max_defense_steps, 'return'
         current_risk = max(
             (normal_risk * DEFENSE_MIN_FACTOR).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
             Decimal("0.01"),
@@ -704,6 +750,10 @@ def get_user_progression_plan(user):
     elif probation_left > 0:
         trend_status = f"دوره‌ی آزمایشی DVA: {probation_left} معامله با ریسک دفاعی 🧪"
         trend_color = "text-amber-400"
+    elif return_active:
+        trend_status = (f"بازگشت آرام: {return_state.wins_done} از {return_state.wins_needed} برد "
+                        f"با ریسک کم 🌅")
+        trend_color = "text-sky-400"
     elif is_in_loss:
         trend_status = f"حساب در ضرر (-{abs(total_net_profit):.1f}{CURENCY_UNIT}): نیازمند جبران ⚠️"
         trend_color = "text-rose-400"
@@ -790,6 +840,13 @@ def get_user_progression_plan(user):
         },
         'hist': _history_stats(all_trades),
         'start': {
+            'ret': {
+                'active': bool(return_active),
+                'need': int(return_state.wins_needed),
+                'wins': int(return_state.wins_done),
+                'trades': int(return_state.trades_done),
+                'maxTrades': int(return_state.max_trades),
+            },
             'profit': float(total_net_profit),
             'equity': float(current_equity),
             'peak': float(peak_equity),
@@ -830,6 +887,14 @@ def get_user_progression_plan(user):
         'dva_is_locked': dva_is_locked,
         'dva_lock_remaining_hours': lock_remaining_hours,
         'dva_probation_remaining': probation_left,
+        'dva_return_active': return_active,
+        'dva_return_wins_needed': return_state.wins_needed,
+        'dva_return_wins_done': return_state.wins_done,
+        'dva_return_wins_left': max(0, return_state.wins_needed - return_state.wins_done),
+        'dva_return_trades_left': max(0, return_state.max_trades - return_state.trades_done),
+        'dva_return_gap_days': int(round(return_state.gap_days)),
+        'dva_return_days_since': int(return_state.days_since_last),
+        'dva_return_slots': [i < return_state.wins_done for i in range(return_state.wins_needed)],
         'dva_probation_trades': dva["probation_trades"],
         'dva_cooldown_hours': dva["cooldown_hours"],
         'dva_current_dd_pct': dd_pct.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),

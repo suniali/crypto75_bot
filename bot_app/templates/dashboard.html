@@ -954,6 +954,10 @@
                                     <span class="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
                                         🧪 آزمایشی · {{ dva_probation_remaining }} از {{ dva_probation_trades }} معامله باقی‌مانده
                                     </span>
+                                {% elif defense_reason == 'return' %}
+                                    <span class="rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-sky-300">
+                                        🌅 بازگشت آرام · {{ dva_return_wins_done }} از {{ dva_return_wins_needed }} برد
+                                    </span>
                                 {% elif is_defensive %}
                                     <span class="rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
                                         🛡️ دفاعی · پله {{ defense_steps }} (-{{ defense_reduction_pct }}%) · افت {{ dva_current_dd_pct }}% / {{ dva_max_dd_limit_pct }}%
@@ -1047,7 +1051,27 @@
                     <!-- ───────────── کشو ───────────── -->
                     <div class="mt-5 space-y-5 border-t border-slate-800 pt-5">
 
-                        {% if is_defensive or dva_is_locked %}
+                        {% if defense_reason == 'return' and not dva_is_locked %}
+                            <div class="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 text-[11px] leading-6 text-sky-200">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="font-black text-sky-300">🌅 بازگشت آرام</span>
+                                    <span class="flex items-center gap-1" dir="ltr">
+                                        {% for done in dva_return_slots %}
+                                            <span class="h-2.5 w-2.5 rounded-full {% if done %}bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,.8)]{% else %}bg-slate-700{% endif %}"></span>
+                                        {% endfor %}
+                                    </span>
+                                    <span class="font-mono text-[10px] text-sky-300/80">{{ dva_return_wins_done }} از {{ dva_return_wins_needed }} برد</span>
+                                </div>
+                                <p class="mt-1">
+                                    {% if dva_return_gap_days %}بعد از {{ dva_return_gap_days }} روز وقفه،{% endif %}
+                                    با ریسک کم <span class="font-mono font-bold">{{ unit }}{{ current_risk }}</span>
+                                    (به‌جای {{ unit }}{{ normal_risk }}) شروع کن تا اعتمادبه‌نفس برگردد.
+                                    فقط <span class="font-mono font-bold">{{ dva_return_wins_left }} برد دیگر</span> لازم است؛
+                                    ضرر شمارش بردها را صفر نمی‌کند و بعد از آن ریسک کامل برمی‌گردد.
+                                    تعداد برد بر اساس کیفیت معامله‌گری‌ات ({{ quality_score }}/100) تعیین شده: هرچه بهتر، کمتر.
+                                </p>
+                            </div>
+                        {% elif is_defensive or dva_is_locked %}
                             <div class="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] leading-5 text-amber-300">
                                 🛡️ حالت دفاعی (پله {{ defense_steps }}):
                                 {% if dva_is_locked %}
@@ -1381,7 +1405,9 @@
                                 }
 
                                 function initial() {
-                                    return Object.assign({ trades: 0 }, C.start);
+                                    const s = Object.assign({ trades: 0 }, C.start);
+                                    s.ret = C.start.ret ? Object.assign({}, C.start.ret) : null;
+                                    return s;
                                 }
 
                                 function plan(s) {
@@ -1397,6 +1423,10 @@
                                     }
                                     if (s.probation > 0) {
                                         out.steps = maxSteps; out.reason = 'probation';
+                                        out.risk = Math.max(r2(normal * D.min_factor), 0.01);
+                                    } else if (s.ret && s.ret.active) {
+                                        // قفل بازگشت: ریسک کف دفاعی تا چند برد
+                                        out.steps = maxSteps; out.reason = 'return';
                                         out.risk = Math.max(r2(normal * D.min_factor), 0.01);
                                     } else {
                                         let lossSteps = 0;
@@ -1424,6 +1454,7 @@
                                     const p = plan(s0);
                                     if (s0.locked) return null;
                                     const s = Object.assign({}, s0);
+                                    s.ret = s0.ret ? Object.assign({}, s0.ret) : null;
                                     let pnl = 0;
                                     if (kind === 'win') pnl = r2(p.total * rr);
                                     else if (kind === 'loss') pnl = -p.total;
@@ -1436,6 +1467,11 @@
                                     } else if (kind === 'loss') {
                                         s.lossRun += 1; s.winRun = 0;
                                         if (s.lossRun % D.loss_streak_per_step === 0) s.streakSteps = Math.min(maxSteps, s.streakSteps + 1);
+                                    }
+                                    if (s.ret && s.ret.active && kind !== 'be') {
+                                        s.ret.trades += 1;
+                                        if (kind === 'win') s.ret.wins += 1;
+                                        if (s.ret.wins >= s.ret.need || s.ret.trades >= s.ret.maxTrades) s.ret.active = false;
                                     }
                                     if (!s.locked && s.probation > 0) s.probation -= 1;
                                     s.peak = Math.max(s.peak, s.equity);
@@ -1585,7 +1621,7 @@
                                 const av = $('hsim-avatar');
                                 av.style.left = x + 'px';
                                 const th = THEMES[themeIdx];
-                                const stIco = S.locked ? '🔒' : (p.reason === 'probation' ? '🧪' : (p.steps > 0 ? '🛡️' : null));
+                                const stIco = S.locked ? '🔒' : (p.reason === 'probation' ? '🧪' : (p.reason === 'return' ? '🌅' : (p.steps > 0 ? '🛡️' : null)));
                                 const ico = $('hsim-avatar-ico');
                                 ico.textContent = stIco || th.icon;
                                 ico.style.display = 'inline-block';
@@ -1792,7 +1828,7 @@
                                 riskEl.className = 'font-mono text-xl font-black transition-colors ' +
                                     (S.locked ? 'text-rose-400' : (p.steps > 0 ? 'text-amber-400' : 'text-emerald-400'));
                                 $('hsim-risk-note').textContent = S.locked ? '🔒 معامله متوقف'
-                                    : (p.steps > 0 ? '🛡️ از ' + fmt(p.normal) + ' کم شده'
+                                    : (p.reason === 'return' ? '🌅 بازگشت آرام' : p.steps > 0 ? '🛡️ از ' + fmt(p.normal) + ' کم شده'
                                                    : (p.adr > 0 ? '📈 شامل جبران ' + fmt(p.adr) : ''));
 
                                 // حلقه و قلب‌ها
@@ -1838,6 +1874,9 @@
                                 } else if (p.reason === 'probation') {
                                     cls = 'border-amber-500/40 bg-amber-500/10 text-amber-300';
                                     msg = '🧪 دوره آزمایشی: ' + S.probation + ' معامله باقی مانده؛ ریسک روی کف دفاعی (' + fmt(p.risk) + ').';
+                                } else if (p.reason === 'return') {
+                                    cls = 'border-sky-500/40 bg-sky-500/10 text-sky-300';
+                                    msg = '🌅 بازگشت آرام: ' + (S.ret.need - S.ret.wins) + ' برد دیگر با ریسک کم (' + fmt(p.risk) + ') تا ریسک کامل. ضرر شمارش را صفر نمی‌کند.';
                                 } else if (p.steps > 0) {
                                     cls = 'border-amber-500/40 bg-amber-500/10 text-amber-300';
                                     msg = '🛡️ حالت دفاعی (' + p.steps + ' پله، ' + (p.reason === 'streak' ? 'ضرر متوالی' : 'ضرر حساب') + '): ریسک ' +
@@ -1876,6 +1915,7 @@
                             // ───── انجام معامله ─────
                             function doTrade(kind) {
                                 const before = core.plan(S);
+                                const wasRet = !!(S.ret && S.ret.active);
                                 const rr = parseFloat($('hsim-rr').value);
                                 const res = core.trade(S, kind, rr);
                                 if (!res) return null;
@@ -1914,6 +1954,11 @@
                                     marks.push({ i: iLast, type: 'down' });
                                     if (!hi()) banner('⬇️', 'سطح ' + after.lv.n, '#fbbf24');
                                     addLog('🔻 افت به سطح ' + after.lv.n, 'text-amber-300');
+                                }
+                                if (wasRet && !(S.ret && S.ret.active)) {
+                                    sfx.unlock(); flash('rgba(56,189,248,.3)');
+                                    banner('🌅', 'قفل بازگشت باز شد', '#38bdf8', 'ریسک کامل برگشت');
+                                    addLog('🌅 اعتماد برگشت: قفل بازگشت باز شد', 'text-sky-300 font-bold');
                                 }
                                 if (after.steps > before.steps && !S.locked) {
                                     shake(); sfx.defense(); if (!hi()) banner('🛡️', 'دفاع فعال', '#fbbf24', 'ریسک کم شد');

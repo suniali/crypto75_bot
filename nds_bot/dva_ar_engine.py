@@ -32,6 +32,7 @@ PROFILES: dict[str, dict] = {
         max_drawdown_pct=0.06,
         lock_cooldown_hours=48.0,
         probation_trades=5,
+        inactivity_days=7.0,
     ),
     "balanced": dict(       # ریسک متوسط
         risk_per_trade_pct=0.01,
@@ -40,6 +41,7 @@ PROFILES: dict[str, dict] = {
         max_drawdown_pct=0.12,
         lock_cooldown_hours=24.0,
         probation_trades=3,
+        inactivity_days=10.0,
     ),
     "aggressive": dict(     # پرریسک
         risk_per_trade_pct=0.02,
@@ -48,6 +50,7 @@ PROFILES: dict[str, dict] = {
         max_drawdown_pct=0.20,
         lock_cooldown_hours=12.0,
         probation_trades=2,
+        inactivity_days=14.0,
     ),
 }
 
@@ -65,6 +68,7 @@ class DVAARConfig:
     max_drawdown_pct: float = 0.12          # آستانه‌ی کلید قطع
     lock_cooldown_hours: float = 24.0       # مدت قفل بعد از رسیدن به سقف افت
     probation_trades: int = 3               # تعداد معامله‌ی آزمایشی (ریسک دفاعی) بعد از باز شدن قفل
+    inactivity_days: float = 10.0           # بی‌فعالیتی بیش از این مدت = «قفل بازگشت»
 
     # --- مدل ریاضی (مقادیر پیشنهادی؛ در اسلایدها نیامده) ---
     alpha_tail: float = 0.05                # z = Φ⁻¹(1-α) = 1.645
@@ -217,6 +221,80 @@ def replay_account_state(
         unlock_at=(locked_at + cooldown) if locked_at is not None else None,
         probation_remaining=probation_left,
     )
+
+
+# ---------------------------------------------------------------------------
+# قفل بازگشت (Re-entry): بعد از وقفه‌ی طولانی در معامله، شروع آرام برای برگشت اعتماد به نفس
+# ---------------------------------------------------------------------------
+@dataclass
+class ReturnState:
+    active: bool = False
+    wins_needed: int = 0               # برد لازم برای باز شدن (از کیفیت معامله‌گر)
+    wins_done: int = 0
+    trades_done: int = 0               # معامله‌های (برد/ضرر) بعد از بازگشت
+    max_trades: int = 0                # سقف ایمنی: بعد از این تعداد، قفل به هر حال تمام می‌شود
+    gap_days: float = 0.0              # طول وقفه‌ای که قفل را فعال کرده
+    last_trade_at: datetime | None = None
+    days_since_last: float = 0.0
+
+
+def replay_return_state(
+    events,
+    now: datetime,
+    inactivity_days: float,
+    requirements_fn,
+    has_open_trade: bool = False,
+) -> ReturnState:
+    """
+    events = [(زمان ورود، زمان خروج، نوع: 'win'|'loss'|'be'), ...] به ترتیب زمانی.
+    requirements_fn(i) -> (برد لازم، سقف معامله) با کیفیت معامله‌گر قبل از معامله‌ی i.
+
+    قواعد:
+      - ژورنال خالی = هیچ قفلی.
+      - اگر از آخرین معامله بیش از inactivity_days گذشته و معامله‌ی باز نیست، قفل فعال است.
+      - اگر معامله‌گر برگشته، وقفه‌ی بین دو معامله هم قفل را فعال می‌کند و از همان معامله شمرده می‌شود.
+      - فقط بردها پیشرفت‌اند؛ ضرر پیشرفت را صفر نمی‌کند و سر به سر نادیده است.
+      - با رسیدن به برد لازم، یا سقف معامله، قفل تمام می‌شود (هرگز گیر نمی‌افتد).
+    """
+    st = ReturnState()
+    if not events:
+        return st
+    gap = timedelta(days=max(0.0, float(inactivity_days)))
+    active = False
+    need = max_t = wins = trades = 0
+    gap_days = 0.0
+    prev_exit: datetime | None = None
+
+    for i, (entry, exit_, kind) in enumerate(events):
+        start = entry or exit_
+        if prev_exit is not None and start is not None and (start - prev_exit) >= gap:
+            need, max_t = requirements_fn(i)
+            active, wins, trades = True, 0, 0
+            gap_days = (start - prev_exit).total_seconds() / 86400.0
+        if active and kind != 'be':
+            trades += 1
+            if kind == 'win':
+                wins += 1
+            if wins >= need or trades >= max_t:
+                active = False
+        end = exit_ or start
+        if end is not None and (prev_exit is None or end > prev_exit):
+            prev_exit = end
+
+    if not active and prev_exit is not None and not has_open_trade and (now - prev_exit) >= gap:
+        need, max_t = requirements_fn(len(events))
+        active, wins, trades = True, 0, 0
+        gap_days = (now - prev_exit).total_seconds() / 86400.0
+
+    st.active = active
+    st.wins_needed = int(need) if active else 0
+    st.wins_done = int(wins) if active else 0
+    st.trades_done = int(trades) if active else 0
+    st.max_trades = int(max_t) if active else 0
+    st.gap_days = gap_days if active else 0.0
+    st.last_trade_at = prev_exit
+    st.days_since_last = ((now - prev_exit).total_seconds() / 86400.0) if prev_exit is not None else 0.0
+    return st
 
 
 # ---------------------------------------------------------------------------
