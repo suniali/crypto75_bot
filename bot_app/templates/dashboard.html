@@ -1193,6 +1193,908 @@
                                 رنگ سبز در «قلب ذخیره» یعنی ذخیره برای ریسک آن سطح کافی است. رنگ زرد یعنی هنوز کمتر از حد لازم است.
                             </p>
                         </div>
+
+                        {% if sim_config %}
+                        <!-- ───────────── 🎮 ماجراجویی ارتقای مراحل (شبیه‌ساز انیمیشنی) ───────────── -->
+                        <div id="hsim" class="relative overflow-hidden rounded-2xl border border-violet-500/30 p-3 shadow-[0_0_40px_rgba(139,92,246,.12)]"
+                             style="background:radial-gradient(1200px 400px at 80% -10%,rgba(99,102,241,.18),transparent 60%),radial-gradient(900px 300px at 0% 110%,rgba(16,185,129,.10),transparent 60%),linear-gradient(180deg,#0b1020,#0f172a)">
+                            <style>
+                                #hsim .hsim-stars{position:absolute;inset:0;pointer-events:none;opacity:.5;
+                                    background-image:radial-gradient(1px 1px at 20px 30px,#fff8,transparent),radial-gradient(1px 1px at 80px 90px,#fff6,transparent),radial-gradient(1.5px 1.5px at 140px 50px,#a5b4fcaa,transparent),radial-gradient(1px 1px at 190px 120px,#fff7,transparent);
+                                    background-size:200px 150px;animation:hsimStars 60s linear infinite}
+                                @keyframes hsimStars{from{background-position:0 0}to{background-position:-200px 150px}}
+                                @keyframes hsimPop{0%{transform:scale(.5);opacity:0}60%{transform:scale(1.15);opacity:1}100%{transform:scale(1);opacity:1}}
+                                @keyframes hsimFloat{0%{transform:translate(-50%,0);opacity:0}15%{opacity:1}100%{transform:translate(-50%,-60px);opacity:0}}
+                                @keyframes hsimShake{0%,100%{transform:translateX(0)}20%{transform:translateX(-7px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(3px)}}
+                                @keyframes hsimPulse{0%,100%{box-shadow:0 0 0 0 rgba(56,189,248,.6)}50%{box-shadow:0 0 0 10px rgba(56,189,248,0)}}
+                                @keyframes hsimBob{0%,100%{transform:translate(-50%,0)}50%{transform:translate(-50%,-5px)}}
+                                @keyframes hsimBanner{0%{transform:translate(-50%,-50%) scale(.4);opacity:0}22%{transform:translate(-50%,-50%) scale(1.12);opacity:1}78%{transform:translate(-50%,-50%) scale(1);opacity:1}100%{transform:translate(-50%,-62%) scale(1);opacity:0}}
+                                @keyframes hsimHeart{0%{transform:scale(.3)}60%{transform:scale(1.6)}100%{transform:scale(1)}}
+                                @keyframes hsimNode{0%{transform:scale(1)}40%{transform:scale(1.35)}100%{transform:scale(1)}}
+                                @keyframes hsimSlide{0%{transform:translateY(10px);opacity:0}100%{transform:translateY(0);opacity:1}}
+                                #hsim .hsim-pop{animation:hsimPop .45s ease-out}
+                                #hsim .hsim-shake{animation:hsimShake .5s ease-in-out}
+                                #hsim .hsim-nodepop{animation:hsimNode .6s ease-out}
+                                #hsim .hsim-heartpop{animation:hsimHeart .5s ease-out;display:inline-block}
+                                #hsim .hsim-slide{animation:hsimSlide .35s ease-out}
+                                #hsim .hsim-float{position:absolute;pointer-events:none;font-weight:900;font-family:monospace;text-shadow:0 0 10px currentColor;animation:hsimFloat 1.1s ease-out forwards;z-index:25}
+                                #hsim .hsim-banner{position:absolute;left:50%;top:34%;pointer-events:none;z-index:40;text-align:center;font-weight:900;white-space:nowrap;text-shadow:0 0 24px currentColor;animation:hsimBanner 1.6s ease-out forwards}
+                                #hsim .hsim-avatar{position:absolute;top:4px;transform:translate(-50%,0);transition:left .85s cubic-bezier(.34,1.3,.5,1);animation:hsimBob 2.2s ease-in-out infinite;z-index:10}
+                                #hsim .hsim-track::-webkit-scrollbar{height:5px}
+                                #hsim .hsim-track::-webkit-scrollbar-thumb{background:#334155;border-radius:4px}
+                                #hsim .hsim-ibtn{border:1px solid #334155;background:rgba(15,23,42,.8);color:#cbd5e1;border-radius:8px;padding:2px 8px;font-size:12px;line-height:20px;transition:all .15s}
+                                #hsim .hsim-ibtn:hover{border-color:rgba(167,139,250,.6);color:#c4b5fd}
+                                @media (prefers-reduced-motion:reduce){ #hsim *{animation:none!important;transition:none!important} }
+                            </style>
+                            <div class="hsim-stars"></div>
+                            <canvas id="hsim-confetti" class="pointer-events-none absolute inset-0 z-30 h-full w-full"></canvas>
+                            <div id="hsim-flash" class="pointer-events-none absolute inset-0 z-20 opacity-0 transition-opacity duration-300"></div>
+
+                            <div class="relative z-10">
+                                <!-- هدر فشرده -->
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                        <h3 class="text-sm font-black tracking-tight text-white">🎮 ماجراجویی ارتقا</h3>
+                                        <span id="hsim-chip-src" class="rounded-md border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] text-violet-300"></span>
+                                        <span class="hidden text-[10px] text-slate-500 md:inline">شبیه‌سازی از وضعیت فعلی؛ بدون اثر روی ژورنال</span>
+                                    </div>
+                                    <div class="flex items-center gap-1.5">
+                                        <button type="button" id="hsim-theme" class="hsim-ibtn" title="تغییر آواتار و تم"></button>
+                                        <button type="button" id="hsim-sound" class="hsim-ibtn" title="صدا">🔇</button>
+                                        <button type="button" id="hsim-reset" class="hsim-ibtn" title="شروع از وضعیت فعلی">🔄</button>
+                                    </div>
+                                </div>
+
+                                <!-- نقشه‌ی مراحل -->
+                                <div class="relative mt-2 rounded-xl border border-slate-800/80 bg-slate-950/50">
+                                    <div id="hsim-fx" class="pointer-events-none absolute inset-0 z-20 overflow-hidden"></div>
+                                    <div id="hsim-trackwrap" dir="ltr" class="hsim-track overflow-x-auto overflow-y-hidden">
+                                        <div id="hsim-track" class="relative h-[100px]"></div>
+                                    </div>
+                                </div>
+
+                                <!-- HUD فشرده -->
+                                <div class="mt-2 grid grid-cols-2 gap-2 md:grid-cols-3">
+                                    <div class="col-span-2 flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/60 p-2 md:col-span-1">
+                                        <div class="relative h-[60px] w-[60px] shrink-0">
+                                            <svg viewBox="0 0 80 80" class="h-full w-full -rotate-90">
+                                                <defs>
+                                                    <linearGradient id="hsim-grad" x1="0" y1="0" x2="1" y2="1">
+                                                        <stop id="hsim-g1" offset="0%" stop-color="#38bdf8"/><stop id="hsim-g2" offset="100%" stop-color="#34d399"/>
+                                                    </linearGradient>
+                                                </defs>
+                                                <circle cx="40" cy="40" r="34" fill="none" stroke="#1e293b" stroke-width="8"/>
+                                                <circle id="hsim-ring" cx="40" cy="40" r="34" fill="none" stroke="url(#hsim-grad)" stroke-width="8"
+                                                        stroke-linecap="round" stroke-dasharray="213.63" stroke-dashoffset="213.63"
+                                                        style="transition:stroke-dashoffset .7s ease, stroke .3s"/>
+                                            </svg>
+                                            <div class="absolute inset-0 flex items-center justify-center">
+                                                <span id="hsim-level" class="font-mono text-xl font-black leading-none text-sky-300">1</span>
+                                            </div>
+                                        </div>
+                                        <div class="min-w-0 flex-1">
+                                            <span id="hsim-progress-label" class="block truncate text-[10px] text-slate-400">پیشرفت</span>
+                                            <span id="hsim-pct" class="font-mono text-sm font-black text-white">0%</span>
+                                            <span id="hsim-hearts" class="flex items-center gap-0.5 text-xs" dir="ltr"></span>
+                                        </div>
+                                    </div>
+
+                                    <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-2 text-center">
+                                        <span class="block text-[10px] text-slate-500">ریسک بعدی</span>
+                                        <span id="hsim-risk" class="font-mono text-xl font-black text-emerald-400">0</span>
+                                        <span id="hsim-risk-note" class="block min-h-[14px] truncate text-[9px] text-slate-500"></span>
+                                        <div id="hsim-lastcard" class="min-h-[18px] text-[11px] font-bold text-slate-500">آماده</div>
+                                    </div>
+
+                                    <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-2">
+                                        <span class="block text-[10px] text-slate-500">موجودی</span>
+                                        <span id="hsim-equity" class="font-mono text-lg font-black leading-tight text-white">0</span>
+                                        <span id="hsim-profit" class="block truncate font-mono text-[9px] text-slate-500"></span>
+                                        <div class="mt-1 flex items-center justify-between text-[9px] text-slate-400">
+                                            <span>افت</span>
+                                            <span id="hsim-dd-text" class="font-mono"></span>
+                                        </div>
+                                        <div class="mt-0.5 h-1.5 w-full overflow-hidden rounded-full border border-slate-800 bg-slate-900">
+                                            <div id="hsim-dd-bar" class="h-full rounded-full bg-emerald-400 transition-all duration-500" style="width:0%"></div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- نمودار -->
+                                <div class="mt-2 rounded-xl border border-slate-800 bg-slate-950/50 p-1.5" dir="ltr">
+                                    <canvas id="hsim-chart" class="block h-[90px] w-full"></canvas>
+                                </div>
+
+                                <!-- وضعیت -->
+                                <div id="hsim-status" class="mt-2 rounded-lg border px-2.5 py-1.5 text-[11px] leading-5"></div>
+
+                                <!-- کنترل‌ها (یک بلوک فشرده) -->
+                                <div class="mt-2 rounded-xl border border-violet-500/25 bg-violet-500/5 p-2">
+                                    <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                                        <button type="button" id="hsim-play"
+                                            class="rounded-lg border border-violet-400/50 bg-gradient-to-r from-violet-600/40 to-sky-600/40 px-3 py-1.5 text-xs font-black text-white shadow-[0_0_14px_rgba(139,92,246,.35)] transition hover:brightness-125">▶ شروع</button>
+                                        <select id="hsim-target" title="هدف" class="rounded-md border border-slate-700 bg-slate-900 px-1 py-1 text-[11px] text-white">
+                                            <option value="levels:2">۲ سطح</option>
+                                            <option value="levels:3" selected>۳ سطح</option>
+                                            <option value="levels:5">۵ سطح</option>
+                                            <option value="levels:10">۱۰ سطح</option>
+                                            <option value="trades:50">۵۰ معامله</option>
+                                            <option value="trades:100">۱۰۰ معامله</option>
+                                        </select>
+                                        <select id="hsim-speed" title="سرعت" class="rounded-md border border-slate-700 bg-slate-900 px-1 py-1 font-mono text-[11px] text-white">
+                                            <option value="1">1×</option>
+                                            <option value="2" selected>2×</option>
+                                            <option value="4">4×</option>
+                                            <option value="8">8×</option>
+                                        </select>
+                                        <label class="flex items-center gap-1 text-[10px] text-slate-400" title="وین‌ریت">
+                                            WR
+                                            <input id="hsim-wr" type="range" min="10" max="90" value="50" class="w-20 accent-violet-400">
+                                            <span id="hsim-wr-val" class="w-8 font-mono text-white">50%</span>
+                                        </label>
+                                        <select id="hsim-rr" title="ریوارد هر برد" class="rounded-md border border-slate-700 bg-slate-900 px-1 py-1 font-mono text-[11px] text-white">
+                                            <option value="1">1R</option>
+                                            <option value="1.5">1.5R</option>
+                                            <option value="2" selected>2R</option>
+                                            <option value="2.5">2.5R</option>
+                                            <option value="3">3R</option>
+                                            <option value="4">4R</option>
+                                        </select>
+                                        <span class="mr-auto flex items-center gap-1">
+                                            <button type="button" id="hsim-win" title="برد" class="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-xs font-bold text-emerald-300 transition hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-40">✅</button>
+                                            <button type="button" id="hsim-loss" title="ضرر" class="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2 py-1 text-xs font-bold text-rose-300 transition hover:bg-rose-500/25 disabled:cursor-not-allowed disabled:opacity-40">❌</button>
+                                            <button type="button" id="hsim-be" title="سر به سر" class="rounded-lg border border-slate-600 bg-slate-800/60 px-2 py-1 text-xs font-bold text-slate-300 transition hover:bg-slate-700/60 disabled:cursor-not-allowed disabled:opacity-40">➖</button>
+                                            <button type="button" id="hsim-unlock" class="hidden rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[11px] font-bold text-amber-300 transition hover:bg-amber-500/25">⏩ استراحت</button>
+                                            <button type="button" id="hsim-mc" title="۳۰۰ شبیه‌سازی و محاسبه‌ی احتمال" class="rounded-lg border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[11px] font-bold text-sky-300 transition hover:bg-sky-500/20">🎲 احتمال</button>
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div id="hsim-mcbox" class="mt-2 hidden rounded-xl border border-sky-500/25 bg-sky-500/5 p-2.5"></div>
+                                <ul id="hsim-log" class="mt-2 space-y-0.5 text-[10px] text-slate-400"></ul>
+                                <p class="mt-1.5 text-[9px] leading-4 text-slate-600">فرض: جدول مراحل و قلب لازم ({{ required_hearts }}) ثابت است و نتیجه‌ی معاملات تصادفی؛ فقط یک سناریوی احتمالی، نه پیش‌بینی.</p>
+                            </div>
+
+                            <div id="hsim-summary" class="absolute inset-0 z-40 hidden items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"></div>
+                        </div>
+
+                        {{ sim_config|json_script:"hsim-config" }}
+                        <script>
+                        (function () {
+                            const cfgEl = document.getElementById('hsim-config');
+                            if (!cfgEl) return;
+                            const C = JSON.parse(cfgEl.textContent);
+                            const UNIT = "{{ unit|escapejs }}";
+
+                            // CORE_START
+                            function makeCore(C) {
+                                const r2 = x => Math.round((x + Number.EPSILON) * 100) / 100;
+                                const D = C.defense;
+                                const maxSteps = Math.round((1 - D.min_factor) / D.step_down);
+
+                                function levelIdx(profit) {
+                                    if (profit < 0) return 0;
+                                    for (let i = 0; i < C.levels.length; i++) {
+                                        if (profit < C.levels[i].cum) return i;
+                                    }
+                                    return C.levels.length - 1;
+                                }
+
+                                function initial() {
+                                    return Object.assign({ trades: 0 }, C.start);
+                                }
+
+                                function plan(s) {
+                                    const idx = levelIdx(s.profit);
+                                    const lv = C.levels[idx];
+                                    const normal = lv.risk;
+                                    const dd = s.peak > 0 ? Math.max(0, (s.peak - s.equity) / s.peak * 100) : 0;
+                                    const loss = Math.max(0, s.peak - s.equity);
+                                    const out = { idx, lv, normal, dd, loss, steps: 0, reason: '', risk: 0, adr: 0, total: 0 };
+                                    if (s.locked) {
+                                        out.steps = maxSteps; out.reason = 'lock';
+                                        return out;
+                                    }
+                                    if (s.probation > 0) {
+                                        out.steps = maxSteps; out.reason = 'probation';
+                                        out.risk = Math.max(r2(normal * D.min_factor), 0.01);
+                                    } else {
+                                        let lossSteps = 0;
+                                        if (s.profit < 0) {
+                                            lossSteps = Math.floor(Math.abs(s.profit) / C.base_risk / D.loss_hearts_per_step + 1e-9);
+                                        }
+                                        const steps = Math.min(Math.max(lossSteps, s.streakSteps), maxSteps);
+                                        out.steps = steps;
+                                        out.reason = steps === 0 ? '' : (lossSteps >= s.streakSteps ? 'loss' : 'streak');
+                                        out.risk = Math.max(r2(normal * (1 - D.step_down * steps)), 0.01);
+                                    }
+                                    // جبران ADR فقط وقتی حالت دفاعی نیست
+                                    if (out.steps === 0 && loss > 0 && dd < C.dva.max_dd_pct) {
+                                        const ratio = Math.min(1, dd / C.dva.max_dd_pct);
+                                        let adr = (loss / C.dva.horizon) * Math.max(0, 1 - ratio * ratio);
+                                        adr = Math.min(adr, C.dva.cap_pct * s.equity);
+                                        out.adr = r2(adr);
+                                    }
+                                    out.total = r2(out.risk + out.adr);
+                                    return out;
+                                }
+
+                                // برمی‌گرداند: { s: وضعیت جدید، pnl، kind } ؛ اگر قفل باشد null
+                                function trade(s0, kind, rr) {
+                                    const p = plan(s0);
+                                    if (s0.locked) return null;
+                                    const s = Object.assign({}, s0);
+                                    let pnl = 0;
+                                    if (kind === 'win') pnl = r2(p.total * rr);
+                                    else if (kind === 'loss') pnl = -p.total;
+                                    s.profit = r2(s.profit + pnl);
+                                    s.equity = r2(s.equity + pnl);
+                                    s.trades += 1;
+                                    if (kind === 'win') {
+                                        s.winRun += 1; s.lossRun = 0;
+                                        if (s.winRun % D.win_streak_back === 0) s.streakSteps = Math.max(0, s.streakSteps - 1);
+                                    } else if (kind === 'loss') {
+                                        s.lossRun += 1; s.winRun = 0;
+                                        if (s.lossRun % D.loss_streak_per_step === 0) s.streakSteps = Math.min(maxSteps, s.streakSteps + 1);
+                                    }
+                                    if (!s.locked && s.probation > 0) s.probation -= 1;
+                                    s.peak = Math.max(s.peak, s.equity);
+                                    const dd = s.peak > 0 ? (s.peak - s.equity) / s.peak * 100 : 0;
+                                    if (dd >= C.dva.max_dd_pct) { s.locked = true; s.probation = 0; }
+                                    return { s, pnl, kind, risk: p.total };
+                                }
+
+                                function unlock(s0) {
+                                    const s = Object.assign({}, s0);
+                                    s.locked = false;
+                                    s.peak = s.equity;
+                                    s.probation = C.dva.probation_trades;
+                                    return s;
+                                }
+
+                                return { plan, trade, unlock, initial, levelIdx, r2, maxSteps };
+                            }
+                            // CORE_END
+
+                            const core = makeCore(C);
+                            const $ = id => document.getElementById(id);
+                            const root = $('hsim');
+                            const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+                            const LRI = '\u2066', PDI = '\u2069';
+                            const fmt = x => LRI + UNIT + core.r2(x).toFixed(2) + PDI;
+                            const sign = x => LRI + (x >= 0 ? '+' : '−') + UNIT + Math.abs(core.r2(x)).toFixed(2) + PDI;
+                            const NODE_W = 84, PAD = 36;
+                            const centerX = i => PAD + i * NODE_W + NODE_W / 2;
+
+                            // ───── ترجیحات (آواتار/صدا) ─────
+                            const pref = (k, v) => {
+                                try { if (v === undefined) return window.localStorage.getItem(k); window.localStorage.setItem(k, v); } catch (e) {}
+                                return null;
+                            };
+                            const THEMES = [
+                                { k: 'rocket', icon: '🚀', c1: '#38bdf8', c2: '#34d399', glow: 'rgba(56,189,248,.9)', flip: false },
+                                { k: 'car', icon: '🏎️', c1: '#fb7185', c2: '#fbbf24', glow: 'rgba(251,113,133,.9)', flip: true },
+                                { k: 'climber', icon: '🧗', c1: '#34d399', c2: '#5eead4', glow: 'rgba(52,211,153,.9)', flip: false },
+                                { k: 'dragon', icon: '🐉', c1: '#a78bfa', c2: '#f472b6', glow: 'rgba(167,139,250,.9)', flip: false },
+                            ];
+                            let themeIdx = Math.max(0, THEMES.findIndex(t => t.k === pref('hsim-theme')));
+                            function applyTheme() {
+                                const t = THEMES[themeIdx];
+                                $('hsim-theme').textContent = t.icon;
+                                $('hsim-g1').setAttribute('stop-color', t.c1);
+                                $('hsim-g2').setAttribute('stop-color', t.c2);
+                                const lf = $('hsim-linefill');
+                                if (lf) { lf.style.background = 'linear-gradient(90deg,' + t.c1 + ',' + t.c2 + ')'; lf.style.boxShadow = '0 0 12px ' + t.glow; }
+                                const av = $('hsim-avatar');
+                                if (av) av.style.filter = 'drop-shadow(0 0 8px ' + t.glow + ')';
+                            }
+
+                            // صدا (WebAudio؛ بدون فایل)
+                            let soundOn = pref('hsim-sound') === '1';
+                            let AC = null;
+                            function ac() {
+                                if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { AC = null; } }
+                                if (AC && AC.state === 'suspended') AC.resume();
+                                return AC;
+                            }
+                            function tone(f, dur, type, vol, when, slideTo) {
+                                if (!soundOn) return;
+                                const a = ac(); if (!a) return;
+                                const t = a.currentTime + (when || 0), o = a.createOscillator(), g = a.createGain();
+                                o.type = type || 'sine';
+                                o.frequency.setValueAtTime(f, t);
+                                if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+                                g.gain.setValueAtTime(0.0001, t);
+                                g.gain.exponentialRampToValueAtTime(vol || 0.07, t + 0.012);
+                                g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+                                o.connect(g); g.connect(a.destination);
+                                o.start(t); o.stop(t + dur + 0.03);
+                            }
+                            const sfx = {
+                                win() { tone(660, .09, 'triangle', .07); tone(880, .12, 'triangle', .06, .08); },
+                                loss() { tone(230, .2, 'sawtooth', .04, 0, 140); },
+                                be() { tone(400, .06, 'sine', .04); },
+                                level() { [523, 659, 784, 1047].forEach((f, i) => tone(f, .16, 'triangle', .08, i * .09)); },
+                                defense() { tone(300, .12, 'square', .035); tone(240, .16, 'square', .035, .1); },
+                                lock() { tone(170, .55, 'sawtooth', .07, 0, 70); },
+                                unlock() { tone(440, .1, 'triangle', .07); tone(660, .14, 'triangle', .06, .1); },
+                                done() { [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, .2, 'triangle', .09, i * .1)); },
+                            };
+
+                            // ───── وضعیت ماجراجویی ─────
+                            let S = core.initial();
+                            let startIdx = core.levelIdx(S.profit);
+                            let series = [{ eq: S.equity, kind: 'start' }];
+                            let marks = [];
+                            let run = freshRun();
+                            let auto = { on: false, timer: null, lastHearts: -1 };
+                            let chartProg = 1, chartRaf = null;
+                            let prevView = { idx: startIdx, hearts: 0 };
+
+                            function freshRun() { return { trades: 0, wins: 0, losses: 0, locks: 0, maxDD: 0, startEquity: S.equity, startLevel: core.plan(S).lv.n, maxIdx: core.levelIdx(S.profit) }; }
+                            const speed = () => parseFloat($('hsim-speed').value) || 1;
+                            const hi = () => speed() >= 4;                       // سرعت بالا: افکت‌های کمتر
+                            const delay = () => Math.round(900 / speed());
+
+                            // ───── پیش‌فرض‌ها از آمار ژورنال ─────
+                            (function initDefaults() {
+                                const h = C.hist;
+                                if (h) {
+                                    const wr = Math.max(10, Math.min(90, Math.round(h.win_rate)));
+                                    $('hsim-wr').value = wr; $('hsim-wr-val').textContent = wr + '%';
+                                    const opts = Array.from($('hsim-rr').options).map(o => parseFloat(o.value));
+                                    const best = opts.reduce((a, b) => Math.abs(b - h.rr) < Math.abs(a - h.rr) ? b : a);
+                                    $('hsim-rr').value = String(best);
+                                    $('hsim-chip-src').textContent = '📊 آمار ژورنال: ' + wr + '٪ وین‌ریت، ' + best + 'R';
+                                } else {
+                                    $('hsim-chip-src').textContent = '🎛️ مقادیر پیش‌فرض (آمار کافی نیست)';
+                                }
+                            })();
+
+                            // ───── نقشه ─────
+                            function buildMap() {
+                                const track = $('hsim-track');
+                                track.style.width = (PAD * 2 + C.levels.length * NODE_W) + 'px';
+                                let h = '<div id="hsim-line" class="absolute rounded-full bg-slate-800" style="top:50px;height:4px;left:' + centerX(0) + 'px;width:' + ((C.levels.length - 1) * NODE_W) + 'px"></div>' +
+                                        '<div id="hsim-linefill" class="absolute rounded-full" style="top:50px;height:4px;left:' + centerX(0) + 'px;width:0;transition:width .85s cubic-bezier(.34,1.3,.5,1)"></div>';
+                                C.levels.forEach((L, i) => {
+                                    h += '<div id="hsim-node-' + i + '" class="absolute flex flex-col items-center" style="left:' + (PAD + i * NODE_W) + 'px;top:34px;width:' + NODE_W + 'px">' +
+                                         '<div class="hsim-nodecircle flex h-[36px] w-[36px] items-center justify-center rounded-full border-2 border-slate-700 bg-slate-900 font-mono text-xs font-black text-slate-500">' + L.n + '</div>' +
+                                         '<span class="mt-1 font-mono text-[10px] text-slate-400">' + fmt(L.risk) + '</span>' +
+                                         '<span class="font-mono text-[9px] text-slate-600">≥ ' + fmt(i > 0 ? C.levels[i - 1].cum : 0) + '</span>' +
+                                         (L.payout > 0 ? '<span class="text-[10px] text-amber-400">🎁</span>' : '') +
+                                         '</div>';
+                                });
+                                h += '<div id="hsim-avatar" class="hsim-avatar text-[22px] leading-none" style="left:' + centerX(0) + 'px"><span id="hsim-avatar-ico">🚀</span></div>';
+                                track.innerHTML = h;
+                            }
+
+                            function avatarX() {
+                                const idx = core.levelIdx(S.profit);
+                                if (S.profit < 0) {
+                                    return centerX(0) - 34 * Math.min(1, Math.abs(S.profit) / C.levels[0].cum);
+                                }
+                                const prev = idx > 0 ? C.levels[idx - 1].cum : 0;
+                                const span = C.levels[idx].cum - prev;
+                                const frac = span > 0 ? Math.min(1, Math.max(0, (S.profit - prev) / span)) : 0;
+                                return centerX(idx) + frac * NODE_W;
+                            }
+
+                            function updateMap(p) {
+                                const x = avatarX();
+                                const av = $('hsim-avatar');
+                                av.style.left = x + 'px';
+                                const th = THEMES[themeIdx];
+                                const stIco = S.locked ? '🔒' : (p.reason === 'probation' ? '🧪' : (p.steps > 0 ? '🛡️' : null));
+                                const ico = $('hsim-avatar-ico');
+                                ico.textContent = stIco || th.icon;
+                                ico.style.display = 'inline-block';
+                                ico.style.transform = (!stIco && th.flip) ? 'scaleX(-1)' : 'none';
+                                $('hsim-linefill').style.width = Math.max(0, x - centerX(0)) + 'px';
+                                for (let i = 0; i < C.levels.length; i++) {
+                                    const n = $('hsim-node-' + i); if (!n) continue;
+                                    const c = n.firstChild;
+                                    const done = i < p.idx, cur = i === p.idx;
+                                    c.className = 'hsim-nodecircle flex h-[36px] w-[36px] items-center justify-center rounded-full border-2 font-mono text-xs font-black transition-colors duration-500 ' +
+                                        (done ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
+                                              : cur ? 'border-sky-400 bg-sky-500/20 text-sky-200 shadow-[0_0_16px_rgba(56,189,248,.6)]'
+                                                    : 'border-slate-700 bg-slate-900 text-slate-500');
+                                    c.style.animation = cur ? 'hsimPulse 1.8s infinite' : '';
+                                    c.textContent = done ? '✓' : C.levels[i].n;
+                                }
+                                const tw = $('hsim-trackwrap');
+                                const target = Math.max(0, x - tw.clientWidth / 2);
+                                if (typeof tw.scrollTo === 'function') tw.scrollTo({ left: target, behavior: reduceMotion ? 'auto' : 'smooth' });
+                                else tw.scrollLeft = target;
+                            }
+
+                            // ───── افکت‌ها ─────
+                            function rel(el) {
+                                const a = el.getBoundingClientRect(), b = root.getBoundingClientRect();
+                                return { x: a.left - b.left + a.width / 2, y: a.top - b.top + a.height / 2 };
+                            }
+                            function floatText(text, color) {
+                                if (hi() || reduceMotion) return;
+                                const fx = $('hsim-fx'), av = $('hsim-avatar');
+                                const a = av.getBoundingClientRect(), f = fx.getBoundingClientRect();
+                                const s = document.createElement('span');
+                                s.className = 'hsim-float text-lg';
+                                s.style.left = (a.left - f.left + a.width / 2) + 'px';
+                                s.style.top = '20px';
+                                s.style.color = color;
+                                s.textContent = text;
+                                fx.appendChild(s);
+                                setTimeout(() => s.remove(), 1200);
+                            }
+                            function banner(icon, text, color, sub) {
+                                if (reduceMotion) return;
+                                root.querySelectorAll('.hsim-banner').forEach(el => el.remove());
+                                const bn = document.createElement('div');
+                                bn.className = 'hsim-banner';
+                                bn.style.color = color;
+                                bn.innerHTML = '<div class="flex items-center justify-center gap-2 text-3xl md:text-4xl"><span>' + icon + '</span><span>' + text + '</span></div>' +
+                                               (sub ? '<div class="mt-1 text-xs font-bold text-white/90">' + sub + '</div>' : '');
+                                root.appendChild(bn);
+                                setTimeout(() => bn.remove(), 1700);
+                            }
+                            function flash(color) {
+                                if (reduceMotion) return;
+                                const f = $('hsim-flash');
+                                f.style.background = 'radial-gradient(circle at 50% 40%, ' + color + ', transparent 70%)';
+                                f.style.opacity = '1';
+                                setTimeout(() => { f.style.opacity = '0'; }, 250);
+                            }
+                            function shake() {
+                                if (reduceMotion) return;
+                                root.classList.remove('hsim-shake'); void root.offsetWidth; root.classList.add('hsim-shake');
+                                setTimeout(() => root.classList.remove('hsim-shake'), 550);
+                            }
+
+                            // کانفتی
+                            const cv = $('hsim-confetti');
+                            const cctx = cv.getContext ? cv.getContext('2d') : null;
+                            let parts = [], confRaf = null;
+                            function burst(x, y, n) {
+                                if (!cctx || reduceMotion) return;
+                                const colors = ['#38bdf8', '#34d399', '#fbbf24', '#a78bfa', '#f472b6', '#ffffff'];
+                                for (let i = 0; i < n; i++) {
+                                    const ang = Math.random() * Math.PI * 2, sp = 2 + Math.random() * 6;
+                                    parts.push({ x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 3, g: 0.18, r: 2 + Math.random() * 3,
+                                                 c: colors[(Math.random() * colors.length) | 0], life: 60 + Math.random() * 40, rot: Math.random() * 6 });
+                                }
+                                if (!confRaf) confRaf = requestAnimationFrame(confStep);
+                            }
+                            function confStep() {
+                                const W = root.clientWidth, H = root.clientHeight, dpr = window.devicePixelRatio || 1;
+                                if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+                                cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                                cctx.clearRect(0, 0, W, H);
+                                parts = parts.filter(p => p.life > 0);
+                                parts.forEach(p => {
+                                    p.vy += p.g; p.x += p.vx; p.y += p.vy; p.life -= 1; p.rot += 0.2;
+                                    cctx.globalAlpha = Math.min(1, p.life / 30);
+                                    cctx.fillStyle = p.c;
+                                    cctx.save(); cctx.translate(p.x, p.y); cctx.rotate(p.rot);
+                                    cctx.fillRect(-p.r, -p.r / 2, p.r * 2, p.r);
+                                    cctx.restore();
+                                });
+                                cctx.globalAlpha = 1;
+                                confRaf = parts.length ? requestAnimationFrame(confStep) : null;
+                                if (!parts.length) cctx.clearRect(0, 0, W, H);
+                            }
+
+                            // ───── نمودار موجودی ─────
+                            function drawChart() {
+                                const c = $('hsim-chart');
+                                const ctx = c.getContext ? c.getContext('2d') : null;
+                                if (!ctx) return;
+                                const dpr = window.devicePixelRatio || 1;
+                                const W = c.clientWidth || 600, H = c.clientHeight || 140;
+                                if (c.width !== W * dpr || c.height !== H * dpr) { c.width = W * dpr; c.height = H * dpr; }
+                                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                                ctx.clearRect(0, 0, W, H);
+                                const n = series.length, padL = 8, padR = 12, padT = 16, padB = 14;
+                                const iw = W - padL - padR, ih = H - padT - padB;
+                                const slots = Math.max(n - 1, 14);
+                                const xs = i => padL + iw * i / slots;
+                                let lo = Infinity, hiV = -Infinity;
+                                series.forEach(p => { lo = Math.min(lo, p.eq); hiV = Math.max(hiV, p.eq); });
+                                if (hiV - lo < 1) { hiV += 1; lo -= 1; }
+                                const m = (hiV - lo) * 0.12; lo -= m; hiV += m;
+                                const ys = v => padT + ih * (1 - (v - lo) / (hiV - lo));
+
+                                ctx.strokeStyle = 'rgba(148,163,184,.08)'; ctx.lineWidth = 1;
+                                for (let g = 0; g <= 3; g++) { const y = padT + ih * g / 3; ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke(); }
+
+                                // خط شروع
+                                ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(148,163,184,.35)';
+                                ctx.beginPath(); ctx.moveTo(padL, ys(series[0].eq)); ctx.lineTo(W - padR, ys(series[0].eq)); ctx.stroke();
+                                // قله
+                                ctx.strokeStyle = 'rgba(251,191,36,.35)';
+                                ctx.beginPath(); ctx.moveTo(padL, ys(S.peak)); ctx.lineTo(W - padR, ys(S.peak)); ctx.stroke();
+                                ctx.setLineDash([]);
+
+                                // نقاط (آخرین قطعه با انیمیشن)
+                                const pts = series.map((p, i) => ({ x: xs(i), y: ys(p.eq) }));
+                                if (n > 1 && chartProg < 1) {
+                                    const a = pts[n - 2], b = pts[n - 1];
+                                    pts[n - 1] = { x: a.x + (b.x - a.x) * chartProg, y: a.y + (b.y - a.y) * chartProg };
+                                }
+                                // ناحیه
+                                const grad = ctx.createLinearGradient(0, padT, 0, H - padB);
+                                grad.addColorStop(0, 'rgba(56,189,248,.35)'); grad.addColorStop(1, 'rgba(56,189,248,0)');
+                                ctx.beginPath(); ctx.moveTo(pts[0].x, H - padB);
+                                pts.forEach(p => ctx.lineTo(p.x, p.y));
+                                ctx.lineTo(pts[n - 1].x, H - padB); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+                                // خط
+                                ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+                                ctx.lineWidth = 2.2; ctx.lineJoin = 'round'; ctx.strokeStyle = '#38bdf8';
+                                ctx.shadowColor = 'rgba(56,189,248,.8)'; ctx.shadowBlur = 8; ctx.stroke(); ctx.shadowBlur = 0;
+                                // نشانگرها
+                                marks.forEach(mk => {
+                                    const p = pts[Math.min(mk.i, n - 1)]; if (!p) return;
+                                    if (mk.type === 'lock') {
+                                        ctx.fillStyle = 'rgba(244,63,94,.12)'; ctx.fillRect(p.x - 3, padT, 6, ih);
+                                    }
+                                    ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+                                    ctx.fillText(mk.type === 'up' ? '⭐' : mk.type === 'up2' ? '🔼' : mk.type === 'down' ? '🔻' : mk.type === 'lock' ? '🔒' : '🧪', p.x, padT - 3);
+                                });
+                                // نقطه‌ها
+                                pts.forEach((p, i) => {
+                                    if (i === 0) return;
+                                    const k = series[i].kind;
+                                    ctx.fillStyle = k === 'win' ? '#34d399' : k === 'loss' ? '#fb7185' : '#94a3b8';
+                                    ctx.beginPath(); ctx.arc(p.x, p.y, n > 60 ? 1.6 : 3, 0, Math.PI * 2); ctx.fill();
+                                });
+                                // نقطه‌ی فعلی
+                                const last = pts[n - 1];
+                                ctx.fillStyle = '#fff'; ctx.shadowColor = '#38bdf8'; ctx.shadowBlur = 12;
+                                ctx.beginPath(); ctx.arc(last.x, last.y, 4, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+                            }
+                            function animateChart() {
+                                cancelAnimationFrame(chartRaf);
+                                if (reduceMotion) { chartProg = 1; drawChart(); return; }
+                                const t0 = performance.now(), dur = Math.max(120, 380 / speed());
+                                chartProg = 0;
+                                const step = now => {
+                                    chartProg = Math.min(1, (now - t0) / dur);
+                                    drawChart();
+                                    if (chartProg < 1) chartRaf = requestAnimationFrame(step);
+                                };
+                                chartRaf = requestAnimationFrame(step);
+                            }
+
+                            // ───── اعداد متحرک ─────
+                            function tween(el, to, fn) {
+                                const from = (el._v === undefined) ? to : el._v;
+                                el._v = to;
+                                cancelAnimationFrame(el._raf);
+                                if (reduceMotion || from === to) { el.textContent = fn(to); return; }
+                                const t0 = performance.now(), dur = Math.max(150, 550 / speed());
+                                const step = now => {
+                                    const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+                                    el.textContent = fn(from + (to - from) * e);
+                                    if (k < 1) el._raf = requestAnimationFrame(step); else el.textContent = fn(to);
+                                };
+                                el._raf = requestAnimationFrame(step);
+                            }
+
+                            // ───── رندر اصلی ─────
+                            function render(opts) {
+                                opts = opts || {};
+                                const p = core.plan(S);
+                                $('hsim-level').textContent = p.lv.n;
+                                tween($('hsim-equity'), S.equity, fmt);
+                                $('hsim-profit').textContent = 'سود خالص ' + sign(S.profit);
+
+                                const riskEl = $('hsim-risk');
+                                tween(riskEl, p.total, fmt);
+                                riskEl.className = 'font-mono text-xl font-black transition-colors ' +
+                                    (S.locked ? 'text-rose-400' : (p.steps > 0 ? 'text-amber-400' : 'text-emerald-400'));
+                                $('hsim-risk-note').textContent = S.locked ? '🔒 معامله متوقف'
+                                    : (p.steps > 0 ? '🛡️ از ' + fmt(p.normal) + ' کم شده'
+                                                   : (p.adr > 0 ? '📈 شامل جبران ' + fmt(p.adr) : ''));
+
+                                // حلقه و قلب‌ها
+                                const target = C.target_hearts;
+                                let hearts = 0, pct = 0;
+                                const ring = $('hsim-ring'), CIRC = 213.63;
+                                if (S.profit < 0) {
+                                    $('hsim-progress-label').textContent = 'فاصله تا تعادل';
+                                    pct = Math.min(100, Math.abs(S.profit) / C.levels[0].cum * 100);
+                                    ring.setAttribute('stroke', '#fb7185');
+                                } else {
+                                    $('hsim-progress-label').textContent = 'پیشرفت در سطح ' + p.lv.n;
+                                    const prev = p.idx > 0 ? C.levels[p.idx - 1].cum : 0;
+                                    const progress = S.profit - prev;
+                                    pct = Math.min(100, Math.max(0, progress / p.lv.stage * 100));
+                                    hearts = Math.min(target, Math.max(0, Math.floor(progress / p.normal + 1e-9)));
+                                    ring.setAttribute('stroke', 'url(#hsim-grad)');
+                                }
+                                ring.style.strokeDashoffset = (CIRC * (1 - pct / 100)).toFixed(2);
+                                $('hsim-pct').textContent = pct.toFixed(0) + '%';
+                                const newHeart = (prevView.idx === p.idx) ? hearts > prevView.hearts : false;
+                                let hh = '';
+                                for (let i = 1; i <= target; i++) {
+                                    const on = i <= hearts;
+                                    hh += '<span class="' + (on ? 'opacity-100' : 'opacity-25 grayscale') + (on && newHeart && i === hearts ? ' hsim-heartpop' : '') + '">❤️</span>';
+                                }
+                                $('hsim-hearts').innerHTML = hh + '<span class="ml-1.5 font-mono text-xs font-bold text-sky-400">' + hearts + '/' + target + '</span>';
+                                prevView = { idx: p.idx, hearts };
+
+                                // افت
+                                const ddPct = Math.min(100, p.dd / C.dva.max_dd_pct * 100);
+                                $('hsim-dd-text').textContent = LRI + p.dd.toFixed(2) + '% / ' + C.dva.max_dd_pct.toFixed(2) + '%' + PDI;
+                                const bar = $('hsim-dd-bar');
+                                bar.style.width = ddPct.toFixed(0) + '%';
+                                bar.className = 'h-full rounded-full transition-all duration-500 ' + (ddPct >= 100 ? 'bg-rose-500' : ddPct >= 60 ? 'bg-amber-400' : 'bg-emerald-400');
+
+                                // وضعیت
+                                const st = $('hsim-status');
+                                let cls = 'border-slate-800 bg-slate-900/60 text-slate-400', msg;
+                                if (S.locked) {
+                                    cls = 'border-rose-500/40 bg-rose-500/10 text-rose-300';
+                                    msg = '🔒 قفل DVA: افت به سقف رسید. ' + C.dva.cooldown_hours + ' ساعت استراحت، سپس ' + C.dva.probation_trades + ' معامله آزمایشی با ریسک دفاعی.';
+                                } else if (p.reason === 'probation') {
+                                    cls = 'border-amber-500/40 bg-amber-500/10 text-amber-300';
+                                    msg = '🧪 دوره آزمایشی: ' + S.probation + ' معامله باقی مانده؛ ریسک روی کف دفاعی (' + fmt(p.risk) + ').';
+                                } else if (p.steps > 0) {
+                                    cls = 'border-amber-500/40 bg-amber-500/10 text-amber-300';
+                                    msg = '🛡️ حالت دفاعی (' + p.steps + ' پله، ' + (p.reason === 'streak' ? 'ضرر متوالی' : 'ضرر حساب') + '): ریسک ' +
+                                          Math.round(p.steps * C.defense.step_down * 100) + '٪ کم شده؛ جبران ADR خاموش است.';
+                                } else if (S.lossRun > 0) {
+                                    const per = C.defense.loss_streak_per_step;
+                                    msg = '⚠️ ' + S.lossRun + ' ضرر متوالی؛ با ' + (per - (S.lossRun % per)) + ' ضرر دیگر یک پله دفاعی فعال می‌شود.';
+                                } else if (p.adr > 0) {
+                                    cls = 'border-sky-500/30 bg-sky-500/10 text-sky-300';
+                                    msg = '📈 افت از قله: ' + fmt(p.adr) + ' جبران ADR به ریسک اضافه شده است.';
+                                } else {
+                                    cls = 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300';
+                                    msg = '✅ وضعیت عادی؛ ریسک کامل سطح فعال است.';
+                                }
+                                st.className = 'mt-2 rounded-lg border px-2.5 py-1.5 text-[11px] leading-5 ' + cls;
+                                st.textContent = msg;
+
+                                // دکمه‌ها
+                                const busy = auto.on;
+                                ['hsim-win', 'hsim-loss', 'hsim-be'].forEach(id => { $(id).disabled = S.locked || busy; });
+                                $('hsim-unlock').classList.toggle('hidden', !(S.locked && !busy));
+                                $('hsim-play').textContent = auto.on ? '⏸ توقف' : (run.trades > 0 ? '▶ ادامه' : '▶ شروع');
+
+                                updateMap(p);
+                                if (opts.chart !== false) animateChart();
+                            }
+
+                            function addLog(text, cls) {
+                                const ul = $('hsim-log'), li = document.createElement('li');
+                                li.className = 'hsim-slide ' + (cls || '');
+                                li.textContent = text;
+                                ul.prepend(li);
+                                while (ul.children.length > 3) ul.removeChild(ul.lastChild);
+                            }
+
+                            // ───── انجام معامله ─────
+                            function doTrade(kind) {
+                                const before = core.plan(S);
+                                const rr = parseFloat($('hsim-rr').value);
+                                const res = core.trade(S, kind, rr);
+                                if (!res) return null;
+                                S = res.s;
+                                const after = core.plan(S);
+                                run.trades++; if (kind === 'win') run.wins++; if (kind === 'loss') run.losses++;
+                                run.maxDD = Math.max(run.maxDD, after.dd);
+                                series.push({ eq: S.equity, kind });
+                                const iLast = series.length - 1;
+
+                                const lc = $('hsim-lastcard');
+                                lc.className = 'hsim-pop min-h-[18px] text-[11px] font-black ' + (kind === 'win' ? 'text-emerald-400' : kind === 'loss' ? 'text-rose-400' : 'text-slate-400');
+                                lc.textContent = (kind === 'win' ? '✅ ' : kind === 'loss' ? '❌ ' : '➖ ') + sign(res.pnl);
+                                floatText(sign(res.pnl), kind === 'win' ? '#34d399' : kind === 'loss' ? '#fb7185' : '#94a3b8');
+                                if (!hi()) sfx[kind === 'win' ? 'win' : kind === 'loss' ? 'loss' : 'be']();
+                                addLog((kind === 'win' ? '✅' : kind === 'loss' ? '❌' : '➖') + ' ' + sign(res.pnl) + ' (ریسک ' + fmt(res.risk) + ') ← سطح ' + after.lv.n,
+                                       kind === 'win' ? 'text-emerald-400/90' : kind === 'loss' ? 'text-rose-400/90' : '');
+
+                                if (after.idx > before.idx) {
+                                    const record = after.idx > run.maxIdx;
+                                    if (record) run.maxIdx = after.idx;
+                                    marks.push({ i: iLast, type: record ? 'up' : 'up2' });
+                                    const nodeEl = $('hsim-node-' + after.idx);
+                                    if (nodeEl && !reduceMotion) { nodeEl.firstChild.classList.remove('hsim-nodepop'); void nodeEl.offsetWidth; nodeEl.firstChild.classList.add('hsim-nodepop'); }
+                                    if (record) {
+                                        const pos = rel($('hsim-avatar'));
+                                        burst(pos.x, pos.y, hi() ? 40 : 110);
+                                        flash('rgba(52,211,153,.35)');
+                                        sfx.level();
+                                        banner('⬆️', 'سطح ' + after.lv.n + '!', '#34d399', 'ریسک جدید ' + fmt(after.lv.risk) + (before.lv.payout > 0 ? ' · 🎁 برداشت ' + fmt(before.lv.payout) : ''));
+                                        addLog('⭐ ارتقا به سطح ' + after.lv.n + ' (رکورد جدید)', 'text-emerald-300 font-bold');
+                                    } else {
+                                        addLog('🔼 بازگشت به سطح ' + after.lv.n, 'text-emerald-300/80');
+                                    }
+                                } else if (after.idx < before.idx) {
+                                    marks.push({ i: iLast, type: 'down' });
+                                    if (!hi()) banner('⬇️', 'سطح ' + after.lv.n, '#fbbf24');
+                                    addLog('🔻 افت به سطح ' + after.lv.n, 'text-amber-300');
+                                }
+                                if (after.steps > before.steps && !S.locked) {
+                                    shake(); sfx.defense(); if (!hi()) banner('🛡️', 'دفاع فعال', '#fbbf24', 'ریسک کم شد');
+                                }
+                                if (S.locked) {
+                                    run.locks++;
+                                    marks.push({ i: iLast, type: 'lock' });
+                                    shake(); flash('rgba(244,63,94,.4)'); sfx.lock();
+                                    banner('🔒', 'قفل DVA', '#fb7185', 'افت به سقف رسید');
+                                    addLog('🔒 قفل شد', 'text-rose-300 font-bold');
+                                }
+                                render();
+                                return res;
+                            }
+
+                            function doUnlock(autoMode) {
+                                sfx.unlock();
+                                S = core.unlock(S);
+                                marks.push({ i: series.length - 1, type: 'unlock' });
+                                banner('⏩', C.dva.cooldown_hours + ' ساعت گذشت', '#fbbf24', 'قفل باز شد؛ ' + C.dva.probation_trades + ' معامله آزمایشی');
+                                addLog('⏩ قفل باز شد (آزمایشی ' + C.dva.probation_trades + ' معامله)', 'text-amber-300');
+                                flash('rgba(251,191,36,.25)');
+                                render();
+                            }
+
+                            // ───── ماجراجویی خودکار ─────
+                            function missionDone() {
+                                const [type, nStr] = $('hsim-target').value.split(':'); const n = parseInt(nStr, 10);
+                                if (run.trades >= 400) return 'limit';
+                                if (type === 'trades') return run.trades >= n ? 'ok' : null;
+                                return (!S.locked && core.levelIdx(S.profit) >= startIdx + n) ? 'ok' : null;
+                            }
+                            function schedule(ms) { clearTimeout(auto.timer); auto.timer = setTimeout(tick, ms); }
+                            function tick() {
+                                if (!auto.on) return;
+                                if (S.locked) {
+                                    doUnlock(true);
+                                    schedule(delay() * 1.4);
+                                    return;
+                                }
+                                const wr = parseInt($('hsim-wr').value, 10) / 100;
+                                doTrade(Math.random() < wr ? 'win' : 'loss');
+                                const done = missionDone();
+                                if (done) { finish(done); return; }
+                                schedule(S.locked ? delay() * 1.6 : delay());
+                            }
+                            function play() {
+                                ac();
+                                if (auto.on) { auto.on = false; clearTimeout(auto.timer); render({ chart: false }); return; }
+                                $('hsim-summary').classList.add('hidden'); $('hsim-summary').classList.remove('flex');
+                                if (missionDone() === 'ok') { resetAll(); }
+                                auto.on = true; render({ chart: false });
+                                schedule(250);
+                            }
+                            function finish(why) {
+                                auto.on = false; clearTimeout(auto.timer);
+                                const p = core.plan(S);
+                                render({ chart: false });
+                                const pos = rel($('hsim-avatar'));
+                                burst(pos.x, pos.y, hi() ? 80 : 220);
+                                sfx.done();
+                                const showSummary = () => {
+                                root.querySelectorAll('.hsim-banner').forEach(el => el.remove());
+                                const gain = S.equity - run.startEquity;
+                                const sm = $('hsim-summary');
+                                sm.innerHTML =
+                                    '<div class="hsim-pop w-full max-w-sm rounded-2xl border border-violet-400/40 bg-slate-900/95 p-5 text-center shadow-[0_0_50px_rgba(139,92,246,.4)]">' +
+                                    '<div class="text-3xl">' + (why === 'ok' ? '🏆' : '⏱️') + '</div>' +
+                                    '<h4 class="mt-1 text-base font-black text-white">' + (why === 'ok' ? 'ماموریت کامل شد!' : 'سقف ۴۰۰ معامله رسید') + '</h4>' +
+                                    '<div class="mt-3 grid grid-cols-2 gap-2 text-[11px]">' +
+                                    cell('سطح', run.startLevel + ' ← ' + p.lv.n, 'text-sky-300') +
+                                    cell('معاملات', run.trades + ' (' + run.wins + ' برد، ' + run.losses + ' ضرر)', 'text-white') +
+                                    cell('سود این مسیر', sign(gain), gain >= 0 ? 'text-emerald-300' : 'text-rose-300') +
+                                    cell('بیشترین افت', run.maxDD.toFixed(1) + '%', 'text-amber-300') +
+                                    cell('قفل شدن', run.locks + ' بار', run.locks ? 'text-rose-300' : 'text-emerald-300') +
+                                    cell('رکورد سطح', 'سطح ' + C.levels[run.maxIdx].n, 'text-violet-300') +
+                                    '</div>' +
+                                    '<div class="mt-4 flex justify-center gap-2">' +
+                                    '<button type="button" id="hsim-again" class="rounded-lg border border-violet-400/50 bg-violet-600/30 px-4 py-1.5 text-xs font-black text-white hover:brightness-125">🔁 ماموریت جدید</button>' +
+                                    '<button type="button" id="hsim-close" class="rounded-lg border border-slate-700 bg-slate-800 px-4 py-1.5 text-xs text-slate-300">بستن</button>' +
+                                    '</div></div>';
+                                sm.classList.remove('hidden'); sm.classList.add('flex');
+                                $('hsim-again').addEventListener('click', () => { resetAll(); play(); });
+                                $('hsim-close').addEventListener('click', () => { sm.classList.add('hidden'); sm.classList.remove('flex'); });
+                                };
+                                setTimeout(showSummary, reduceMotion ? 0 : (hi() ? 600 : 1500));
+                            }
+                            function cell(k, v, cls) {
+                                return '<div class="rounded-lg border border-slate-800 bg-slate-950/60 p-2"><span class="block text-[10px] text-slate-500">' + k + '</span><span class="font-mono font-bold ' + cls + '">' + v + '</span></div>';
+                            }
+
+                            function resetAll() {
+                                auto.on = false; clearTimeout(auto.timer);
+                                S = core.initial(); startIdx = core.levelIdx(S.profit);
+                                series = [{ eq: S.equity, kind: 'start' }]; marks = []; run = freshRun();
+                                prevView = { idx: startIdx, hearts: 0 };
+                                $('hsim-log').innerHTML = ''; $('hsim-mcbox').classList.add('hidden');
+                                $('hsim-lastcard').className = 'min-h-[18px] text-[11px] font-bold text-slate-500';
+                                $('hsim-lastcard').textContent = 'آماده';
+                                const sm = $('hsim-summary'); sm.classList.add('hidden'); sm.classList.remove('flex');
+                                render();
+                            }
+
+                            // ───── مونت‌کارلو ─────
+                            function monteCarlo() {
+                                const box = $('hsim-mcbox');
+                                box.classList.remove('hidden');
+                                box.innerHTML = '<span class="text-[11px] text-sky-300">در حال محاسبه…</span>';
+                                setTimeout(() => {
+                                    const [type, nStr] = $('hsim-target').value.split(':');
+                                    const N = (type === 'levels') ? parseInt(nStr, 10) : 3;
+                                    const wr = parseInt($('hsim-wr').value, 10) / 100, rr = parseFloat($('hsim-rr').value);
+                                    const RUNS = 300, CAP = 400, counts = []; let reached = 0, withLock = 0, lockSum = 0;
+                                    for (let r = 0; r < RUNS; r++) {
+                                        let s = core.initial(); const st = core.levelIdx(s.profit); let n = 0, locks = 0, ok = false;
+                                        while (n < CAP) {
+                                            if (s.locked) { s = core.unlock(s); }
+                                            const t = core.trade(s, Math.random() < wr ? 'win' : 'loss', rr);
+                                            s = t.s; n++;
+                                            if (s.locked) locks++;
+                                            if (!s.locked && core.levelIdx(s.profit) >= st + N) { ok = true; break; }
+                                        }
+                                        if (ok) { reached++; counts.push(n); }
+                                        if (locks > 0) withLock++;
+                                        lockSum += locks;
+                                    }
+                                    counts.sort((a, b) => a - b);
+                                    const q = f => counts.length ? counts[Math.min(counts.length - 1, Math.floor(f * counts.length))] : null;
+                                    const bins = 12, maxC = counts.length ? counts[counts.length - 1] : 1, hist = new Array(bins).fill(0);
+                                    counts.forEach(c => { hist[Math.min(bins - 1, Math.floor((c - 1) / maxC * bins))]++; });
+                                    const hm = Math.max(1, ...hist);
+                                    let bars = '';
+                                    hist.forEach(h => { bars += '<div class="flex-1 rounded-t bg-gradient-to-t from-sky-600 to-sky-300" style="height:' + Math.max(2, h / hm * 44) + 'px"></div>'; });
+                                    box.innerHTML =
+                                        '<div class="flex flex-wrap items-center justify-between gap-2"><span class="text-xs font-black text-sky-300">🎲 نتیجه ' + RUNS + ' شبیه‌سازی ' +
+                                        (type === 'levels' ? 'برای ' + N + ' سطح بعدی' : '(هدف ۳ سطح)') + '</span><span class="text-[10px] text-slate-500">وین‌ریت ' + Math.round(wr * 100) + '٪ · ' + rr + 'R</span></div>' +
+                                        '<div class="mt-2 grid grid-cols-2 gap-2 text-[11px] md:grid-cols-4">' +
+                                        cell('رسیدن به هدف', (reached / RUNS * 100).toFixed(0) + '%', 'text-emerald-300') +
+                                        cell('میانه‌ی معاملات', q(0.5) !== null ? q(0.5) : '—', 'text-white') +
+                                        cell('بازه‌ی معمول', q(0.25) !== null ? q(0.25) + ' تا ' + q(0.75) : '—', 'text-white') +
+                                        cell('احتمال قفل', (withLock / RUNS * 100).toFixed(0) + '%', withLock / RUNS > 0.2 ? 'text-rose-300' : 'text-amber-300') +
+                                        '</div>' +
+                                        '<div class="mt-3 flex h-[48px] items-end gap-1" dir="ltr">' + bars + '</div>' +
+                                        '<div class="mt-1 flex justify-between font-mono text-[9px] text-slate-500" dir="ltr"><span>۱ معامله</span><span>' + (counts.length ? maxC + ' معامله' : '') + '</span></div>';
+                                }, 30);
+                            }
+
+                            // ───── رویدادها ─────
+                            $('hsim-play').addEventListener('click', play);
+                            $('hsim-win').addEventListener('click', () => doTrade('win'));
+                            $('hsim-loss').addEventListener('click', () => doTrade('loss'));
+                            $('hsim-be').addEventListener('click', () => doTrade('be'));
+                            $('hsim-unlock').addEventListener('click', () => doUnlock(false));
+                            $('hsim-mc').addEventListener('click', monteCarlo);
+                            $('hsim-reset').addEventListener('click', resetAll);
+                            $('hsim-wr').addEventListener('input', e => { $('hsim-wr-val').textContent = e.target.value + '%'; });
+                            $('hsim-target').addEventListener('change', () => { if (!auto.on) $('hsim-play').textContent = run.trades > 0 ? '▶ ادامه' : '▶ شروع'; });
+                            window.addEventListener('resize', () => { chartProg = 1; drawChart(); });
+
+                            $('hsim-theme').addEventListener('click', () => {
+                                themeIdx = (themeIdx + 1) % THEMES.length;
+                                pref('hsim-theme', THEMES[themeIdx].k);
+                                applyTheme(); render({ chart: false });
+                            });
+                            const setSoundBtn = () => { $('hsim-sound').textContent = soundOn ? '🔊' : '🔇'; };
+                            $('hsim-sound').addEventListener('click', () => {
+                                soundOn = !soundOn; pref('hsim-sound', soundOn ? '1' : '0'); setSoundBtn();
+                                if (soundOn) { ac(); sfx.win(); }
+                            });
+                            setSoundBtn();
+
+                            buildMap();
+                            applyTheme();
+                            render({ chart: false });
+                            // کشو بسته است: وقتی باز شد، اندازه‌ها را درست کن
+                            const det = root.closest('details');
+                            if (det) det.addEventListener('toggle', () => { if (det.open) { chartProg = 1; render({ chart: false }); drawChart(); } });
+                            drawChart();
+                        })();
+                        </script>
+                        {% endif %}
                     </div>
 
                 </details>

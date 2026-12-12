@@ -298,6 +298,35 @@ def streak_defense_steps(trades):
         # 'be': هیچ اثری ندارد
     return steps
 
+def _history_stats(trades):
+    """آمار واقعی ژورنال برای پیش‌فرض شبیه‌ساز: وین‌ریت و میانگین ریوارد (برد ÷ ضرر). کمتر از ۱۰ معامله = None"""
+    wins = [Decimal(str(t.net_profit)) for t in trades if classify_trade(t) == 'win']
+    losses = [abs(Decimal(str(t.net_profit))) for t in trades if classify_trade(t) == 'loss']
+    n = len(wins) + len(losses)
+    if n < 10 or not wins or not losses:
+        return None
+    avg_win = sum(wins, Decimal('0')) / len(wins)
+    avg_loss = sum(losses, Decimal('0')) / len(losses)
+    rr = (avg_win / avg_loss) if avg_loss > 0 else Decimal('2')
+    return {
+        'n': n,
+        'win_rate': float(Decimal(len(wins)) / Decimal(n) * 100),
+        'rr': float(max(Decimal('0.5'), min(Decimal('4'), rr))),
+    }
+
+
+def current_win_streak(trades):
+    """تعداد برد متوالی در انتهای تاریخچه (بریک‌ایون نادیده گرفته می‌شود)"""
+    n = 0
+    for t in reversed(trades):
+        kind = classify_trade(t)
+        if kind == 'win':
+            n += 1
+        elif kind == 'loss':
+            break
+    return n
+
+
 def current_loss_streak(trades):
     n = 0
     for t in reversed(trades):
@@ -520,6 +549,7 @@ def _build_dva_engine_state(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         ),
         "recovery_horizon": int(cfg.recovery_horizon_trades),
+        "recovery_cap_pct": float(cfg.recovery_cap_pct),
         "probation_remaining": int(state.probation_remaining),
         "probation_trades": int(cfg.probation_trades),
         "cooldown_hours": float(cfg.lock_cooldown_hours),
@@ -729,7 +759,50 @@ def get_user_progression_plan(user):
     else:
         defense_reduction_pct = Decimal("0.0")
 
+    # ── تنظیمات شبیه‌ساز ارتقای مراحل (داشبورد؛ فقط خواندنی و بدون اثر روی ژورنال) ──
+    sim_config = {
+        'base_risk': float(base_risk),
+        'required_hearts': required_hearts,
+        'target_hearts': TARGET_HEARTS_PER_LEVEL,
+        'levels': [
+            {
+                'n': lv['level_num'],
+                'risk': float(lv['risk_per_trade']),
+                'stage': float(lv['stage_profit']),
+                'cum': float(lv['cumulative_profit']),
+                'payout': float(lv['payout_amount']) if lv['has_payout'] else 0.0,
+            }
+            for lv in levels[:60]
+        ],
+        'defense': {
+            'loss_hearts_per_step': DEFENSE_LOSS_HEARTS_PER_STEP,
+            'step_down': float(DEFENSE_STEP_DOWN),
+            'min_factor': float(DEFENSE_MIN_FACTOR),
+            'loss_streak_per_step': LOSS_STREAK_PER_STEP,
+            'win_streak_back': WIN_STREAK_PER_STEP_BACK,
+        },
+        'dva': {
+            'max_dd_pct': float(max_dd_limit_pct),
+            'horizon': recovery_horizon,
+            'cap_pct': dva['recovery_cap_pct'],
+            'cooldown_hours': dva['cooldown_hours'],
+            'probation_trades': dva['probation_trades'],
+        },
+        'hist': _history_stats(all_trades),
+        'start': {
+            'profit': float(total_net_profit),
+            'equity': float(current_equity),
+            'peak': float(peak_equity),
+            'lossRun': loss_streak,
+            'winRun': current_win_streak(all_trades),
+            'streakSteps': streak_steps,
+            'probation': probation_left,
+            'locked': bool(dva_is_locked),
+        },
+    }
+
     return {
+        'sim_config': sim_config,
         'current_level_num': current_level['level_num'],
         'current_risk': current_risk,
         'normal_risk': normal_risk,
