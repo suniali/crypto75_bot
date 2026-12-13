@@ -57,7 +57,8 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
 
-    'bot_app'
+    'bot_app',
+    'trading_office'
 ]
 
 MIDDLEWARE = [
