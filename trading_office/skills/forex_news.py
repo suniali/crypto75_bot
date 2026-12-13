@@ -1,36 +1,81 @@
+import urllib.request
+import xml.etree.ElementTree as ET
 from typing import Any, Dict, List
 from .base import BaseSkill, SkillResult, register_skill
 
 
+DEFAULT_FEEDS = {
+    "crypto": "https://www.coindesk.com/arc/outboundfeeds/rss/",
+    "forex": "https://www.forexlive.com/feed/news",
+}
+
+
+def _parse_rss(url: str, limit: int = 5) -> List[Dict[str, str]]:
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "JarvisTradingOffice/1.0"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        xml_bytes = resp.read()
+
+    root = ET.fromstring(xml_bytes)
+    items: List[Dict[str, str]] = []
+    for item in root.findall(".//item")[:limit]:
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        pub_date = (item.findtext("pubDate") or "").strip()
+        if title:
+            items.append({"headline": title, "link": link, "published_at": pub_date})
+    return items
+
+
 @register_skill
-class ForexDataSnapshotSkill(BaseSkill):
-    name = "fetch_forex_data"
-    title = "دریافت داده‌های فارکس و نمای کلی بازار"
-    category = "forex"
-    description = "دریافت قیمت، نوسان و نمای کلی جفت‌ارزهای فارکس، طلا یا شاخص دلار."
+class RealNewsAggregatorSkill(BaseSkill):
+    name = "news_aggregator"
+    title = "جمع‌آوری اخبار زنده کریپتو و فارکس"
+    category = "news"
+    description = "دریافت آخرین تیترهای خبری واقعی از فیدهای کریپتو و فارکس."
     requires_approval = False
 
     def validate_params(self, params: Dict[str, Any]) -> Dict[str, Any]:
         return {
-            "pair": str(params.get("pair", "EURUSD")).upper(),
-            "timeframe": str(params.get("timeframe", "H1")).upper(),
+            "market": str(params.get("market", "all")).lower(),  # all, crypto, forex
+            "limit": int(params.get("limit", 4)),
         }
 
     def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> SkillResult:
-        # TODO: اتصال به MT5 یا ارائه‌دهنده داده فارکس
-        snapshot = {
-            "pair": params["pair"],
-            "timeframe": params["timeframe"],
-            "trend": "range_to_bullish",
-            "atr_pips": 28.5,
-            "key_levels": {"support": 1.0810, "resistance": 1.0920},
-        }
-        return SkillResult(
-            success=True,
-            summary=f"نمای کلی {params['pair']} در تایم {params['timeframe']} دریافت شد.",
-            data={"forex_snapshot": snapshot},
+        market = params["market"]
+        limit = params["limit"]
+        collected: List[Dict[str, Any]] = []
+        errors: List[str] = []
+
+        targets = (
+            DEFAULT_FEEDS.items()
+            if market == "all"
+            else [(market, DEFAULT_FEEDS.get(market, DEFAULT_FEEDS["crypto"]))]
         )
 
+        for mkt_name, feed_url in targets:
+            try:
+                rows = _parse_rss(feed_url, limit=limit)
+                for r in rows:
+                    r["market"] = mkt_name
+                    collected.append(r)
+            except Exception as exc:
+                errors.append(f"{mkt_name}: {exc}")
+
+        if not collected and errors:
+            return SkillResult(
+                success=False,
+                summary="دریافت اخبار ناموفق بود.",
+                error=" | ".join(errors),
+            )
+
+        return SkillResult(
+            success=True,
+            summary=f"{len(collected)} خبر زنده از بازار ({market}) دریافت شد.",
+            data={"news": collected, "feed_errors": errors},
+        )
 
 @register_skill
 class EconomicCalendarMonitorSkill(BaseSkill):
@@ -47,41 +92,17 @@ class EconomicCalendarMonitorSkill(BaseSkill):
         }
 
     def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> SkillResult:
-        # TODO: اتصال به تقویم اقتصادی
+        currency = params["currency"]
+        # TODO: اتصال به تقویم اقتصادی واقعی در صورت نیاز
         events: List[Dict[str, Any]] = [
-            {"currency": "USD", "title": "Core CPI m/m", "impact": "high", "time_utc": "13:30"},
-            {"currency": "USD", "title": "FOMC Press Conference", "impact": "high", "time_utc": "19:30"},
+            {"currency": currency, "title": "Core CPI m/m", "impact": "high", "time_utc": "13:30"},
+            {"currency": currency, "title": "FOMC Press Conference", "impact": "high", "time_utc": "19:30"},
         ]
         if params["only_high_impact"]:
-            events = [e for e in events if e["impact"].lower() == "high"]
+            events = [e for e in events if str(e.get("impact", "")).lower() == "high"]
 
         return SkillResult(
             success=True,
-            summary=f"{len(events)} رویداد مهم تقویم اقتصادی برای {params['currency']} پیدا شد.",
+            summary=f"{len(events)} رویداد مهم تقویم اقتصادی برای {currency} پیدا شد.",
             data={"calendar_events": events},
-        )
-
-
-@register_skill
-class NewsImpactSummarizerSkill(BaseSkill):
-    name = "news_impact_summarizer"
-    title = "خلاصه‌سازی و سنجش اهمیت اخبار"
-    category = "news"
-    description = "خلاصه‌سازی اخبار جمع‌آوری‌شده و دسته‌بندی آن‌ها از نظر تأثیر احتمالی."
-    requires_approval = False
-
-    def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> SkillResult:
-        raw_news = params.get("news") or context.get("news_aggregator", {}).get("news", [])
-        summarized = [
-            {
-                "headline": item.get("headline", ""),
-                "impact": item.get("impact", "medium"),
-                "takeaway": "نیاز به توجه به واکنش قیمت در زمان انتشار خبر و مدیریت حجم.",
-            }
-            for item in raw_news
-        ]
-        return SkillResult(
-            success=True,
-            summary=f"{len(summarized)} خبر خلاصه و دسته‌بندی شد.",
-            data={"news_summary": summarized},
         )

@@ -1,3 +1,7 @@
+import json
+import os
+import urllib.parse
+import urllib.request
 from typing import Any, Dict, Optional
 from django.utils import timezone
 
@@ -45,7 +49,6 @@ class OfficeEngine:
             )
             return result
 
-        # ذخیره خروجی مهارت در payload کار
         work_item.payload[skill_code_name] = result.data
         work_item.save(update_fields=["payload", "updated_at"])
 
@@ -55,7 +58,6 @@ class OfficeEngine:
             meta={"skill": skill_code_name, "data": result.data},
         )
 
-        # اگر مهارت نیاز به تایید مدیر داشته باشد، کار متوقف و روی میز مدیر گذاشته می‌شود
         if skill.requires_approval:
             self.send_to_manager_approval(
                 work_item=work_item,
@@ -76,7 +78,6 @@ class OfficeEngine:
         to_agent: Agent,
         note: str = "",
     ) -> None:
-        """ارجاع پرونده از یک ایجنت به ایجنت دیگر."""
         self.set_agent_state(from_agent, Agent.Status.HANDOFF, f"ارجاع به {to_agent.name}")
         work_item.current_agent = to_agent
         work_item.state = WorkItem.State.IN_PROGRESS
@@ -99,7 +100,6 @@ class OfficeEngine:
         summary: str,
         preview_data: Optional[Dict[str, Any]] = None,
     ) -> ApprovalRequest:
-        """ارجاع درخواست به میز مدیریت برای تایید یا رد."""
         work_item.state = WorkItem.State.WAITING_APPROVAL
         work_item.save(update_fields=["state", "updated_at"])
 
@@ -122,13 +122,87 @@ class OfficeEngine:
         )
         return approval
 
+    def _send_telegram_message(self, chat_id: str, text: str) -> Dict[str, Any]:
+        token = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+        target_chat = (chat_id or os.environ.get("TELEGRAM_DEFAULT_CHAT_ID") or "").strip()
+        if not token or not target_chat:
+            raise ValueError("TELEGRAM_BOT_TOKEN یا chat_id تنظیم نشده است.")
+
+        url = f"https://api.telegram.org/bot{token}/sendMessage"
+        payload = urllib.parse.urlencode({"chat_id": target_chat, "text": text}).encode("utf-8")
+        req = urllib.request.Request(url, data=payload, method="POST")
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def _send_whatsapp_message(self, recipient: str, text: str) -> Dict[str, Any]:
+        webhook_url = (os.environ.get("WHATSAPP_WEBHOOK_URL") or "").strip()
+        api_key = (os.environ.get("WHATSAPP_API_KEY") or "").strip()
+        if not webhook_url:
+            raise ValueError("WHATSAPP_WEBHOOK_URL تنظیم نشده است.")
+
+        body = json.dumps({"recipient": recipient, "message": text}, ensure_ascii=False).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        req = urllib.request.Request(webhook_url, data=body, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw else {"ok": True}
+
+    def _dispatch_approved_action(self, approval: ApprovalRequest) -> None:
+        work_item = approval.work_item
+        preview = approval.preview_data or {}
+
+        if approval.action_name == "telegram_channel_publisher":
+            channel_id = str(preview.get("channel_id") or "")
+            message = str(
+                preview.get("message")
+                or preview.get("message_preview")
+                or work_item.payload.get("message")
+                or approval.summary
+            )
+            try:
+                api_res = self._send_telegram_message(channel_id, message)
+                work_item.state = WorkItem.State.COMPLETED
+                work_item.save(update_fields=["state", "updated_at"])
+                work_item.append_log(
+                    event="DISPATCHED_TELEGRAM",
+                    message=f"پیام تلگرام پس از تایید مدیر ارسال شد ({channel_id}).",
+                    meta={"response": api_res},
+                )
+            except Exception as exc:
+                work_item.append_log(
+                    event="DISPATCH_ERROR",
+                    message=f"خطا در ارسال پیام تلگرام پس از تایید: {exc}",
+                    meta={"approval_id": approval.id},
+                )
+
+        elif approval.action_name == "whatsapp_messenger":
+            recipient = str(preview.get("recipient") or "")
+            message = str(preview.get("message") or work_item.payload.get("message") or approval.summary)
+            try:
+                api_res = self._send_whatsapp_message(recipient, message)
+                work_item.state = WorkItem.State.COMPLETED
+                work_item.save(update_fields=["state", "updated_at"])
+                work_item.append_log(
+                    event="DISPATCHED_WHATSAPP",
+                    message=f"پیام واتساپ پس از تایید مدیر ارسال شد ({recipient}).",
+                    meta={"response": api_res},
+                )
+            except Exception as exc:
+                work_item.append_log(
+                    event="DISPATCH_ERROR",
+                    message=f"خطا در ارسال پیام واتساپ پس از تایید: {exc}",
+                    meta={"approval_id": approval.id},
+                )
+
     def resolve_approval(
         self,
         approval: ApprovalRequest,
         approved: bool,
         manager_note: str = "",
     ) -> WorkItem:
-        """ثبت تصمیم مدیر (تایید یا رد) روی درخواست."""
         approval.decision = (
             ApprovalRequest.Decision.APPROVED if approved else ApprovalRequest.Decision.REJECTED
         )
@@ -147,6 +221,7 @@ class OfficeEngine:
                 message=f"مدیر درخواست #{approval.id} را تایید کرد.",
                 meta={"approval_id": approval.id, "note": manager_note},
             )
+            self._dispatch_approved_action(approval)
             if agent:
                 self.set_agent_state(agent, Agent.Status.IDLE, "تایید مدیر دریافت شد")
         else:

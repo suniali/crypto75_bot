@@ -1,0 +1,1445 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>اتاق فرمان سایبرپانک ایجنت‌ها</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #03030c;
+      color: #f8fafc;
+      font-family: Tahoma, "Vazirmatn", sans-serif;
+      user-select: none;
+      cursor: default;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: default;
+    }
+
+    .hud-top {
+      position: fixed;
+      top: 14px;
+      right: 16px;
+      left: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 20;
+    }
+
+    .hud-pill {
+      pointer-events: auto;
+      background: rgba(11, 8, 28, 0.82);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(0, 245, 212, 0.55);
+      border-radius: 999px;
+      padding: 8px 18px;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 0 24px rgba(0, 245, 212, 0.2), 0 12px 32px rgba(0, 0, 0, 0.75);
+    }
+
+    .cyber-title {
+      color: #5efce8;
+      text-shadow: 0 0 12px rgba(94, 252, 232, 0.7);
+      letter-spacing: 0.5px;
+    }
+
+    .hud-btn {
+      pointer-events: auto;
+      background: rgba(18, 10, 42, 0.88);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 45, 149, 0.55);
+      color: #fbcfe8;
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .hud-btn:hover {
+      background: rgba(255, 45, 149, 0.22);
+      border-color: #5efce8;
+      color: #5efce8;
+      box-shadow: 0 0 16px rgba(94, 252, 232, 0.35);
+      transform: translateY(-1px);
+    }
+
+    #labels-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+      overflow: hidden;
+    }
+
+    .world-tag {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      background: rgba(10, 7, 26, 0.9);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(94, 252, 232, 0.65);
+      border-radius: 10px;
+      padding: 5px 11px;
+      text-align: center;
+      white-space: nowrap;
+      box-shadow: 0 0 18px rgba(94, 252, 232, 0.25), 0 8px 22px rgba(0, 0, 0, 0.8);
+      pointer-events: auto;
+      cursor: pointer;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .world-tag.manager-tag {
+      border-color: rgba(250, 204, 21, 0.85);
+    }
+    .world-tag:hover {
+      transform: translate(-50%, -106%) scale(1.04);
+      border-color: #ff2d95;
+      box-shadow: 0 0 20px rgba(255, 45, 149, 0.5);
+    }
+
+    .world-tag .title { font-size: 11px; font-weight: bold; color: #5efce8; }
+    .world-tag.manager-tag .title { color: #fde047; }
+    .world-tag .sub { font-size: 10px; color: #f5d0fe; margin-top: 2px; }
+
+    .slot-plus-tag {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: rgba(18, 9, 38, 0.88);
+      border: 1.5px dashed rgba(255, 45, 149, 0.9);
+      color: #ff77bd;
+      font-size: 20px;
+      font-weight: bold;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      box-shadow: 0 0 18px rgba(255, 45, 149, 0.35);
+    }
+
+    .approval-badge {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      background: linear-gradient(135deg, #ff2d95, #facc15);
+      color: #070510;
+      font-weight: bold;
+      font-size: 11px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid #fef08a;
+      box-shadow: 0 0 24px rgba(255, 45, 149, 0.85);
+      pointer-events: auto;
+      cursor: pointer;
+      animation: floatBadge 1.2s infinite ease-in-out;
+    }
+
+    @keyframes floatBadge {
+      0%, 100% { transform: translate(-50%, -100%); }
+      50% { transform: translate(-50%, -115%); }
+    }
+
+    #context-card {
+      position: fixed;
+      display: none;
+      width: 340px;
+      max-width: calc(100vw - 24px);
+      max-height: 78vh;
+      overflow-y: auto;
+      background: rgba(10, 6, 26, 0.96);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 45, 149, 0.7);
+      border-radius: 16px;
+      padding: 14px;
+      z-index: 30;
+      box-shadow: 0 0 32px rgba(255, 45, 149, 0.25), 0 24px 50px rgba(0, 0, 0, 0.9);
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid rgba(94, 252, 232, 0.25);
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+      font-size: 13px;
+      font-weight: bold;
+      color: #5efce8;
+    }
+
+    .close-x {
+      background: transparent;
+      border: none;
+      color: #94a3b8;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    .close-x:hover { color: #ff77bd; }
+
+    .field { margin-bottom: 9px; }
+    .field label { display: block; font-size: 11px; color: #c4b5fd; margin-bottom: 4px; }
+    .field input, .field select {
+      width: 100%;
+      background: rgba(20, 12, 46, 0.94);
+      border: 1px solid rgba(94, 252, 232, 0.32);
+      color: #f8fafc;
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-family: inherit;
+      font-size: 12px;
+    }
+    .field input:focus, .field select:focus {
+      outline: none;
+      border-color: #ff2d95;
+    }
+
+    .auto-preview {
+      font-size: 11px;
+      color: #5efce8;
+      background: rgba(94, 252, 232, 0.1);
+      border: 1px solid rgba(94, 252, 232, 0.32);
+      border-radius: 8px;
+      padding: 7px 10px;
+      margin-bottom: 9px;
+      line-height: 1.5;
+    }
+
+    .skill-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 155px;
+      overflow-y: auto;
+      margin-bottom: 10px;
+      padding-left: 2px;
+    }
+    .skill-opt {
+      font-size: 11px;
+      background: rgba(27, 16, 60, 0.92);
+      border: 1px solid rgba(168, 85, 247, 0.4);
+      border-radius: 8px;
+      padding: 6px 8px;
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      cursor: pointer;
+      transition: border-color 0.15s ease;
+    }
+    .skill-opt:hover {
+      border-color: #5efce8;
+    }
+    .skill-opt .s-cat {
+      font-size: 10px;
+      color: #f9a8d4;
+      margin-right: auto;
+    }
+
+    .act-btn {
+      width: 100%;
+      padding: 8px;
+      border-radius: 8px;
+      border: none;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
+      margin-top: 6px;
+    }
+    .btn-neon-pink { background: linear-gradient(135deg, #ff2d95, #a855f7); color: #fff; }
+    .btn-neon-cyan { background: linear-gradient(135deg, #38bdf8, #5efce8); color: #050714; }
+    .btn-green { background: #10b981; color: #050714; }
+    .btn-red { background: #e11d48; color: #fff; }
+
+    .approval-box {
+      background: rgba(27, 15, 58, 0.85);
+      border: 1px solid rgba(255, 45, 149, 0.5);
+      border-radius: 10px;
+      padding: 9px;
+      margin-bottom: 8px;
+      font-size: 11px;
+    }
+
+    #toast {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(10, 6, 26, 0.94);
+      border: 1px solid rgba(94, 252, 232, 0.8);
+      color: #5efce8;
+      padding: 8px 18px;
+      border-radius: 999px;
+      font-size: 12px;
+      z-index: 40;
+      display: none;
+      box-shadow: 0 0 20px rgba(94, 252, 232, 0.35);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <div id="labels-layer"></div>
+
+  <div class="hud-top">
+    <div class="hud-pill">
+      <strong class="cyber-title">CYBERPUNK TRADING HQ</strong>
+      <span id="hud-stats">در حال اتصال...</span>
+    </div>
+    <div style="display:flex; gap:8px;">
+      <button class="hud-btn" onclick="resetCamera()">بازنشانی زاویه</button>
+      <button class="hud-btn" onclick="syncState()">بروزرسانی</button>
+    </div>
+  </div>
+
+  <div id="context-card">
+    <div class="card-header">
+      <span id="card-title">تنظیمات</span>
+      <button class="close-x" onclick="closeCard()">✕</button>
+    </div>
+    <div id="card-body"></div>
+  </div>
+
+  <div id="toast"></div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    const canvas = document.getElementById("game-canvas");
+    const labelsLayer = document.getElementById("labels-layer");
+    const contextCard = document.getElementById("context-card");
+    const cardTitle = document.getElementById("card-title");
+    const cardBody = document.getElementById("card-body");
+
+    let state = { desks: [], agents: [], skills: [], work_items: [], pending_approvals: [] };
+    let clickableMeshes = [];
+    let deskMeshes = new Map();
+    let agentMeshes = new Map();
+    let directorHuman = null;
+    let slotMeshes = [];
+    let activeCurve = null;
+    let activeArcLine = null;
+    let packetMesh = null;
+    let packetProgress = 0;
+
+    let handoffCurve = null;
+    let handoffLine = null;
+    let handoffPacket = null;
+    let handoffT = 0;
+    let handoffFromId = null;
+    let handoffToId = null;
+    let seenHandoffKeys = new Set();
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x04030e);
+    scene.fog = new THREE.FogExp2(0x07041a, 0.019);
+
+    const camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 250);
+    const defaultTarget = new THREE.Vector3(0, 0.6, 0);
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.28;
+
+    // نورپردازی روشن و نئونی برای دید واضح کاراکترها روی پس‌زمینه تیره
+    scene.add(new THREE.AmbientLight(0xc4b5fd, 1.15));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.85);
+    keyLight.position.set(12, 20, 10);
+    keyLight.castShadow = true;
+    scene.add(keyLight);
+
+    const cyanLight = new THREE.PointLight(0x5efce8, 4.5, 32);
+    cyanLight.position.set(-7, 5, -5);
+    scene.add(cyanLight);
+
+    const pinkLight = new THREE.PointLight(0xff77bd, 4.5, 32);
+    pinkLight.position.set(7, 4.5, 5);
+    scene.add(pinkLight);
+
+    function buildCyberCity() {
+      const cityGroup = new THREE.Group();
+      const bldgMat = new THREE.MeshStandardMaterial({ color: 0x09061a, roughness: 0.6, metalness: 0.45 });
+      const neonCyan = new THREE.MeshBasicMaterial({ color: 0x5efce8 });
+      const neonPink = new THREE.MeshBasicMaterial({ color: 0xff4da6 });
+      const neonPurple = new THREE.MeshBasicMaterial({ color: 0xc084fc });
+
+      const towers = [
+        [-9.5, 4.2, -12.5, 2.5, 8.4, 2.5],
+        [-6.2, 5.6, -13.5, 2.8, 11.2, 2.8],
+        [-2.8, 3.8, -12.8, 2.3, 7.6, 2.3],
+        [0.5, 6.0, -14.0, 3.0, 12.0, 3.0],
+        [4.0, 4.4, -12.6, 2.5, 8.8, 2.5],
+        [7.5, 5.2, -13.2, 2.7, 10.4, 2.7],
+        [-12.5, 4.2, -6.0, 2.5, 8.4, 2.5],
+        [-13.0, 5.0, -1.5, 2.6, 10.0, 2.6],
+        [-12.5, 3.5, 3.2, 2.3, 7.0, 2.3],
+      ];
+
+      towers.forEach(([x, y, z, w, h, d], idx) => {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bldgMat);
+        b.position.set(x, y, z);
+        cityGroup.add(b);
+
+        for (let row = 0; row < 6; row++) {
+          const matChoice = (row + idx) % 3 === 0 ? neonPink : (row + idx) % 2 === 0 ? neonCyan : neonPurple;
+          const strip = new THREE.Mesh(
+            new THREE.BoxGeometry(w * 0.78, 0.12, d * 0.78),
+            matChoice
+          );
+          strip.position.set(x, 1.2 + row * 1.45, z);
+          cityGroup.add(strip);
+        }
+      });
+
+      scene.add(cityGroup);
+    }
+    buildCyberCity();
+
+    const roomGroup = new THREE.Group();
+    const floor = new THREE.Mesh(
+      new THREE.BoxGeometry(16, 0.5, 16),
+      new THREE.MeshStandardMaterial({ color: 0x070516, roughness: 0.28, metalness: 0.65 })
+    );
+    floor.position.y = -0.25;
+    floor.receiveShadow = true;
+    roomGroup.add(floor);
+
+    const cyanFloorBorder = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(16.05, 0.52, 16.05)),
+      new THREE.LineBasicMaterial({ color: 0x5efce8 })
+    );
+    cyanFloorBorder.position.y = -0.25;
+    roomGroup.add(cyanFloorBorder);
+
+    const grid = new THREE.GridHelper(14.4, 8, 0xff4da6, 0x241442);
+    grid.position.y = 0.01;
+    roomGroup.add(grid);
+
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x120b29, metalness: 0.8, roughness: 0.2 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x1b0d3d,
+      transparent: true,
+      opacity: 0.25,
+      roughness: 0.1,
+      metalness: 0.9,
+    });
+
+    const backWallBase = new THREE.Mesh(new THREE.BoxGeometry(16, 0.45, 0.24), frameMat);
+    backWallBase.position.set(0, 0.22, -8);
+    roomGroup.add(backWallBase);
+
+    const backWallTop = new THREE.Mesh(new THREE.BoxGeometry(16, 0.22, 0.24), frameMat);
+    backWallTop.position.set(0, 4.3, -8);
+    roomGroup.add(backWallTop);
+
+    const backGlass = new THREE.Mesh(new THREE.PlaneGeometry(15.6, 3.7), glassMat);
+    backGlass.position.set(0, 2.3, -8);
+    roomGroup.add(backGlass);
+
+    for (let i = -3; i <= 3; i++) {
+      const mullion = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 3.8, 0.22),
+        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0x5efce8 : 0xff4da6 })
+      );
+      mullion.position.set(i * 2.25, 2.3, -8);
+      roomGroup.add(mullion);
+    }
+
+    const leftGlass = new THREE.Mesh(new THREE.PlaneGeometry(15.6, 3.7), glassMat);
+    leftGlass.rotation.y = Math.PI / 2;
+    leftGlass.position.set(-8, 2.3, 0);
+    roomGroup.add(leftGlass);
+
+    const leftTopRail = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22, 0.14, 16),
+      new THREE.MeshBasicMaterial({ color: 0xff4da6 })
+    );
+    leftTopRail.position.set(-8, 4.3, 0);
+    roomGroup.add(leftTopRail);
+
+    scene.add(roomGroup);
+
+    const MANAGER_POS = { x: 0, z: -4.6 };
+    const slotCoords = [
+      { x: -4.2, z: -1.6 }, { x: 0, z: -1.6 }, { x: 4.2, z: -1.6 },
+      { x: -4.2, z: 2.2 },  { x: 0, z: 2.2 },  { x: 4.2, z: 2.2 },
+    ];
+
+    function getManagerDesk() {
+      return state.desks.find((d) => d.desk_type === "manager") || {
+        id: "fixed-manager",
+        name: "میز مدیریت",
+        desk_type: "manager",
+        pos_x: MANAGER_POS.x,
+        pos_y: MANAGER_POS.z,
+        agent_name: "مدیر ارشد",
+      };
+    }
+
+    async function ensureManagerDeskInBackend() {
+      const exists = state.desks.some((d) => d.desk_type === "manager");
+      if (!exists) {
+        await fetch("/api/office/desks/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: "میز مدیریت",
+            desk_type: "manager",
+            pos_x: MANAGER_POS.x,
+            pos_y: MANAGER_POS.z,
+          }),
+        });
+      }
+    }
+
+    function buildSlots() {
+      slotMeshes.forEach((m) => scene.remove(m));
+      slotMeshes = [];
+
+      slotCoords.forEach((pt, idx) => {
+        const occupied = state.desks.some(
+          (d) => d.desk_type !== "manager" && Math.abs(d.pos_x - pt.x) < 1.3 && Math.abs(d.pos_y - pt.z) < 1.3
+        );
+        if (occupied) return;
+
+        const pad = new THREE.Mesh(
+          new THREE.BoxGeometry(2.2, 0.08, 2.1),
+          new THREE.MeshStandardMaterial({
+            color: 0x160b2e,
+            emissive: 0xff4da6,
+            emissiveIntensity: 0.25,
+            transparent: true,
+            opacity: 0.78,
+          })
+        );
+        pad.position.set(pt.x, 0.04, pt.z);
+        pad.userData = { kind: "slot", x: pt.x, z: pt.z, label: `جایگاه #${idx + 1}` };
+        scene.add(pad);
+        slotMeshes.push(pad);
+      });
+    }
+
+    function createDesk3D(desk) {
+      const isMgr = desk.desk_type === "manager";
+      const accentHex = isMgr ? 0xfacc15 : 0x5efce8;
+      const group = new THREE.Group();
+      const dx = isMgr ? MANAGER_POS.x : (desk.pos_x || 0);
+      const dz = isMgr ? MANAGER_POS.z : (desk.pos_y || 0);
+      group.position.set(dx, 0, dz);
+
+      const pod = new THREE.Mesh(
+        new THREE.BoxGeometry(isMgr ? 3.1 : 2.55, 0.12, 2.25),
+        new THREE.MeshStandardMaterial({
+          color: isMgr ? 0x261738 : 0x0e1a33,
+          roughness: 0.35,
+          metalness: 0.5,
+        })
+      );
+      pod.position.y = 0.06;
+      pod.receiveShadow = true;
+      group.add(pod);
+
+      const trim = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(isMgr ? 3.14 : 2.58, 0.14, 2.28)),
+        new THREE.LineBasicMaterial({ color: accentHex })
+      );
+      trim.position.y = 0.07;
+      group.add(trim);
+
+      const legMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.22 });
+      [-0.82, 0.82].forEach((lx) => {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.72, 0.75), legMat);
+        leg.position.set(lx * (isMgr ? 1.25 : 1), 0.38, -0.35);
+        group.add(leg);
+      });
+
+      const topWidth = isMgr ? 2.4 : 1.92;
+      const deskTop = new THREE.Mesh(
+        new THREE.BoxGeometry(topWidth, 0.09, 0.86),
+        new THREE.MeshStandardMaterial({
+          color: isMgr ? 0x7c4a27 : 0x27364f,
+          roughness: 0.4,
+          metalness: 0.35,
+        })
+      );
+      deskTop.position.set(0, 0.74, -0.35);
+      deskTop.castShadow = true;
+      group.add(deskTop);
+
+      const strip = new THREE.Mesh(
+        new THREE.BoxGeometry(topWidth, 0.04, 0.05),
+        new THREE.MeshBasicMaterial({ color: accentHex })
+      );
+      strip.position.set(0, 0.74, 0.09);
+      group.add(strip);
+
+      const keyboard = new THREE.Mesh(
+        new THREE.BoxGeometry(0.55, 0.025, 0.18),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45 })
+      );
+      keyboard.position.set(-0.1, 0.8, -0.15);
+      group.add(keyboard);
+
+      const mousePad = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.015, 0.22),
+        new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5 })
+      );
+      mousePad.position.set(0.38, 0.795, -0.15);
+      group.add(mousePad);
+
+      const bezelMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.28 });
+      const screenMat = new THREE.MeshStandardMaterial({
+        color: 0x0891b2,
+        emissive: isMgr ? 0xfacc15 : 0x5efce8,
+        emissiveIntensity: 0.8,
+      });
+
+      const stand = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.1), legMat);
+      stand.position.set(0, 0.9, -0.58);
+      group.add(stand);
+
+      const mainBezel = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.58, 0.06), bezelMat);
+      mainBezel.position.set(0, 1.22, -0.56);
+      group.add(mainBezel);
+
+      const mainScreen = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.48, 0.02), screenMat);
+      mainScreen.position.set(0, 1.22, -0.525);
+      group.add(mainScreen);
+
+      const sideBezel = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.46, 0.05), bezelMat);
+      sideBezel.position.set(0.76, 1.16, -0.45);
+      sideBezel.rotation.y = -0.35;
+      group.add(sideBezel);
+
+      const seat = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.32, 0.09, 18),
+        new THREE.MeshStandardMaterial({ color: isMgr ? 0xb45309 : 0x334155, roughness: 0.45 })
+      );
+      seat.position.set(0, 0.46, 0.45);
+      group.add(seat);
+
+      const backrest = new THREE.Mesh(
+        new THREE.BoxGeometry(0.56, 0.55, 0.09),
+        new THREE.MeshStandardMaterial({ color: isMgr ? 0xd97706 : 0x475569, roughness: 0.35 })
+      );
+      backrest.position.set(0, 0.75, 0.7);
+      group.add(backrest);
+
+      group.traverse((child) => {
+        child.userData = { kind: "desk", desk };
+      });
+
+      scene.add(group);
+      return group;
+    }
+
+    // --- کاراکتر انسانی روشن و نئونی برای دید واضح روی بک‌گراند تاریک ---
+    function createHumanCharacter({
+      isManager = false,
+      outfitHex = 0x38bdf8,
+      neonTrimHex = 0x5efce8,
+      hairHex = 0xfef08a,
+    }) {
+      const group = new THREE.Group();
+
+      const skinMat = new THREE.MeshStandardMaterial({
+        color: 0xffdbac,
+        emissive: 0x331d0c,
+        emissiveIntensity: 0.2,
+        roughness: 0.45,
+      });
+      const hairMat = new THREE.MeshStandardMaterial({
+        color: hairHex,
+        emissive: hairHex,
+        emissiveIntensity: 0.25,
+        roughness: 0.45,
+      });
+      const outfitMat = new THREE.MeshStandardMaterial({
+        color: outfitHex,
+        emissive: outfitHex,
+        emissiveIntensity: 0.35,
+        roughness: 0.3,
+        metalness: 0.25,
+      });
+      const pantsMat = new THREE.MeshStandardMaterial({
+        color: 0x64748b,
+        emissive: 0x1e293b,
+        emissiveIntensity: 0.25,
+        roughness: 0.5,
+      });
+      const neonMat = new THREE.MeshBasicMaterial({ color: neonTrimHex });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0x090d16 });
+
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: isManager ? 0xfacc15 : neonTrimHex,
+        side: THREE.DoubleSide,
+      });
+      const haloRing = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.58, 28), haloMat);
+      haloRing.rotation.x = -Math.PI / 2;
+      haloRing.position.y = 0.03;
+      group.add(haloRing);
+
+      [-0.14, 0.14].forEach((px) => {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.45, 12), pantsMat);
+        leg.position.set(px, 0.23, 0);
+        leg.castShadow = true;
+        group.add(leg);
+      });
+
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.29, 0.62, 16), outfitMat);
+      torso.position.y = 0.74;
+      torso.castShadow = true;
+      group.add(torso);
+
+      // نوار نئونی روی سینه / شانه
+      const chestNeon = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.07, 0.06), neonMat);
+      chestNeon.position.set(0, 0.82, 0.25);
+      group.add(chestNeon);
+
+      if (isManager) {
+        const tie = new THREE.Mesh(
+          new THREE.BoxGeometry(0.09, 0.34, 0.05),
+          new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+        );
+        tie.position.set(0, 0.74, 0.26);
+        group.add(tie);
+      }
+
+      const arms = [];
+      [-0.34, 0.34].forEach((ax) => {
+        const armGroup = new THREE.Group();
+        armGroup.position.set(ax, 0.96, 0);
+        const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.07, 0.44, 12), outfitMat);
+        sleeve.position.y = -0.18;
+        sleeve.rotation.x = 0.35;
+        armGroup.add(sleeve);
+
+        const hand = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 12), skinMat);
+        hand.position.set(0, -0.35, 0.14);
+        armGroup.add(hand);
+
+        group.add(armGroup);
+        arms.push(armGroup);
+      });
+
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.12, 12), skinMat);
+      neck.position.y = 1.09;
+      group.add(neck);
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.25, 20, 20), skinMat);
+      head.position.y = 1.32;
+      head.scale.set(0.96, 1.05, 0.96);
+      head.castShadow = true;
+      group.add(head);
+
+      const hair = new THREE.Mesh(new THREE.SphereGeometry(0.26, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.6), hairMat);
+      hair.position.set(0, 1.35, -0.02);
+      hair.rotation.x = -0.25;
+      group.add(hair);
+
+      [-0.08, 0.08].forEach((ex) => {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.034, 10, 10), eyeMat);
+        eye.position.set(ex, 1.33, 0.22);
+        group.add(eye);
+      });
+
+      return { group, haloMat, arms };
+    }
+
+    function createAgentHuman3D(agent, idx) {
+      const brightPalette = [
+        { outfit: 0x38bdf8, neon: 0x5efce8, hair: 0xfef08a },
+        { outfit: 0x2dd4bf, neon: 0x67e8f9, hair: 0xfde68a },
+        { outfit: 0xc084fc, neon: 0xff77bd, hair: 0xe2e8f0 },
+        { outfit: 0xfbbf24, neon: 0x5efce8, hair: 0xf8fafc },
+        { outfit: 0xff6bb5, neon: 0x7dd3fc, hair: 0xfef08a },
+        { outfit: 0x818cf8, neon: 0x5efce8, hair: 0xf1f5f9 },
+      ];
+      const theme = brightPalette[idx % brightPalette.length];
+      const charObj = createHumanCharacter({
+        isManager: false,
+        outfitHex: theme.outfit,
+        neonTrimHex: theme.neon,
+        hairHex: theme.hair,
+      });
+
+      charObj.group.traverse((child) => {
+        child.userData = { kind: "agent", agent };
+      });
+
+      scene.add(charObj.group);
+      return {
+        ...charObj,
+        targetPos: new THREE.Vector3(0, 0, 0),
+        basePos: new THREE.Vector3(0, 0, 0),
+      };
+    }
+
+    function setupApprovalArc(fromPos, toPos) {
+      if (activeArcLine) scene.remove(activeArcLine);
+      if (packetMesh) scene.remove(packetMesh);
+
+      const mid = new THREE.Vector3().addVectors(fromPos, toPos).multiplyScalar(0.5);
+      mid.y += 3.5;
+      activeCurve = new THREE.QuadraticBezierCurve3(fromPos, mid, toPos);
+      const geo = new THREE.BufferGeometry().setFromPoints(activeCurve.getPoints(48));
+      activeArcLine = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xff4da6 }));
+      scene.add(activeArcLine);
+
+      packetMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.17, 16, 16),
+        new THREE.MeshBasicMaterial({ color: 0x5efce8 })
+      );
+      packetProgress = 0;
+      scene.add(packetMesh);
+    }
+
+    function clearHandoffVisuals() {
+      if (handoffLine) { scene.remove(handoffLine); handoffLine = null; }
+      if (handoffPacket) { scene.remove(handoffPacket); handoffPacket = null; }
+      handoffCurve = null;
+      handoffFromId = null;
+      handoffToId = null;
+    }
+
+    function triggerHandoffAnimation(fromId, toId) {
+      const srcEntry = agentMeshes.get(Number(fromId));
+      const dstEntry = agentMeshes.get(Number(toId));
+      if (!srcEntry || !dstEntry) return;
+
+      clearHandoffVisuals();
+
+      const start = srcEntry.basePos.clone().setY(1.2);
+      const end = dstEntry.basePos.clone().setY(1.2);
+      const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+      mid.y += 3.0;
+
+      handoffCurve = new THREE.QuadraticBezierCurve3(start, mid, end);
+      const geo = new THREE.BufferGeometry().setFromPoints(handoffCurve.getPoints(48));
+      handoffLine = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x5efce8 }));
+      scene.add(handoffLine);
+
+      handoffPacket = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.22, 0),
+        new THREE.MeshBasicMaterial({ color: 0xff4da6 })
+      );
+      handoffPacket.position.copy(start);
+      scene.add(handoffPacket);
+
+      handoffT = 0;
+      handoffFromId = Number(fromId);
+      handoffToId = Number(toId);
+      srcEntry.targetPos.copy(dstEntry.basePos.clone().add(new THREE.Vector3(0.65, 0, 0.35)));
+    }
+
+    function rebuildSceneObjects() {
+      deskMeshes.forEach((m) => scene.remove(m));
+      deskMeshes.clear();
+      agentMeshes.forEach((obj) => scene.remove(obj.group));
+      agentMeshes.clear();
+      if (directorHuman) {
+        scene.remove(directorHuman.group);
+        directorHuman = null;
+      }
+      clearHandoffVisuals();
+      if (activeArcLine) { scene.remove(activeArcLine); activeArcLine = null; }
+      if (packetMesh) { scene.remove(packetMesh); packetMesh = null; }
+      activeCurve = null;
+
+      const mgrDesk = getManagerDesk();
+      const mgrMesh = createDesk3D(mgrDesk);
+      deskMeshes.set("manager-desk", mgrMesh);
+
+      directorHuman = createHumanCharacter({
+        isManager: true,
+        outfitHex: 0xfacc15,
+        neonTrimHex: 0xff4da6,
+        hairHex: 0xfef9c3,
+      });
+      directorHuman.group.position.set(MANAGER_POS.x, 0, MANAGER_POS.z + 0.45);
+      directorHuman.group.traverse((child) => {
+        child.userData = { kind: "manager", desk: mgrDesk };
+      });
+      scene.add(directorHuman.group);
+
+      state.desks
+        .filter((d) => d.desk_type !== "manager")
+        .forEach((desk) => {
+          const mesh = createDesk3D(desk);
+          deskMeshes.set(desk.id, mesh);
+        });
+
+      buildSlots();
+
+      state.agents.forEach((agent, idx) => {
+        const linked = state.desks.find((d) => d.id === agent.desk_id && d.desk_type !== "manager");
+        const home = linked
+          ? new THREE.Vector3(linked.pos_x, 0, linked.pos_y + 0.45)
+          : new THREE.Vector3(-4.5 + idx * 1.8, 0, 4.4);
+
+        const entry = createAgentHuman3D(agent, idx);
+        entry.basePos.copy(home);
+        entry.targetPos.copy(home);
+
+        if (agent.status === "waiting_approval") {
+          const mgrPos = new THREE.Vector3(MANAGER_POS.x, 0, MANAGER_POS.z + 1.15);
+          entry.targetPos.copy(mgrPos);
+          setupApprovalArc(home.clone().setY(1.25), mgrPos.clone().setY(1.25));
+        }
+
+        entry.group.position.copy(entry.targetPos);
+        agentMeshes.set(agent.id, entry);
+      });
+
+      clickableMeshes = [
+        ...Array.from(deskMeshes.values()),
+        directorHuman.group,
+        ...Array.from(agentMeshes.values()).map((a) => a.group),
+        ...slotMeshes,
+      ];
+    }
+
+    function projectToScreen(vec3) {
+      const p = vec3.clone().project(camera);
+      return {
+        x: (p.x * 0.5 + 0.5) * window.innerWidth,
+        y: (-p.y * 0.5 + 0.5) * window.innerHeight,
+        visible: p.z < 1,
+      };
+    }
+
+    function updateLabels() {
+      labelsLayer.innerHTML = "";
+
+      slotMeshes.forEach((slot) => {
+        const scr = projectToScreen(slot.position.clone().add(new THREE.Vector3(0, 0.25, 0)));
+        if (!scr.visible) return;
+        const plus = document.createElement("div");
+        plus.className = "slot-plus-tag";
+        plus.style.left = `${scr.x}px`;
+        plus.style.top = `${scr.y}px`;
+        plus.textContent = "+";
+        labelsLayer.appendChild(plus);
+      });
+
+      const mgrScr = projectToScreen(new THREE.Vector3(MANAGER_POS.x, 2.05, MANAGER_POS.z + 0.45));
+      if (mgrScr.visible) {
+        const mTag = document.createElement("div");
+        mTag.className = "world-tag manager-tag";
+        mTag.style.left = `${mgrScr.x}px`;
+        mTag.style.top = `${mgrScr.y}px`;
+        mTag.innerHTML = `
+          <div class="title">میز مدیریت</div>
+          <div class="sub">تصمیم‌گیری و تایید</div>
+        `;
+        mTag.onclick = (e) => {
+          e.stopPropagation();
+          openManagerCard(mgrScr.x, mgrScr.y);
+        };
+        labelsLayer.appendChild(mTag);
+      }
+
+      if (state.pending_approvals.length > 0) {
+        const bScr = projectToScreen(new THREE.Vector3(MANAGER_POS.x, 2.55, MANAGER_POS.z + 0.45));
+        if (bScr.visible) {
+          const badge = document.createElement("div");
+          badge.className = "approval-badge";
+          badge.style.left = `${bScr.x}px`;
+          badge.style.top = `${bScr.y}px`;
+          badge.textContent = `${state.pending_approvals.length} منتظر تایید شما`;
+          badge.onclick = (e) => {
+            e.stopPropagation();
+            openManagerCard(bScr.x, bScr.y);
+          };
+          labelsLayer.appendChild(badge);
+        }
+      }
+
+      state.agents.forEach((agent) => {
+        const entry = agentMeshes.get(agent.id);
+        if (!entry) return;
+        const scr = projectToScreen(entry.group.position.clone().add(new THREE.Vector3(0, 1.95, 0)));
+        if (!scr.visible) return;
+
+        const tag = document.createElement("div");
+        tag.className = "world-tag";
+        tag.style.left = `${scr.x}px`;
+        tag.style.top = `${scr.y}px`;
+        tag.innerHTML = `
+          <div class="title">${agent.name} • ${agent.role_title}</div>
+          <div class="sub">${agent.status_label}</div>
+        `;
+        tag.onclick = (e) => {
+          e.stopPropagation();
+          openAgentCard(agent, scr.x, scr.y);
+        };
+        labelsLayer.appendChild(tag);
+      });
+    }
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let pointerDownPos = { x: 0, y: 0 };
+
+    canvas.addEventListener("pointerdown", (e) => {
+      pointerDownPos = { x: e.clientX, y: e.clientY };
+    });
+
+    canvas.addEventListener("pointerup", (e) => {
+      const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+      if (dist > 6) return;
+
+      const rect = canvas.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(clickableMeshes, true);
+      if (!hits.length) {
+        closeCard();
+        return;
+      }
+
+      const info = hits[0].object.userData;
+      if (!info || !info.kind) return;
+
+      if (info.kind === "slot") {
+        openSlotCard(info.x, info.z, e.clientX, e.clientY);
+      } else if (info.kind === "agent") {
+        openAgentCard(info.agent, e.clientX, e.clientY);
+      } else if (info.kind === "manager") {
+        openManagerCard(e.clientX, e.clientY);
+      } else if (info.kind === "desk") {
+        if (info.desk.desk_type === "manager") {
+          openManagerCard(e.clientX, e.clientY);
+        } else {
+          openDeskCard(info.desk, e.clientX, e.clientY);
+        }
+      }
+    });
+
+    let isOrbiting = false;
+    let lastMouse = { x: 0, y: 0 };
+    let camAngle = Math.PI / 4;
+    let camDist = 23.5;
+    let camHeight = 14;
+
+    function updateCameraPos() {
+      camera.position.set(
+        Math.cos(camAngle) * camDist,
+        camHeight,
+        Math.sin(camAngle) * camDist
+      );
+      camera.lookAt(defaultTarget);
+    }
+    updateCameraPos();
+
+    window.resetCamera = function () {
+      camAngle = Math.PI / 4;
+      camDist = 23.5;
+      camHeight = 14;
+      updateCameraPos();
+    };
+
+    canvas.addEventListener("mousedown", (e) => {
+      if (e.button === 2 || e.shiftKey) {
+        isOrbiting = true;
+        lastMouse = { x: e.clientX, y: e.clientY };
+      }
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!isOrbiting) return;
+      camAngle -= (e.clientX - lastMouse.x) * 0.008;
+      camHeight = Math.min(Math.max(camHeight + (e.clientY - lastMouse.y) * 0.06, 6), 22);
+      lastMouse = { x: e.clientX, y: e.clientY };
+      updateCameraPos();
+    });
+    window.addEventListener("mouseup", () => { isOrbiting = false; });
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("wheel", (e) => {
+      camDist = Math.min(Math.max(camDist + e.deltaY * 0.012, 11), 35);
+      updateCameraPos();
+    });
+
+    function positionCard(x, y) {
+      const pad = 16;
+      const left = Math.min(Math.max(x + 14, pad), window.innerWidth - 360);
+      const top = Math.min(Math.max(y - 20, 64), window.innerHeight - 380);
+      contextCard.style.left = `${left}px`;
+      contextCard.style.top = `${top}px`;
+      contextCard.style.display = "block";
+    }
+
+    window.closeCard = function () {
+      contextCard.style.display = "none";
+    };
+
+    // --- نام‌گذاری خودکار بر اساس مهارت انتخاب‌شده ---
+    function generateAgentIdentity(selectedSkillCodes) {
+      const skillRoleMap = {
+        news_aggregator: { role: "کارمند جمع‌آوری اطلاعات", names: ["سارا", "نگار", "آوا"] },
+        news_impact_summarizer: { role: "کارمند خلاصه‌سازی اخبار", names: ["الهام", "مریم", "هلیا"] },
+        btc_relative_performers: { role: "کارمند مقایسه با BTC", names: ["آرش", "رادین", "سام"] },
+        gem_opportunity_scanner: { role: "کارمند شکار فرصت کریپتو", names: ["نیما", "کیان", "پارسا"] },
+        onchain_metrics_analyzer: { role: "کارمند تحلیل آن‌چین", names: ["سپهر", "دانیال", "مانی"] },
+        token_unlock_and_catalyst_tracker: { role: "کارمند رصد رویداد و آنلاک", names: ["سهراب", "امیر", "آریان"] },
+        fetch_forex_data: { role: "کارمند داده و تحلیل فارکس", names: ["فرهاد", "بهراد", "شایان"] },
+        economic_calendar_monitor: { role: "کارمند تقویم اقتصادی", names: ["کاوه", "پویا", "ماهان"] },
+        instagram_content_writer: { role: "کارمند محتوای اینستاگرام", names: ["رها", "باران", "آناهیتا"] },
+        telegram_channel_publisher: { role: "کارمند کانال تلگرام", names: ["مبین", "سینا", "عرفان"] },
+        whatsapp_messenger: { role: "کارمند پیام‌رسان واتساپ", names: ["یاسمن", "نسترن", "مهسا"] },
+        visual_card_brief_generator: { role: "کارمند سناریوی پست و استوری", names: ["ترانه", "دلارام", "آیدا"] },
+        position_size_calculator: { role: "کارمند محاسبه ریسک و حجم", names: ["دارا", "سروش", "امید"] },
+        trade_journal_recorder: { role: "کارمند ثبت ژورنال و گزارش", names: ["بهار", "ندا", "سحر"] },
+      };
+
+      const usedNames = new Set(state.agents.map((a) => a.name));
+      for (const code of selectedSkillCodes) {
+        if (skillRoleMap[code]) {
+          const pool = skillRoleMap[code].names;
+          const chosen = pool.find((n) => !usedNames.has(n)) || `${pool[0]} ${state.agents.length + 1}`;
+          return { name: chosen, role_title: skillRoleMap[code].role };
+        }
+      }
+
+      const fallbackNames = ["آرش", "سارا", "نیما", "رها", "امیر", "نگار"];
+      const chosen = fallbackNames.find((n) => !usedNames.has(n)) || `کارمند ${state.agents.length + 1}`;
+      return { name: chosen, role_title: "کارمند چندمهارتی" };
+    }
+
+    function openSlotCard(x, z, px, py) {
+      cardTitle.textContent = `ایجاد میز کارمند جدید (${x}, ${z})`;
+      cardBody.innerHTML = `
+        <div class="field">
+          <label>نام میز</label>
+          <input id="slot-desk-name" placeholder="مثلاً میز جمع‌آوری اخبار و اطلاعات" />
+        </div>
+        <button class="act-btn btn-neon-pink" onclick="submitNewDesk(${x}, ${z})">ساخت میز کارمند</button>
+      `;
+      positionCard(px, py);
+    }
+
+    window.submitNewDesk = async function (x, z) {
+      const name = document.getElementById("slot-desk-name").value.trim();
+      if (!name) return toast("نام میز را وارد کنید.");
+      const res = await fetch("/api/office/desks/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, desk_type: "employee", pos_x: x, pos_y: z }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        closeCard();
+        toast("میز کارمند اضافه شد.");
+        await syncState();
+      }
+    };
+
+    function refreshAutoIdentityPreview() {
+      const selected = Array.from(document.querySelectorAll(".desk-skill-cb:checked")).map((c) => c.value);
+      const iden = generateAgentIdentity(selected);
+      const previewEl = document.getElementById("auto-identity-preview");
+      const nameInput = document.getElementById("desk-agent-name");
+      const roleInput = document.getElementById("desk-agent-role");
+      if (previewEl) {
+        previewEl.textContent = `نام و نقش خودکار: ${iden.name} — ${iden.role_title}`;
+      }
+      if (nameInput && !nameInput.dataset.manual) {
+        nameInput.value = iden.name;
+      }
+      if (roleInput && !roleInput.dataset.manual) {
+        roleInput.value = iden.role_title;
+      }
+    }
+
+    function openDeskCard(desk, px, py) {
+      const initialIden = generateAgentIdentity([]);
+      cardTitle.textContent = desk.name;
+      cardBody.innerHTML = `
+        <div style="font-size:11px; color:#c4b5fd; margin-bottom:8px;">
+          ایجنت فعلی: ${desk.agent_name || "بدون ایجنت"}
+        </div>
+        <div class="auto-preview" id="auto-identity-preview">
+          نام و نقش خودکار: ${initialIden.name} — ${initialIden.role_title}
+        </div>
+        <div class="field">
+          <label>نام کارمند (نام‌دهی خودکار)</label>
+          <input id="desk-agent-name" value="${initialIden.name}" oninput="this.dataset.manual='1'" />
+        </div>
+        <div class="field">
+          <label>عنوان / نوع کارمند</label>
+          <input id="desk-agent-role" value="${initialIden.role_title}" oninput="this.dataset.manual='1'" />
+        </div>
+        <div class="field">
+          <label>لیست مهارت‌ها (انتخاب کنید تا نقش خودکار تنظیم شود)</label>
+          <div class="skill-list">
+            ${state.skills.map((s) => `
+              <label class="skill-opt">
+                <input type="checkbox" class="desk-skill-cb" value="${s.code_name}" onchange="refreshAutoIdentityPreview()" />
+                <span><b>${s.title}</b></span>
+                <span class="s-cat">${s.category}</span>
+              </label>
+            `).join("")}
+          </div>
+        </div>
+        <button class="act-btn btn-neon-cyan" onclick="submitNewAgent(${desk.id})">استقرار کارمند روی میز</button>
+      `;
+      positionCard(px, py);
+    }
+
+    window.refreshAutoIdentityPreview = refreshAutoIdentityPreview;
+
+    window.submitNewAgent = async function (deskId) {
+      const skills = Array.from(document.querySelectorAll(".desk-skill-cb:checked")).map((c) => c.value);
+      const autoIden = generateAgentIdentity(skills);
+      const name = (document.getElementById("desk-agent-name").value || "").trim() || autoIden.name;
+      const role_title = (document.getElementById("desk-agent-role").value || "").trim() || autoIden.role_title;
+
+      const res = await fetch("/api/office/agents/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, role_title, desk_id: deskId, skills }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        closeCard();
+        toast(`${name} (${role_title}) مستقر شد.`);
+        await syncState();
+      }
+    };
+
+    // --- کارت کارمند: دادن وظیفه، موضوع کار، اجرای مهارت و ارجاع ---
+    function openAgentCard(agent, px, py) {
+      cardTitle.textContent = `${agent.name} — ${agent.role_title}`;
+      const skillOpts = state.skills
+        .map((s) => `<option value="${s.code_name}">${s.title}</option>`)
+        .join("");
+      const otherAgents = state.agents
+        .filter((a) => a.id !== agent.id)
+        .map((a) => `<option value="${a.id}">${a.name} (${a.role_title})</option>`)
+        .join("");
+      const workOpts = state.work_items
+        .map((w) => `<option value="${w.id}">#${w.id} - ${w.title}</option>`)
+        .join("");
+
+      cardBody.innerHTML = `
+        <div style="font-size:11px; color:#e2e8f0; margin-bottom:8px;">
+          وضعیت: <b>${agent.status_label}</b> | مهارت‌ها: ${agent.skills.join("، ") || "ثبت نشده"}
+        </div>
+        <div class="field">
+          <label>عنوان وظیفه</label>
+          <input id="ag-work-title" placeholder="مثلاً جمع‌آوری اخبار یا بررسی کوین‌ها" />
+        </div>
+        <div class="field">
+          <label>موضوع / هدف (روی چی کار کند؟)</label>
+          <input id="ag-work-focus" placeholder="مثلاً BTC، EURUSD، اخبار امروز یا بازه ۷ روزه" />
+        </div>
+        <div class="field">
+          <label>مهارت مورد اجرا</label>
+          <select id="ag-skill">${skillOpts}</select>
+        </div>
+        <button class="act-btn btn-neon-cyan" onclick="runAgentSkill(${agent.id})">واگذاری وظیفه و اجرا</button>
+        <hr style="border:none; border-top:1px solid rgba(94,252,232,0.22); margin:10px 0;" />
+        <div class="field">
+          <label>ارجاع پرونده</label>
+          <select id="ag-work-id">${workOpts}</select>
+        </div>
+        <div class="field">
+          <label>به کارمند دیگر</label>
+          <select id="ag-to-id">${otherAgents}</select>
+        </div>
+        <button class="act-btn btn-neon-pink" onclick="handoffFromAgent(${agent.id})">ارجاع کار</button>
+      `;
+      positionCard(px, py);
+    }
+
+    window.runAgentSkill = async function (agentId) {
+      const title = document.getElementById("ag-work-title").value.trim() || "وظیفه واگذارشده به کارمند";
+      const focus = document.getElementById("ag-work-focus").value.trim();
+      const skill_code = document.getElementById("ag-skill").value;
+      const payload = focus ? { topic: focus, symbol: focus, pair: focus } : {};
+
+      const res = await fetch("/api/office/work-items/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, agent_id: agentId, skill_code, payload }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        closeCard();
+        toast("وظیفه انجام شد.");
+        await syncState();
+      }
+    };
+
+    window.handoffFromAgent = async function (fromId) {
+      const work_item_id = document.getElementById("ag-work-id").value;
+      const to_agent_id = document.getElementById("ag-to-id").value;
+      if (!work_item_id || !to_agent_id) return toast("پرونده و کارمند مقصد را انتخاب کنید.");
+      const res = await fetch("/api/office/handoff/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ work_item_id, from_agent_id: fromId, to_agent_id }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        closeCard();
+        toast("کار ارجاع داده شد.");
+        await syncState();
+        triggerHandoffAnimation(fromId, to_agent_id);
+      }
+    };
+
+    function openManagerCard(px, py) {
+      cardTitle.textContent = "میز مدیریت";
+      if (!state.pending_approvals.length) {
+        cardBody.innerHTML = `<div style="font-size:12px; color:#94a3b8;">درخواست فعالی روی میز مدیریت نیست.</div>`;
+      } else {
+        cardBody.innerHTML = state.pending_approvals.map((app) => `
+          <div class="approval-box">
+            <div><b>${app.action_name}</b> (${app.requested_by_name || ""})</div>
+            <div style="color:#e2e8f0; margin:4px 0 8px;">${app.summary}</div>
+            <div style="display:flex; gap:6px;">
+              <button class="act-btn btn-green" style="margin:0;" onclick="decideApproval(${app.id}, true)">تایید</button>
+              <button class="act-btn btn-red" style="margin:0;" onclick="decideApproval(${app.id}, false)">رد</button>
+            </div>
+          </div>
+        `).join("");
+      }
+      positionCard(px, py);
+    }
+
+    window.decideApproval = async function (id, approved) {
+      const res = await fetch(`/api/office/approvals/${id}/resolve/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approved }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        closeCard();
+        toast(approved ? "تایید شد." : "رد شد.");
+        await syncState();
+      }
+    };
+
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(window._t);
+      window._t = setTimeout(() => { el.style.display = "none"; }, 2600);
+    }
+
+    window.syncState = async function () {
+      const res = await fetch("/api/office/state/");
+      const data = await res.json();
+      if (!data.ok) return;
+      state = data;
+      await ensureManagerDeskInBackend();
+
+      document.getElementById("hud-stats").textContent =
+        `${data.desks.length} میز | ${data.agents.length} کارمند | ${data.pending_approvals.length} در انتظار تایید`;
+      rebuildSceneObjects();
+
+      (data.work_items || []).forEach((w) => {
+        (w.output_log || []).forEach((entry) => {
+          if (entry.event === "HANDOFF" && entry.meta?.from_agent_id && entry.meta?.to_agent_id) {
+            const key = `${w.id}-${entry.timestamp}-${entry.meta.from_agent_id}-${entry.meta.to_agent_id}`;
+            if (!seenHandoffKeys.has(key)) {
+              seenHandoffKeys.add(key);
+              triggerHandoffAnimation(entry.meta.from_agent_id, entry.meta.to_agent_id);
+            }
+          }
+        });
+      });
+    };
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.getElapsedTime();
+
+      if (directorHuman) {
+        directorHuman.group.position.y = Math.sin(elapsed * 2.2) * 0.025;
+      }
+
+      agentMeshes.forEach((entry, agentId) => {
+        entry.group.position.lerp(entry.targetPos, 1 - Math.exp(-6 * dt));
+        const ag = state.agents.find((a) => a.id === agentId);
+        if (ag && ag.status === "working") {
+          entry.group.position.y = Math.abs(Math.sin(elapsed * 8)) * 0.1;
+          entry.haloMat.color.setHex(0x5efce8);
+          if (entry.arms[0]) entry.arms[0].rotation.x = Math.sin(elapsed * 14) * 0.35;
+          if (entry.arms[1]) entry.arms[1].rotation.x = -Math.sin(elapsed * 14) * 0.35;
+        } else if (ag && ag.status === "waiting_approval") {
+          entry.group.position.y = Math.abs(Math.sin(elapsed * 6)) * 0.09;
+          entry.haloMat.color.setHex(0xff4da6);
+        } else {
+          entry.group.position.y = Math.sin(elapsed * 2 + agentId) * 0.02;
+          entry.haloMat.color.setHex(0x38bdf8);
+          if (entry.arms[0]) entry.arms[0].rotation.x = 0;
+          if (entry.arms[1]) entry.arms[1].rotation.x = 0;
+        }
+      });
+
+      if (activeCurve && packetMesh) {
+        packetProgress = (packetProgress + dt * 0.6) % 1;
+        const pt = activeCurve.getPoint(packetProgress);
+        packetMesh.position.copy(pt);
+      }
+
+      if (handoffCurve && handoffPacket) {
+        handoffT += dt * 0.75;
+        if (handoffT >= 1) {
+          const srcEntry = agentMeshes.get(handoffFromId);
+          if (srcEntry) srcEntry.targetPos.copy(srcEntry.basePos);
+          clearHandoffVisuals();
+        } else {
+          handoffPacket.position.copy(handoffCurve.getPoint(handoffT));
+          handoffPacket.rotation.y += dt * 6;
+        }
+      }
+
+      renderer.render(scene, camera);
+      updateLabels();
+    }
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    syncState();
+    animate();
+    setInterval(syncState, 6000);
+  </script>
+</body>
+</html>

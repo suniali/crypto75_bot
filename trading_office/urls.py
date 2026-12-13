@@ -1,9 +1,10 @@
 from django.urls import path
-from . import api_views
+from . import api_views, views
 
 app_name = "trading_office"
 
 urlpatterns = [
+    path("office/", views.command_room_view, name="command_room"),
     path("api/office/state/", api_views.office_state, name="office_state"),
     path("api/office/desks/", api_views.desks_collection, name="desks_collection"),
     path("api/office/agents/", api_views.agents_collection, name="agents_collection"),
