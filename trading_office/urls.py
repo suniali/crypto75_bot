@@ -11,4 +11,6 @@ urlpatterns = [
     path("api/office/work-items/", api_views.create_and_run_work_item, name="create_and_run_work_item"),
     path("api/office/handoff/", api_views.handoff_work_item, name="handoff_work_item"),
     path("api/office/approvals/<int:approval_id>/resolve/", api_views.resolve_approval, name="resolve_approval"),
+    path("api/office/agents/<int:agent_id>/watch/", api_views.configure_agent_watch, name="configure_agent_watch"),
+    path("api/office/tick/", api_views.office_tick, name="office_tick"),
 ]

@@ -56,6 +56,9 @@ class Agent(models.Model):
     )
     skills = models.ManyToManyField(SkillDefinition, blank=True, related_name="agents")
     system_prompt = models.TextField(blank=True)
+    watch_skill_code = models.CharField(max_length=100, blank=True, default="")
+    watch_focus = models.CharField(max_length=120, blank=True, default="")
+    watch_interval_seconds = models.PositiveIntegerField(default=0)  # 0 = غیرفعال
     status = models.CharField(max_length=30, choices=Status.choices, default=Status.IDLE)
     current_activity = models.CharField(max_length=255, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
