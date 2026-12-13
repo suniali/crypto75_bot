@@ -23,6 +23,7 @@ from django.views.static import serve
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('',include('bot_app.urls')),
+    path("", include("trading_office.urls")),
 ]
 
 if not settings.DEBUG:

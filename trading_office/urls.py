@@ -1,0 +1,13 @@
+from django.urls import path
+from . import api_views
+
+app_name = "trading_office"
+
+urlpatterns = [
+    path("api/office/state/", api_views.office_state, name="office_state"),
+    path("api/office/desks/", api_views.desks_collection, name="desks_collection"),
+    path("api/office/agents/", api_views.agents_collection, name="agents_collection"),
+    path("api/office/work-items/", api_views.create_and_run_work_item, name="create_and_run_work_item"),
+    path("api/office/handoff/", api_views.handoff_work_item, name="handoff_work_item"),
+    path("api/office/approvals/<int:approval_id>/resolve/", api_views.resolve_approval, name="resolve_approval"),
+]
