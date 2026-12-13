@@ -4,29 +4,26 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, List
 from .base import BaseSkill, SkillResult, register_skill
+from .net_utils import http_get_json
 
 
 def _fetch_coingecko_markets(vs_currency: str = "usd", per_page: int = 60) -> List[Dict[str, Any]]:
-    params = urllib.parse.urlencode(
-        {
+    return http_get_json(
+        "https://api.coingecko.com/api/v3/coins/markets",
+        params={
             "vs_currency": vs_currency,
             "order": "market_cap_desc",
             "per_page": per_page,
             "page": 1,
             "sparkline": "false",
             "price_change_percentage": "24h,7d,30d",
-        }
-    )
-    url = f"https://api.coingecko.com/api/v3/coins/markets?{params}"
-    req = urllib.request.Request(
-        url,
+        },
         headers={
             "Accept": "application/json",
             "User-Agent": "JarvisTradingOffice/1.0",
         },
+        timeout=12,
     )
-    with urllib.request.urlopen(req, timeout=12) as resp:
-        return json.loads(resp.read().decode("utf-8"))
 
 
 @register_skill

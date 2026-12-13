@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from .models import Agent, ApprovalRequest, WorkItem
 from .skills.base import SkillResult, skill_registry
+from .skills.net_utils import SSL_CONTEXT
 
 
 class OfficeEngine:
@@ -67,6 +68,8 @@ class OfficeEngine:
                 preview_data=result.data,
             )
         else:
+            work_item.state = WorkItem.State.COMPLETED
+            work_item.save(update_fields=["state", "updated_at"])
             self.set_agent_state(agent, Agent.Status.IDLE, "آماده کار بعدی")
 
         return result
@@ -131,7 +134,7 @@ class OfficeEngine:
         url = f"https://api.telegram.org/bot{token}/sendMessage"
         payload = urllib.parse.urlencode({"chat_id": target_chat, "text": text}).encode("utf-8")
         req = urllib.request.Request(url, data=payload, method="POST")
-        with urllib.request.urlopen(req, timeout=12) as resp:
+        with urllib.request.urlopen(req, timeout=12, context=SSL_CONTEXT) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
     def _send_whatsapp_message(self, recipient: str, text: str) -> Dict[str, Any]:
@@ -146,7 +149,7 @@ class OfficeEngine:
             headers["Authorization"] = f"Bearer {api_key}"
 
         req = urllib.request.Request(webhook_url, data=body, headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=12) as resp:
+        with urllib.request.urlopen(req, timeout=12, context=SSL_CONTEXT) as resp:
             raw = resp.read().decode("utf-8")
             return json.loads(raw) if raw else {"ok": True}
 

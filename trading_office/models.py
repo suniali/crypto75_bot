@@ -90,6 +90,8 @@ class WorkItem(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     def append_log(self, event: str, message: str, meta: dict | None = None) -> None:
+        if not isinstance(self.output_log, list):
+            self.output_log = []
         self.output_log.append(
             {
                 "timestamp": timezone.now().isoformat(),

@@ -2,6 +2,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List
 from .base import BaseSkill, SkillResult, register_skill
+from .net_utils import http_get_text
 
 
 DEFAULT_FEEDS = {
@@ -11,12 +12,12 @@ DEFAULT_FEEDS = {
 
 
 def _parse_rss(url: str, limit: int = 5) -> List[Dict[str, str]]:
-    req = urllib.request.Request(
+    xml_text = http_get_text(
         url,
         headers={"User-Agent": "JarvisTradingOffice/1.0"},
+        timeout=10,
     )
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        xml_bytes = resp.read()
+    xml_bytes = xml_text.encode("utf-8")
 
     root = ET.fromstring(xml_bytes)
     items: List[Dict[str, str]] = []

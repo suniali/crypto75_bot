@@ -1,4 +1,4 @@
-from typing import Any, Dict
+from typing import Any, Dict, List
 from .base import BaseSkill, SkillResult, register_skill
 
 
@@ -11,13 +11,17 @@ class WhatsAppMessengerSkill(BaseSkill):
     requires_approval = True
 
     def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> SkillResult:
-        recipient = params.get("recipient", "default_group")
-        message = (
-            params.get("message")
-            or context.get("message")
-            or "گزارش کوتاه بازار آماده بررسی است."
+        ctx = context if isinstance(context, dict) else {}
+        recipient = str(params.get("recipient") or ctx.get("recipient") or "default_group")
+        topic = params.get("topic") or ctx.get("topic") or ""
+
+        default_msg = (
+            f"گزارش کوتاه بازار درباره {topic} آماده بررسی است."
+            if topic
+            else "گزارش کوتاه بازار آماده بررسی است."
         )
-        # TODO: اتصال به WhatsApp Business API یا سرویس پیام‌رسان متصل به سیستم
+        message = str(params.get("message") or ctx.get("message") or default_msg)
+
         return SkillResult(
             success=True,
             summary=f"پیام واتساپ برای '{recipient}' آماده شد و منتظر تایید شماست.",
@@ -34,12 +38,26 @@ class VisualCardBriefGeneratorSkill(BaseSkill):
     requires_approval = False
 
     def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> SkillResult:
-        title = params.get("title") or context.get("topic") or "خلاصه وضعیت بازار"
-        bullets = params.get("bullets") or [
-            "بررسی رفتار قیمت نسبت به سطوح کلیدی",
-            "رصد اخبار و تقویم اقتصادی روز",
-            "کنترل ریسک قبل از تصمیم‌گیری",
-        ]
+        ctx = context if isinstance(context, dict) else {}
+        title = str(
+            params.get("title")
+            or params.get("topic")
+            or ctx.get("topic")
+            or "خلاصه وضعیت بازار"
+        )
+
+        raw_bullets = params.get("bullets")
+        if isinstance(raw_bullets, list) and raw_bullets:
+            bullets: List[str] = [str(b) for b in raw_bullets if str(b).strip()]
+        elif isinstance(raw_bullets, str) and raw_bullets.strip():
+            bullets = [line.strip() for line in raw_bullets.splitlines() if line.strip()]
+        else:
+            bullets = [
+                f"بررسی رفتار قیمت {title} نسبت به سطوح کلیدی",
+                "رصد اخبار و تقویم اقتصادی روز",
+                "کنترل ریسک قبل از تصمیم‌گیری",
+            ]
+
         brief = {
             "headline": title,
             "bullet_points": bullets[:4],

@@ -2,6 +2,15 @@ from typing import Any, Dict
 from .base import BaseSkill, SkillResult, register_skill
 
 
+def _safe_float(val: Any, default: float) -> float:
+    if val is None or val == "":
+        return default
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
 @register_skill
 class PositionSizeCalculatorSkill(BaseSkill):
     name = "position_size_calculator"
@@ -12,9 +21,9 @@ class PositionSizeCalculatorSkill(BaseSkill):
 
     def validate_params(self, params: Dict[str, Any]) -> Dict[str, Any]:
         return {
-            "balance": float(params.get("balance", 1000.0)),
-            "risk_pct": float(params.get("risk_pct", 1.0)),
-            "stop_distance": float(params.get("stop_distance", 0.0)),
+            "balance": _safe_float(params.get("balance"), 1000.0),
+            "risk_pct": _safe_float(params.get("risk_pct"), 1.0),
+            "stop_distance": _safe_float(params.get("stop_distance"), 0.0),
         }
 
     def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> SkillResult:
@@ -49,11 +58,24 @@ class TradeJournalRecorderSkill(BaseSkill):
     requires_approval = False
 
     def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> SkillResult:
-        note = params.get("note") or "ثبت گزارش تحلیلی/عملیاتی در ژورنال."
-        symbol = params.get("symbol") or context.get("symbol", "GENERAL")
+        ctx = context if isinstance(context, dict) else {}
+        note = (
+            params.get("note")
+            or params.get("topic")
+            or ctx.get("topic")
+            or "ثبت گزارش تحلیلی/عملیاتی در ژورنال."
+        )
+        symbol = (
+            params.get("symbol")
+            or params.get("pair")
+            or ctx.get("symbol")
+            or ctx.get("pair")
+            or ctx.get("topic")
+            or "GENERAL"
+        )
         entry = {
-            "symbol": symbol,
-            "note": note,
+            "symbol": str(symbol).upper(),
+            "note": str(note),
             "tags": params.get("tags", ["office", "log"]),
         }
         return SkillResult(

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Office</title>
+  <title>Office — Nexus Cyberpunk Command</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -12,8 +12,8 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #03030c;
-      color: #f8fafc;
+      background: radial-gradient(circle at 65% 25%, #120b2e 0%, #050a1c 52%, #020510 100%);
+      color: #e8f7ff;
       font-family: Tahoma, "Vazirmatn", sans-serif;
       user-select: none;
       cursor: default;
@@ -40,40 +40,44 @@
 
     .hud-pill {
       pointer-events: auto;
-      background: rgba(11, 8, 28, 0.85);
-      backdrop-filter: blur(12px);
-      border: 1px solid rgba(0, 245, 212, 0.55);
+      background: rgba(8, 16, 40, 0.82);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(0, 245, 255, 0.45);
       border-radius: 999px;
       padding: 8px 18px;
       font-size: 12px;
       display: flex;
       align-items: center;
       gap: 12px;
-      box-shadow: 0 0 24px rgba(0, 245, 212, 0.2), 0 12px 32px rgba(0, 0, 0, 0.75);
+      box-shadow: 0 0 28px rgba(0, 245, 255, 0.16), 0 0 42px rgba(192, 132, 252, 0.14);
     }
 
     .cyber-title {
-      color: #5efce8;
-      text-shadow: 0 0 12px rgba(94, 252, 232, 0.7);
-      letter-spacing: 0.5px;
+      background: linear-gradient(90deg, #00f5ff, #e879f9, #38bdf8);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      font-weight: bold;
+      letter-spacing: 0.6px;
     }
 
     .hud-btn {
       pointer-events: auto;
-      background: rgba(18, 10, 42, 0.88);
-      border: 1px solid rgba(255, 45, 149, 0.55);
-      color: #fbcfe8;
+      background: rgba(10, 20, 48, 0.85);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(192, 132, 252, 0.45);
+      color: #e0f2fe;
       padding: 7px 14px;
       border-radius: 999px;
       font-family: inherit;
       font-size: 12px;
       cursor: pointer;
-      transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+      transition: all 0.18s ease;
     }
     .hud-btn:hover {
-      background: rgba(255, 45, 149, 0.22);
-      border-color: #5efce8;
-      color: #5efce8;
+      background: rgba(0, 245, 255, 0.16);
+      border-color: #00f5ff;
+      color: #00f5ff;
+      box-shadow: 0 0 16px rgba(0, 245, 255, 0.35);
     }
 
     #labels-layer {
@@ -89,39 +93,54 @@
       top: 0;
       left: 0;
       will-change: transform;
-      background: rgba(10, 7, 26, 0.92);
-      border: 1px solid rgba(94, 252, 232, 0.65);
-      border-radius: 10px;
+      background: rgba(7, 16, 38, 0.9);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(0, 245, 255, 0.55);
+      border-radius: 12px;
       padding: 5px 11px;
       text-align: center;
       white-space: nowrap;
-      box-shadow: 0 0 16px rgba(94, 252, 232, 0.22);
+      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55), 0 0 14px rgba(0, 245, 255, 0.18);
       pointer-events: auto;
       cursor: pointer;
+      z-index: 10;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
     .world-tag.manager-tag {
-      border-color: rgba(250, 204, 21, 0.85);
+      border: 1.5px solid rgba(250, 204, 21, 0.9);
+      background: rgba(18, 22, 46, 0.94);
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6), 0 0 22px rgba(250, 204, 21, 0.28);
+      z-index: 12;
+    }
+    .world-tag.core-tag {
+      border: 1.5px solid rgba(232, 121, 249, 0.95);
+      background: linear-gradient(145deg, rgba(22, 12, 52, 0.95), rgba(8, 22, 48, 0.95));
+      box-shadow: 0 6px 26px rgba(0, 0, 0, 0.65), 0 0 24px rgba(232, 121, 249, 0.4), 0 0 14px rgba(0, 245, 255, 0.25);
+      z-index: 13;
     }
     .world-tag:hover {
-      border-color: #ff2d95;
+      border-color: #00f5ff;
+      box-shadow: 0 0 22px rgba(0, 245, 255, 0.45);
+      z-index: 16;
     }
 
-    .world-tag .title { font-size: 11px; font-weight: bold; color: #5efce8; }
-    .world-tag.manager-tag .title { color: #fde047; }
-    .world-tag .sub { font-size: 10px; color: #f5d0fe; margin-top: 2px; }
+    .world-tag .title { font-size: 11px; font-weight: bold; color: #00f5ff; }
+    .world-tag.manager-tag .title { color: #fde047; font-size: 11.5px; }
+    .world-tag.core-tag .title { color: #f0abfc; font-size: 11.5px; }
+    .world-tag .sub { font-size: 10px; color: #bae6fd; margin-top: 2px; }
 
     .slot-plus-tag {
       position: absolute;
       top: 0;
       left: 0;
       will-change: transform;
-      width: 34px;
-      height: 34px;
+      width: 32px;
+      height: 32px;
       border-radius: 50%;
-      background: rgba(18, 9, 38, 0.88);
-      border: 1.5px dashed rgba(255, 45, 149, 0.9);
-      color: #ff77bd;
-      font-size: 20px;
+      background: rgba(8, 20, 46, 0.85);
+      border: 1.5px dashed rgba(0, 245, 255, 0.75);
+      color: #00f5ff;
+      font-size: 19px;
       font-weight: bold;
       display: flex;
       align-items: center;
@@ -134,40 +153,63 @@
       top: 0;
       left: 0;
       will-change: transform;
-      background: linear-gradient(135deg, #ff2d95, #facc15);
-      color: #070510;
+      background: linear-gradient(135deg, #facc15, #f97316);
+      color: #090d16;
       font-weight: bold;
       font-size: 11px;
       padding: 5px 12px;
       border-radius: 999px;
-      border: 1px solid #fef08a;
-      box-shadow: 0 0 20px rgba(255, 45, 149, 0.8);
+      border: 1px solid #fef9c3;
+      box-shadow: 0 0 20px rgba(250, 204, 21, 0.65);
       pointer-events: auto;
       cursor: pointer;
+      z-index: 17;
+    }
+
+    #modal-backdrop {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(3, 7, 20, 0.78);
+      backdrop-filter: blur(8px);
+      z-index: 30;
+      padding: 16px;
+    }
+    #modal-backdrop.open {
+      display: flex;
     }
 
     #context-card {
-      position: fixed;
-      display: none;
-      width: 355px;
-      max-width: calc(100vw - 24px);
-      max-height: 80vh;
+      width: 440px;
+      max-width: 100%;
+      max-height: 86vh;
       overflow-y: auto;
-      background: rgba(10, 6, 26, 0.97);
-      border: 1px solid rgba(255, 45, 149, 0.7);
-      border-radius: 18px;
-      padding: 15px;
-      z-index: 30;
-      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.92);
+      background: linear-gradient(160deg, rgba(10, 22, 54, 0.98), rgba(5, 11, 28, 0.99));
+      border: 1px solid rgba(0, 245, 255, 0.45);
+      border-radius: 20px;
+      padding: 18px 18px 22px;
+      box-shadow: 0 0 36px rgba(0, 245, 255, 0.18), 0 24px 60px rgba(0, 2, 10, 0.92);
+      animation: modalPop 0.16s ease-out;
+    }
+
+    @keyframes modalPop {
+      from { opacity: 0; transform: scale(0.96) translateY(8px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
     }
 
     #context-card::-webkit-scrollbar,
-    .skill-cards-grid::-webkit-scrollbar {
+    .skill-cards-grid::-webkit-scrollbar,
+    .log-output-box::-webkit-scrollbar,
+    .task-list-box::-webkit-scrollbar {
       width: 5px;
     }
     #context-card::-webkit-scrollbar-thumb,
-    .skill-cards-grid::-webkit-scrollbar-thumb {
-      background: rgba(94, 252, 232, 0.35);
+    .skill-cards-grid::-webkit-scrollbar-thumb,
+    .log-output-box::-webkit-scrollbar-thumb,
+    .task-list-box::-webkit-scrollbar-thumb {
+      background: rgba(0, 245, 255, 0.35);
       border-radius: 999px;
     }
 
@@ -175,41 +217,72 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      border-bottom: 1px solid rgba(94, 252, 232, 0.25);
-      padding-bottom: 9px;
-      margin-bottom: 11px;
-      font-size: 13px;
+      border-bottom: 1px solid rgba(192, 132, 252, 0.25);
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+      font-size: 13.5px;
       font-weight: bold;
-      color: #5efce8;
+      color: #00f5ff;
     }
 
     .close-x {
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      color: #cbd5e1;
-      width: 26px;
-      height: 26px;
-      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      color: #e2e8f0;
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
       font-size: 13px;
       cursor: pointer;
     }
     .close-x:hover {
-      color: #ff77bd;
-      border-color: #ff77bd;
+      color: #00f5ff;
+      border-color: #00f5ff;
     }
+
+    .modal-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 13px;
+      background: rgba(10, 24, 56, 0.85);
+      padding: 4px;
+      border-radius: 12px;
+      border: 1px solid rgba(0, 245, 255, 0.18);
+    }
+    .modal-tab-btn {
+      background: transparent;
+      border: none;
+      color: #93c5fd;
+      padding: 7px 6px;
+      border-radius: 9px;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: bold;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .modal-tab-btn.active {
+      background: linear-gradient(135deg, rgba(0, 245, 255, 0.22), rgba(168, 85, 247, 0.25));
+      color: #00f5ff;
+      box-shadow: inset 0 0 0 1px rgba(0, 245, 255, 0.5);
+    }
+
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
 
     .field { margin-bottom: 10px; }
     .field label {
       display: block;
       font-size: 11px;
-      color: #c4b5fd;
+      color: #7dd3fc;
       margin-bottom: 5px;
     }
     .field input, .field select {
       width: 100%;
-      background: rgba(20, 12, 46, 0.94);
-      border: 1px solid rgba(94, 252, 232, 0.32);
-      color: #f8fafc;
+      background: rgba(7, 19, 46, 0.95);
+      border: 1px solid rgba(0, 245, 255, 0.28);
+      color: #e8f7ff;
       border-radius: 10px;
       padding: 8px 11px;
       font-family: inherit;
@@ -217,84 +290,159 @@
     }
     .field input:focus, .field select:focus {
       outline: none;
-      border-color: #ff2d95;
+      border-color: #00f5ff;
+      box-shadow: 0 0 10px rgba(0, 245, 255, 0.22);
     }
 
     .auto-preview {
       font-size: 11px;
-      color: #5efce8;
-      background: linear-gradient(135deg, rgba(94, 252, 232, 0.12), rgba(168, 85, 247, 0.12));
-      border: 1px solid rgba(94, 252, 232, 0.35);
+      color: #a5f3fc;
+      background: rgba(0, 245, 255, 0.08);
+      border: 1px solid rgba(0, 245, 255, 0.25);
       border-radius: 11px;
       padding: 8px 11px;
       margin-bottom: 10px;
-      line-height: 1.6;
+      line-height: 1.65;
+    }
+
+    .task-list-box {
+      max-height: 165px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .task-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: rgba(9, 23, 52, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 10px;
+      padding: 7px 10px;
+      font-size: 11px;
+    }
+    .task-row-title {
+      color: #f1f5f9;
+      font-weight: bold;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .task-row-sub {
+      color: #94a3b8;
+      font-size: 10px;
+    }
+    .del-task-btn {
+      background: rgba(225, 29, 72, 0.2);
+      border: 1px solid rgba(244, 63, 94, 0.55);
+      color: #fda4af;
+      border-radius: 8px;
+      padding: 4px 9px;
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: bold;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .del-task-btn:hover {
+      background: #e11d48;
+      color: #fff;
+    }
+
+    .output-panel {
+      background: rgba(6, 17, 40, 0.94);
+      border: 1px solid rgba(192, 132, 252, 0.32);
+      border-radius: 12px;
+      padding: 10px;
+      margin-bottom: 10px;
+      font-size: 11px;
+    }
+    .output-panel-title {
+      font-size: 11.5px;
+      font-weight: bold;
+      color: #00f5ff;
+      margin-bottom: 7px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .log-entry-item {
+      background: rgba(12, 28, 62, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 9px;
+      padding: 6px 9px;
+      margin-bottom: 5px;
+      line-height: 1.5;
+    }
+    .log-entry-item:last-child { margin-bottom: 0; }
+    .log-event-badge {
+      display: inline-block;
+      font-size: 9.5px;
+      font-weight: bold;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: rgba(0, 245, 255, 0.16);
+      color: #00f5ff;
+      margin-left: 5px;
+    }
+    .log-output-box {
+      max-height: 110px;
+      overflow-y: auto;
+      background: rgba(3, 9, 22, 0.88);
+      border: 1px solid rgba(0, 245, 255, 0.18);
+      border-radius: 8px;
+      padding: 6px 8px;
+      margin-top: 6px;
+      color: #bae6fd;
+      font-size: 10.5px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
     }
 
     .skill-cards-grid {
       display: flex;
       flex-direction: column;
-      gap: 7px;
-      max-height: 195px;
+      gap: 6px;
+      max-height: 175px;
       overflow-y: auto;
       padding-left: 3px;
       margin-bottom: 10px;
     }
-
     .skill-chip {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 8px 11px;
-      border-radius: 12px;
-      background: rgba(24, 14, 54, 0.85);
-      border: 1px solid rgba(148, 163, 184, 0.22);
+      padding: 8px 10px;
+      border-radius: 11px;
+      background: rgba(9, 23, 52, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.2);
       cursor: pointer;
-      transition: border-color 0.15s ease, background 0.15s ease;
-    }
-    .skill-chip:hover {
-      border-color: rgba(94, 252, 232, 0.65);
-      background: rgba(33, 19, 72, 0.95);
     }
     .skill-chip.selected {
-      background: linear-gradient(135deg, rgba(94, 252, 232, 0.18), rgba(255, 45, 149, 0.2));
-      border-color: #5efce8;
+      background: linear-gradient(135deg, rgba(0, 245, 255, 0.18), rgba(168, 85, 247, 0.22));
+      border-color: #00f5ff;
     }
-
-    .skill-chip-main {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      text-align: right;
-    }
-    .skill-chip-title {
-      font-size: 11.5px;
-      font-weight: bold;
-      color: #f8fafc;
-    }
-    .skill-chip.selected .skill-chip-title {
-      color: #5efce8;
-    }
-    .skill-chip-cat {
-      font-size: 10px;
-      color: #f9a8d4;
-    }
-
+    .skill-chip-main { display: flex; flex-direction: column; gap: 2px; text-align: right; }
+    .skill-chip-title { font-size: 11.5px; font-weight: bold; color: #f1f5f9; }
+    .skill-chip.selected .skill-chip-title { color: #00f5ff; }
+    .skill-chip-cat { font-size: 10px; color: #94a3b8; }
     .skill-chip-badge {
       font-size: 10px;
       font-weight: bold;
       padding: 3px 8px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.07);
+      background: rgba(255, 255, 255, 0.06);
       color: #cbd5e1;
-      border: 1px solid rgba(255, 255, 255, 0.12);
       white-space: nowrap;
     }
     .skill-chip.selected .skill-chip-badge {
-      background: linear-gradient(135deg, #5efce8, #38bdf8);
-      color: #050714;
-      border-color: transparent;
+      background: linear-gradient(135deg, #00f5ff, #c084fc);
+      color: #030714;
     }
 
     .act-btn {
@@ -308,14 +456,13 @@
       cursor: pointer;
       margin-top: 6px;
     }
-    .btn-neon-pink { background: linear-gradient(135deg, #ff2d95, #a855f7); color: #fff; }
-    .btn-neon-cyan { background: linear-gradient(135deg, #38bdf8, #5efce8); color: #050714; }
-    .btn-green { background: #10b981; color: #050714; }
+    .btn-cyber-mix { background: linear-gradient(135deg, #00f5ff, #c084fc); color: #030714; }
+    .btn-green { background: #10b981; color: #022c22; }
     .btn-red { background: #e11d48; color: #fff; }
 
     .approval-box {
-      background: rgba(27, 15, 58, 0.85);
-      border: 1px solid rgba(255, 45, 149, 0.5);
+      background: rgba(9, 23, 52, 0.9);
+      border: 1px solid rgba(251, 191, 36, 0.45);
       border-radius: 12px;
       padding: 10px;
       margin-bottom: 8px;
@@ -327,14 +474,15 @@
       bottom: 16px;
       left: 50%;
       transform: translateX(-50%);
-      background: rgba(10, 6, 26, 0.94);
-      border: 1px solid rgba(94, 252, 232, 0.8);
-      color: #5efce8;
+      background: rgba(6, 15, 36, 0.96);
+      border: 1px solid rgba(0, 245, 255, 0.8);
+      color: #00f5ff;
       padding: 8px 18px;
       border-radius: 999px;
       font-size: 12px;
       z-index: 40;
       display: none;
+      box-shadow: 0 0 18px rgba(0, 245, 255, 0.3);
     }
   </style>
 </head>
@@ -344,21 +492,23 @@
 
   <div class="hud-top">
     <div class="hud-pill">
-      <strong class="cyber-title">OFFICE</strong>
+      <strong class="cyber-title">OFFICE • NEXUS CYBERPUNK</strong>
       <span id="hud-stats">در حال اتصال...</span>
     </div>
     <div style="display:flex; gap:8px;">
       <button class="hud-btn" onclick="resetCamera()">بازنشانی زاویه</button>
-      <button class="hud-btn" onclick="syncState()">بروزرسانی</button>
+      <button class="hud-btn" onclick="syncState(false)">بروزرسانی</button>
     </div>
   </div>
 
-  <div id="context-card">
-    <div class="card-header">
-      <span id="card-title">تنظیمات</span>
-      <button class="close-x" onclick="closeCard()">✕</button>
+  <div id="modal-backdrop" onclick="if(event.target===this) closeCard()">
+    <div id="context-card" onclick="event.stopPropagation()">
+      <div class="card-header">
+        <span id="card-title">تنظیمات</span>
+        <button class="close-x" onclick="closeCard()">✕</button>
+      </div>
+      <div id="card-body"></div>
     </div>
-    <div id="card-body"></div>
   </div>
 
   <div id="toast"></div>
@@ -376,101 +526,135 @@
 
     const canvas = document.getElementById("game-canvas");
     const labelsLayer = document.getElementById("labels-layer");
-    const contextCard = document.getElementById("context-card");
+    const modalBackdrop = document.getElementById("modal-backdrop");
     const cardTitle = document.getElementById("card-title");
     const cardBody = document.getElementById("card-body");
 
     let state = { desks: [], agents: [], skills: [], work_items: [], pending_approvals: [] };
     let lastStructureHash = "";
+    let lastQueueHash = "";
     let isSyncing = false;
     let isTicking = false;
     let managerEnsured = false;
 
     let clickableMeshes = [];
     let deskMeshes = new Map();
+    let deskCoordsMap = new Map();
+    let deskFileStacks = new Map();
     let agentMeshes = new Map();
     let directorHuman = null;
+    let aiAgentBot = null;
+    let aiAuraRing = null;
+    let aiCpuPins = [];
+    let ambientParticles = null;
     let slotMeshes = [];
 
-    // کش المان‌های DOM برای جلوگیری از بازسازی در ۶۰ فریم
     let labelNodes = {
       slots: [],
       manager: null,
+      core: null,
       approval: null,
       agents: new Map(),
     };
 
-    let activeCurve = null;
-    let activeArcLine = null;
-    let packetMesh = null;
-    let packetProgress = 0;
-
-    let handoffCurve = null;
-    let handoffLine = null;
-    let handoffPacket = null;
-    let handoffT = 0;
-    let handoffFromId = null;
-    let handoffToId = null;
+    let routingSequence = null;
     let seenHandoffKeys = new Set();
-
-    // هر کارمند فقط ۱ مهارت اختصاصی دارد
+    let initialHandoffSyncDone = false;
+    let watchAnimUntil = new Map();
+    let processedQueueIds = new Set();
     let selectedSkill = "";
 
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x04030e);
-    scene.fog = new THREE.FogExp2(0x07041a, 0.019);
+    // ۲ ستون منظم؛ هر ستون شامل ۴ میز (مجموعاً ۸ جایگاه)
+    const colLeftX = -10.4;
+    const colRightX = -2.2;
+    const rowZ = [-8.6, -4.4, -0.2, 4.0];
 
-    const camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 250);
-    const defaultTarget = new THREE.Vector3(0, 0.6, 0);
+    const slotCoords = [
+      { x: colLeftX, z: rowZ[0] }, { x: colRightX, z: rowZ[0] },
+      { x: colLeftX, z: rowZ[1] }, { x: colRightX, z: rowZ[1] },
+      { x: colLeftX, z: rowZ[2] }, { x: colRightX, z: rowZ[2] },
+      { x: colLeftX, z: rowZ[3] }, { x: colRightX, z: rowZ[3] },
+    ];
+    const MANAGER_POS = { x: 8.2, z: 7.4 };
+    const AI_AGENT_POS = { x: 8.2, z: -1.8 };
+
+    function getEmployeeDeskCoords(desk, idx = 0) {
+      const fallback = slotCoords[idx % slotCoords.length];
+      let x = Number(desk?.pos_x);
+      let z = Number(desk?.pos_y);
+      if (!Number.isFinite(x) || !Number.isFinite(z) || (x === 0 && z === 0) || x > 0.5) {
+        return { x: fallback.x, z: fallback.z };
+      }
+      const snappedX = Math.abs(x - colLeftX) < Math.abs(x - colRightX) ? colLeftX : colRightX;
+      let snappedZ = rowZ[0];
+      let bestDist = Infinity;
+      for (const rz of rowZ) {
+        const d = Math.abs(z - rz);
+        if (d < bestDist) {
+          bestDist = d;
+          snappedZ = rz;
+        }
+      }
+      return { x: snappedX, z: snappedZ };
+    }
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x030716);
+    scene.fog = new THREE.FogExp2(0x060e28, 0.0095);
+
+    const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 300);
+    const defaultTarget = new THREE.Vector3(-0.4, 0.4, -0.6);
 
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
-    renderer.shadowMap.enabled = false;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.28;
+    renderer.toneMappingExposure = 1.38;
 
-    scene.add(new THREE.AmbientLight(0xc4b5fd, 1.25));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.85);
-    keyLight.position.set(12, 20, 10);
+    scene.add(new THREE.AmbientLight(0xa5f3fc, 1.35));
+    const keyLight = new THREE.DirectionalLight(0xf0f9ff, 1.9);
+    keyLight.position.set(14, 24, 14);
     scene.add(keyLight);
 
-    const cyanLight = new THREE.PointLight(0x5efce8, 4.2, 32);
-    cyanLight.position.set(-7, 5, -5);
+    const cyanLight = new THREE.PointLight(0x00f5ff, 6.2, 48);
+    cyanLight.position.set(-8.5, 5.8, -5.5);
     scene.add(cyanLight);
 
-    const pinkLight = new THREE.PointLight(0xff77bd, 4.2, 32);
-    pinkLight.position.set(7, 4.5, 5);
-    scene.add(pinkLight);
+    const purpleLight = new THREE.PointLight(0xc084fc, 6.2, 48);
+    purpleLight.position.set(6.5, 5.8, 5.5);
+    scene.add(purpleLight);
+
+    const aiSpotLight = new THREE.PointLight(0xe879f9, 7.2, 22);
+    aiSpotLight.position.set(AI_AGENT_POS.x, 2.8, AI_AGENT_POS.z);
+    scene.add(aiSpotLight);
 
     function buildCyberCity() {
       const cityGroup = new THREE.Group();
-      const bldgMat = new THREE.MeshStandardMaterial({ color: 0x09061a, roughness: 0.6, metalness: 0.45 });
-      const neonCyan = new THREE.MeshBasicMaterial({ color: 0x5efce8 });
-      const neonPink = new THREE.MeshBasicMaterial({ color: 0xff4da6 });
-      const neonPurple = new THREE.MeshBasicMaterial({ color: 0xc084fc });
+      const bldgMat = new THREE.MeshStandardMaterial({ color: 0x060e24, roughness: 0.45, metalness: 0.65 });
+      const cyanStrip = new THREE.MeshBasicMaterial({ color: 0x00f5ff });
+      const purpleStrip = new THREE.MeshBasicMaterial({ color: 0xc084fc });
+      const pinkStrip = new THREE.MeshBasicMaterial({ color: 0xf472b6 });
 
       const towers = [
-        [-9.5, 4.2, -12.5, 2.5, 8.4, 2.5],
-        [-6.2, 5.6, -13.5, 2.8, 11.2, 2.8],
-        [-2.8, 3.8, -12.8, 2.3, 7.6, 2.3],
-        [0.5, 6.0, -14.0, 3.0, 12.0, 3.0],
-        [4.0, 4.4, -12.6, 2.5, 8.8, 2.5],
-        [7.5, 5.2, -13.2, 2.7, 10.4, 2.7],
-        [-12.5, 4.2, -6.0, 2.5, 8.4, 2.5],
-        [-13.0, 5.0, -1.5, 2.6, 10.0, 2.6],
-        [-12.5, 3.5, 3.2, 2.3, 7.0, 2.3],
+        [-14.5, 5.2, -18.0, 3.2, 10.4, 3.2],
+        [-9.5, 6.8, -18.6, 3.5, 13.6, 3.5],
+        [-4.5, 4.8, -18.2, 3.1, 9.6, 3.1],
+        [0.6, 7.2, -18.8, 3.7, 14.4, 3.7],
+        [5.8, 5.4, -18.0, 3.2, 10.8, 3.2],
+        [11.0, 6.4, -18.4, 3.4, 12.8, 3.4],
+        [-18.2, 5.0, -8.0, 3.1, 10.0, 3.1],
+        [-18.6, 6.0, -1.5, 3.3, 12.0, 3.3],
+        [-18.2, 4.6, 5.0, 3.0, 9.2, 3.0],
       ];
 
       towers.forEach(([x, y, z, w, h, d], idx) => {
         const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bldgMat);
         b.position.set(x, y, z);
         cityGroup.add(b);
-
-        for (let row = 0; row < 5; row++) {
-          const matChoice = (row + idx) % 3 === 0 ? neonPink : (row + idx) % 2 === 0 ? neonCyan : neonPurple;
-          const strip = new THREE.Mesh(new THREE.BoxGeometry(w * 0.78, 0.12, d * 0.78), matChoice);
-          strip.position.set(x, 1.4 + row * 1.65, z);
+        for (let row = 0; row < 6; row++) {
+          const matChoice = (row + idx) % 3 === 0 ? cyanStrip : (row + idx) % 3 === 1 ? purpleStrip : pinkStrip;
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, 0.12, d * 0.82), matChoice);
+          strip.position.set(x, 1.5 + row * 1.9, z);
           cityGroup.add(strip);
         }
       });
@@ -479,74 +663,247 @@
     }
     buildCyberCity();
 
+    function buildAmbientParticles() {
+      const count = 140;
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        positions[i * 3] = (Math.random() - 0.5) * 22;
+        positions[i * 3 + 1] = 0.6 + Math.random() * 5.2;
+        positions[i * 3 + 2] = (Math.random() - 0.5) * 22;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      const mat = new THREE.PointsMaterial({
+        color: 0x38bdf8,
+        size: 0.11,
+        transparent: true,
+        opacity: 0.65,
+      });
+      ambientParticles = new THREE.Points(geo, mat);
+      scene.add(ambientParticles);
+    }
+    buildAmbientParticles();
+
     const roomGroup = new THREE.Group();
     const floor = new THREE.Mesh(
-      new THREE.BoxGeometry(16, 0.5, 16),
-      new THREE.MeshStandardMaterial({ color: 0x070516, roughness: 0.28, metalness: 0.65 })
+      new THREE.BoxGeometry(24.0, 0.5, 24.0),
+      new THREE.MeshStandardMaterial({
+        color: 0x050d24,
+        emissive: 0x091638,
+        emissiveIntensity: 0.35,
+        roughness: 0.2,
+        metalness: 0.78,
+      })
     );
     floor.position.y = -0.25;
     roomGroup.add(floor);
 
-    const cyanFloorBorder = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(16.05, 0.52, 16.05)),
-      new THREE.LineBasicMaterial({ color: 0x5efce8 })
+    const floorBorder = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(24.05, 0.52, 24.05)),
+      new THREE.LineBasicMaterial({ color: 0x00f5ff })
     );
-    cyanFloorBorder.position.y = -0.25;
-    roomGroup.add(cyanFloorBorder);
+    floorBorder.position.y = -0.25;
+    roomGroup.add(floorBorder);
 
-    const grid = new THREE.GridHelper(14.4, 8, 0xff4da6, 0x241442);
+    const grid = new THREE.GridHelper(22.0, 11, 0x00f5ff, 0x172952);
     grid.position.y = 0.01;
     roomGroup.add(grid);
 
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x120b29, metalness: 0.8, roughness: 0.2 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x0b1a3d, metalness: 0.85, roughness: 0.2 });
     const glassMat = new THREE.MeshStandardMaterial({
-      color: 0x1b0d3d,
+      color: 0x0f254f,
       transparent: true,
-      opacity: 0.25,
+      opacity: 0.22,
       roughness: 0.1,
       metalness: 0.9,
     });
 
-    const backWallBase = new THREE.Mesh(new THREE.BoxGeometry(16, 0.45, 0.24), frameMat);
-    backWallBase.position.set(0, 0.22, -8);
+    const backWallBase = new THREE.Mesh(new THREE.BoxGeometry(24.0, 0.45, 0.24), frameMat);
+    backWallBase.position.set(0, 0.22, -12.0);
     roomGroup.add(backWallBase);
 
-    const backWallTop = new THREE.Mesh(new THREE.BoxGeometry(16, 0.22, 0.24), frameMat);
-    backWallTop.position.set(0, 4.3, -8);
+    const backWallTop = new THREE.Mesh(new THREE.BoxGeometry(24.0, 0.22, 0.24), frameMat);
+    backWallTop.position.set(0, 4.5, -12.0);
     roomGroup.add(backWallTop);
 
-    const backGlass = new THREE.Mesh(new THREE.PlaneGeometry(15.6, 3.7), glassMat);
-    backGlass.position.set(0, 2.3, -8);
+    const backGlass = new THREE.Mesh(new THREE.PlaneGeometry(23.6, 3.9), glassMat);
+    backGlass.position.set(0, 2.4, -12.0);
     roomGroup.add(backGlass);
 
-    for (let i = -3; i <= 3; i++) {
+    for (let i = -4; i <= 4; i++) {
       const mullion = new THREE.Mesh(
-        new THREE.BoxGeometry(0.1, 3.8, 0.22),
-        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0x5efce8 : 0xff4da6 })
+        new THREE.BoxGeometry(0.11, 4.0, 0.22),
+        new THREE.MeshBasicMaterial({ color: Math.abs(i) % 2 === 0 ? 0x00f5ff : 0xe879f9 })
       );
-      mullion.position.set(i * 2.25, 2.3, -8);
+      mullion.position.set(i * 2.6, 2.4, -12.0);
       roomGroup.add(mullion);
     }
 
-    const leftGlass = new THREE.Mesh(new THREE.PlaneGeometry(15.6, 3.7), glassMat);
+    const leftGlass = new THREE.Mesh(new THREE.PlaneGeometry(23.6, 3.9), glassMat);
     leftGlass.rotation.y = Math.PI / 2;
-    leftGlass.position.set(-8, 2.3, 0);
+    leftGlass.position.set(-12.0, 2.4, 0);
     roomGroup.add(leftGlass);
 
     const leftTopRail = new THREE.Mesh(
-      new THREE.BoxGeometry(0.22, 0.14, 16),
-      new THREE.MeshBasicMaterial({ color: 0xff4da6 })
+      new THREE.BoxGeometry(0.22, 0.14, 24.0),
+      new THREE.MeshBasicMaterial({ color: 0xe879f9 })
     );
-    leftTopRail.position.set(-8, 4.3, 0);
+    leftTopRail.position.set(-12.0, 4.5, 0);
     roomGroup.add(leftTopRail);
 
     scene.add(roomGroup);
 
-    const MANAGER_POS = { x: 0, z: -4.6 };
-    const slotCoords = [
-      { x: -4.2, z: -1.6 }, { x: 0, z: -1.6 }, { x: 4.2, z: -1.6 },
-      { x: -4.2, z: 2.2 },  { x: 0, z: 2.2 },  { x: 4.2, z: 2.2 },
-    ];
+    function createAiCpuTexture(isFront = false) {
+      const c = document.createElement("canvas");
+      c.width = 512;
+      c.height = 512;
+      const ctx = c.getContext("2d");
+
+      const grad = ctx.createLinearGradient(0, 0, 512, 512);
+      grad.addColorStop(0, "#04162c");
+      grad.addColorStop(0.5, "#072547");
+      grad.addColorStop(1, "#031224");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 512);
+
+      // قاب نئونی آبی روشن
+      ctx.strokeStyle = "#00f0ff";
+      ctx.lineWidth = 12;
+      ctx.strokeRect(20, 20, 472, 472);
+
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 4;
+      ctx.strokeRect(42, 42, 428, 428);
+
+      // مدارهای ریزپردازنده به رنگ آبی نئونی
+      ctx.strokeStyle = "rgba(0, 240, 255, 0.55)";
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 5; i++) {
+        const y = 96 + i * 78;
+        ctx.beginPath();
+        ctx.moveTo(42, y);
+        ctx.lineTo(126, y);
+        ctx.lineTo(156, y + (i % 2 === 0 ? 14 : -14));
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(470, y);
+        ctx.lineTo(386, y);
+        ctx.lineTo(356, y + (i % 2 === 0 ? 14 : -14));
+        ctx.stroke();
+      }
+
+      // نوشته درخشان AI با هاله آبی
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = isFront ? "900 185px 'Segoe UI', Tahoma, sans-serif" : "900 205px 'Segoe UI', Tahoma, sans-serif";
+      ctx.shadowColor = "#00f0ff";
+      ctx.shadowBlur = 40;
+      ctx.fillStyle = "#7dd3fc";
+      ctx.fillText("AI", 256, 264);
+
+      ctx.shadowColor = "#38bdf8";
+      ctx.shadowBlur = 20;
+      ctx.strokeStyle = "#e0f7ff";
+      ctx.lineWidth = 4;
+      ctx.strokeText("AI", 256, 264);
+      ctx.restore();
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    // ایجنت هوش مصنوعی به‌شکل CPU نئونی آبی با نوشته AI
+    function buildAiAgentBot() {
+      const group = new THREE.Group();
+      group.position.set(AI_AGENT_POS.x, 0, AI_AGENT_POS.z);
+
+      const darkBlueBase = new THREE.MeshStandardMaterial({
+        color: 0x061933,
+        metalness: 0.85,
+        roughness: 0.25,
+      });
+      const blueCpuMat = new THREE.MeshStandardMaterial({
+        color: 0x082f5b,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.55,
+        metalness: 0.88,
+        roughness: 0.2,
+      });
+      const neonBlue = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
+      const skyBlue = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+      // پایه زیرین آبی تیره + حلقه نئونی آبی
+      const baseDisc = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.32, 0.12, 36), darkBlueBase);
+      baseDisc.position.y = 0.06;
+      group.add(baseDisc);
+
+      const auraRing = new THREE.Mesh(
+        new THREE.RingGeometry(1.22, 1.4, 40),
+        new THREE.MeshBasicMaterial({ color: 0x00f0ff, side: THREE.DoubleSide })
+      );
+      auraRing.rotation.x = -Math.PI / 2;
+      auraRing.position.y = 0.025;
+      group.add(auraRing);
+
+      // بدنه اصلی CPU آبی نئونی
+      const cpuGroup = new THREE.Group();
+      cpuGroup.position.set(0, 0.92, 0);
+      group.add(cpuGroup);
+
+      const chipCore = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.92, 1.56), blueCpuMat);
+      cpuGroup.add(chipCore);
+
+      const chipOutline = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(1.6, 0.96, 1.6)),
+        neonBlue
+      );
+      cpuGroup.add(chipOutline);
+
+      // صفحه بالایی با نوشته AI
+      const topPlate = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.42, 1.42),
+        new THREE.MeshBasicMaterial({ map: createAiCpuTexture(false) })
+      );
+      topPlate.rotation.x = -Math.PI / 2;
+      topPlate.position.y = 0.465;
+      cpuGroup.add(topPlate);
+
+      // صفحه جلویی با نوشته AI برای دید مستقیم در نمای ایزومتریک
+      const frontPlate = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.4, 0.78),
+        new THREE.MeshBasicMaterial({ map: createAiCpuTexture(true) })
+      );
+      frontPlate.position.set(0, 0, 0.785);
+      cpuGroup.add(frontPlate);
+
+      // پین‌های آبی نئونی در زیر و اطراف CPU
+      aiCpuPins = [];
+      const pinGeo = new THREE.BoxGeometry(0.06, 0.18, 0.06);
+      for (let i = -2; i <= 2; i++) {
+        const off = i * 0.28;
+        const p1 = new THREE.Mesh(pinGeo, neonBlue);
+        p1.position.set(off, -0.54, 0.7);
+        cpuGroup.add(p1);
+        aiCpuPins.push(p1);
+
+        const p2 = new THREE.Mesh(pinGeo, skyBlue);
+        p2.position.set(off, -0.54, -0.7);
+        cpuGroup.add(p2);
+        aiCpuPins.push(p2);
+      }
+
+      group.traverse((child) => {
+        child.userData = { kind: "ai_core" };
+      });
+
+      scene.add(group);
+      aiAgentBot = cpuGroup;
+      aiAuraRing = auraRing;
+    }
+    buildAiAgentBot();
 
     function getManagerDesk() {
       return state.desks.find((d) => d.desk_type === "manager") || {
@@ -581,20 +938,22 @@
       slotMeshes.forEach((m) => scene.remove(m));
       slotMeshes = [];
 
+      const empDesks = state.desks.filter((d) => d.desk_type !== "manager");
       slotCoords.forEach((pt, idx) => {
-        const occupied = state.desks.some(
-          (d) => d.desk_type !== "manager" && Math.abs(d.pos_x - pt.x) < 1.3 && Math.abs(d.pos_y - pt.z) < 1.3
-        );
+        const occupied = empDesks.some((d, dIdx) => {
+          const c = getEmployeeDeskCoords(d, dIdx);
+          return Math.hypot(c.x - pt.x, c.z - pt.z) < 2.2;
+        });
         if (occupied) return;
 
         const pad = new THREE.Mesh(
-          new THREE.BoxGeometry(2.2, 0.08, 2.1),
+          new THREE.BoxGeometry(2.1, 0.08, 1.9),
           new THREE.MeshStandardMaterial({
-            color: 0x160b2e,
-            emissive: 0xff4da6,
-            emissiveIntensity: 0.25,
+            color: 0x0d224a,
+            emissive: 0x00f5ff,
+            emissiveIntensity: 0.28,
             transparent: true,
-            opacity: 0.78,
+            opacity: 0.82,
           })
         );
         pad.position.set(pt.x, 0.04, pt.z);
@@ -604,46 +963,94 @@
       });
     }
 
-    function createDesk3D(desk) {
+    function createFileStackGroup(parentDeskGroup, isManager) {
+      const stack = new THREE.Group();
+      stack.position.set(isManager ? 0.72 : 0.56, 0.79, -0.32);
+      parentDeskGroup.add(stack);
+      return stack;
+    }
+
+    function updateDeskFileStacks() {
+      const mgrStack = deskFileStacks.get("manager-desk");
+      if (mgrStack) {
+        renderFileCountOnStack(mgrStack, state.pending_approvals.length, 0xfacc15);
+      }
+
+      state.desks
+        .filter((d) => d.desk_type !== "manager")
+        .forEach((desk) => {
+          const stack = deskFileStacks.get(desk.id);
+          if (!stack) return;
+          const agent = state.agents.find((a) => Number(a.desk_id) === Number(desk.id));
+          const count = agent ? Number(agent.queued_work_count || 0) : 0;
+          renderFileCountOnStack(stack, count, 0x00f5ff);
+        });
+    }
+
+    function renderFileCountOnStack(stackGroup, count, neonHex) {
+      while (stackGroup.children.length > 0) {
+        stackGroup.remove(stackGroup.children[0]);
+      }
+      const visibleCount = Math.min(Math.max(Number(count || 0), 0), 6);
+      for (let i = 0; i < visibleCount; i++) {
+        const folder = new THREE.Mesh(
+          new THREE.BoxGeometry(0.38, 0.06, 0.28),
+          new THREE.MeshStandardMaterial({
+            color: i % 2 === 0 ? 0x0284c7 : 0x9333ea,
+            emissive: neonHex,
+            emissiveIntensity: 0.35,
+            roughness: 0.35,
+          })
+        );
+        folder.position.set((i % 2) * 0.03, i * 0.065 + 0.03, (i % 3 - 1) * 0.025);
+        folder.rotation.y = (i - 1) * 0.08;
+        stackGroup.add(folder);
+      }
+    }
+
+    function createDesk3D(desk, idx = 0) {
       const isMgr = desk.desk_type === "manager";
-      const accentHex = isMgr ? 0xfacc15 : 0x5efce8;
+      const accentHex = isMgr ? 0xfacc15 : 0x00f5ff;
       const group = new THREE.Group();
-      const dx = isMgr ? MANAGER_POS.x : (desk.pos_x || 0);
-      const dz = isMgr ? MANAGER_POS.z : (desk.pos_y || 0);
-      group.position.set(dx, 0, dz);
+      const coords = isMgr ? MANAGER_POS : getEmployeeDeskCoords(desk, idx);
+      group.position.set(coords.x, 0, coords.z);
+
+      if (!isMgr) {
+        deskCoordsMap.set(Number(desk.id), coords);
+      }
 
       const pod = new THREE.Mesh(
-        new THREE.BoxGeometry(isMgr ? 3.1 : 2.55, 0.12, 2.25),
+        new THREE.BoxGeometry(isMgr ? 3.2 : 2.4, 0.13, isMgr ? 2.2 : 1.9),
         new THREE.MeshStandardMaterial({
-          color: isMgr ? 0x261738 : 0x0e1a33,
-          roughness: 0.35,
-          metalness: 0.5,
+          color: isMgr ? 0x1e293b : 0x102347,
+          roughness: 0.3,
+          metalness: 0.65,
         })
       );
-      pod.position.y = 0.06;
+      pod.position.y = 0.065;
       group.add(pod);
 
       const trim = new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.BoxGeometry(isMgr ? 3.14 : 2.58, 0.14, 2.28)),
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(isMgr ? 3.24 : 2.44, 0.15, isMgr ? 2.24 : 1.94)),
         new THREE.LineBasicMaterial({ color: accentHex })
       );
-      trim.position.y = 0.07;
+      trim.position.y = 0.075;
       group.add(trim);
 
-      const legMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.22 });
+      const legMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.22 });
       [-0.82, 0.82].forEach((lx) => {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.72, 0.75), legMat);
-        leg.position.set(lx * (isMgr ? 1.25 : 1), 0.38, -0.35);
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.72, 0.72), legMat);
+        leg.position.set(lx * (isMgr ? 1.25 : 0.92), 0.38, -0.35);
         group.add(leg);
       });
 
-      const topWidth = isMgr ? 2.4 : 1.92;
+      const topWidth = isMgr ? 2.5 : 1.85;
       const deskTop = new THREE.Mesh(
-        new THREE.BoxGeometry(topWidth, 0.09, 0.86),
+        new THREE.BoxGeometry(topWidth, 0.09, 0.82),
         new THREE.MeshStandardMaterial({
-          color: isMgr ? 0x7c4a27 : 0x27364f,
-          roughness: 0.4,
-          metalness: 0.35,
+          color: isMgr ? 0x1e3a5f : 0x1d3557,
+          roughness: 0.35,
+          metalness: 0.45,
         })
       );
       deskTop.position.set(0, 0.74, -0.35);
@@ -653,41 +1060,48 @@
         new THREE.BoxGeometry(topWidth, 0.04, 0.05),
         new THREE.MeshBasicMaterial({ color: accentHex })
       );
-      strip.position.set(0, 0.74, 0.09);
+      strip.position.set(0, 0.74, 0.07);
       group.add(strip);
 
-      const bezelMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.28 });
+      const bezelMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75, roughness: 0.25 });
       const screenMat = new THREE.MeshStandardMaterial({
-        color: 0x0891b2,
-        emissive: isMgr ? 0xfacc15 : 0x5efce8,
-        emissiveIntensity: 0.8,
+        color: 0x0284c7,
+        emissive: isMgr ? 0xfacc15 : 0x00f5ff,
+        emissiveIntensity: 0.75,
       });
 
       const stand = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.1), legMat);
-      stand.position.set(0, 0.9, -0.58);
+      stand.position.set(0, 0.9, -0.56);
       group.add(stand);
 
-      const mainBezel = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.58, 0.06), bezelMat);
-      mainBezel.position.set(0, 1.22, -0.56);
+      const mainBezel = new THREE.Mesh(new THREE.BoxGeometry(isMgr ? 1.2 : 0.98, 0.58, 0.06), bezelMat);
+      mainBezel.position.set(0, 1.22, -0.54);
       group.add(mainBezel);
 
-      const mainScreen = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.48, 0.02), screenMat);
-      mainScreen.position.set(0, 1.22, -0.525);
+      const mainScreen = new THREE.Mesh(new THREE.BoxGeometry(isMgr ? 1.1 : 0.88, 0.48, 0.02), screenMat);
+      mainScreen.position.set(0, 1.22, -0.505);
       group.add(mainScreen);
 
       const seat = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14),
-        new THREE.MeshStandardMaterial({ color: isMgr ? 0xb45309 : 0x334155, roughness: 0.45 })
+        new THREE.CylinderGeometry(0.3, 0.3, 0.09, 14),
+        new THREE.MeshStandardMaterial({ color: isMgr ? 0xb45309 : 0x2563eb, roughness: 0.45 })
       );
-      seat.position.set(0, 0.46, 0.45);
+      seat.position.set(0, 0.46, 0.38);
       group.add(seat);
 
       const backrest = new THREE.Mesh(
-        new THREE.BoxGeometry(0.56, 0.55, 0.09),
-        new THREE.MeshStandardMaterial({ color: isMgr ? 0xd97706 : 0x475569, roughness: 0.35 })
+        new THREE.BoxGeometry(0.54, 0.52, 0.09),
+        new THREE.MeshStandardMaterial({ color: isMgr ? 0xd97706 : 0x3b82f6, roughness: 0.35 })
       );
-      backrest.position.set(0, 0.75, 0.7);
+      backrest.position.set(0, 0.74, 0.62);
       group.add(backrest);
+
+      const fileStack = createFileStackGroup(group, isMgr);
+      if (isMgr) {
+        deskFileStacks.set("manager-desk", fileStack);
+      } else {
+        deskFileStacks.set(desk.id, fileStack);
+      }
 
       group.traverse((child) => {
         child.userData = { kind: "desk", desk };
@@ -699,45 +1113,48 @@
 
     function createHumanCharacter({
       isManager = false,
-      outfitHex = 0x38bdf8,
-      neonTrimHex = 0x5efce8,
-      hairHex = 0xfef08a,
+      outfitHex = 0x2563eb,
+      neonTrimHex = 0x00f5ff,
+      hairHex = 0xe2e8f0,
     }) {
       const group = new THREE.Group();
 
       const skinMat = new THREE.MeshStandardMaterial({
         color: 0xffdbac,
-        emissive: 0x331d0c,
-        emissiveIntensity: 0.2,
+        emissive: 0x1e293b,
+        emissiveIntensity: 0.22,
         roughness: 0.45,
       });
       const hairMat = new THREE.MeshStandardMaterial({
         color: hairHex,
-        emissive: hairHex,
+        emissive: neonTrimHex,
         emissiveIntensity: 0.25,
-        roughness: 0.45,
+        roughness: 0.4,
       });
       const outfitMat = new THREE.MeshStandardMaterial({
         color: outfitHex,
-        emissive: outfitHex,
+        emissive: neonTrimHex,
         emissiveIntensity: 0.35,
         roughness: 0.3,
-        metalness: 0.25,
+        metalness: 0.3,
       });
       const pantsMat = new THREE.MeshStandardMaterial({
-        color: 0x64748b,
-        emissive: 0x1e293b,
+        color: 0x1e293b,
+        emissive: 0x0f172a,
         emissiveIntensity: 0.25,
         roughness: 0.5,
       });
       const neonMat = new THREE.MeshBasicMaterial({ color: neonTrimHex });
-      const eyeMat = new THREE.MeshBasicMaterial({ color: 0x090d16 });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
 
       const haloMat = new THREE.MeshBasicMaterial({
         color: isManager ? 0xfacc15 : neonTrimHex,
         side: THREE.DoubleSide,
       });
-      const haloRing = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.58, 22), haloMat);
+      const haloRing = new THREE.Mesh(
+        new THREE.RingGeometry(isManager ? 0.52 : 0.44, isManager ? 0.66 : 0.56, 24),
+        haloMat
+      );
       haloRing.rotation.x = -Math.PI / 2;
       haloRing.position.y = 0.03;
       group.add(haloRing);
@@ -757,12 +1174,12 @@
       group.add(chestNeon);
 
       if (isManager) {
-        const tie = new THREE.Mesh(
-          new THREE.BoxGeometry(0.09, 0.34, 0.05),
+        const shoulderBadge = new THREE.Mesh(
+          new THREE.BoxGeometry(0.62, 0.06, 0.22),
           new THREE.MeshBasicMaterial({ color: 0xfacc15 })
         );
-        tie.position.set(0, 0.74, 0.26);
-        group.add(tie);
+        shoulderBadge.position.set(0, 1.03, 0);
+        group.add(shoulderBadge);
       }
 
       const arms = [];
@@ -802,19 +1219,21 @@
         group.add(eye);
       });
 
-      return { group, haloMat, arms };
+      return { group, haloMat, haloRing, arms };
     }
 
     function createAgentHuman3D(agent, idx) {
-      const brightPalette = [
-        { outfit: 0x38bdf8, neon: 0x5efce8, hair: 0xfef08a },
-        { outfit: 0x2dd4bf, neon: 0x67e8f9, hair: 0xfde68a },
-        { outfit: 0xc084fc, neon: 0xff77bd, hair: 0xe2e8f0 },
-        { outfit: 0xfbbf24, neon: 0x5efce8, hair: 0xf8fafc },
-        { outfit: 0xff6bb5, neon: 0x7dd3fc, hair: 0xfef08a },
-        { outfit: 0x818cf8, neon: 0x5efce8, hair: 0xf1f5f9 },
+      const hybridPalette = [
+        { outfit: 0x0284c7, neon: 0x00f5ff, hair: 0xe0f7ff },
+        { outfit: 0x7e22ce, neon: 0xc084fc, hair: 0xf3e8ff },
+        { outfit: 0x0f766e, neon: 0x2dd4bf, hair: 0xccfbf1 },
+        { outfit: 0x1d4ed8, neon: 0x38bdf8, hair: 0xe0f2fe },
+        { outfit: 0x9333ea, neon: 0xf472b6, hair: 0xfce7f3 },
+        { outfit: 0x0369a1, neon: 0x00f5ff, hair: 0xf0f9ff },
+        { outfit: 0x0e7490, neon: 0x22d3ee, hair: 0xecfeff },
+        { outfit: 0x6b21a8, neon: 0xd8b4fe, hair: 0xfaf5ff },
       ];
-      const theme = brightPalette[idx % brightPalette.length];
+      const theme = hybridPalette[idx % hybridPalette.length];
       const charObj = createHumanCharacter({
         isManager: false,
         outfitHex: theme.outfit,
@@ -829,71 +1248,110 @@
       scene.add(charObj.group);
       return {
         ...charObj,
-        targetPos: new THREE.Vector3(0, 0, 0),
         basePos: new THREE.Vector3(0, 0, 0),
       };
     }
 
-    function setupApprovalArc(fromPos, toPos) {
-      if (activeArcLine) scene.remove(activeArcLine);
-      if (packetMesh) scene.remove(packetMesh);
-
-      const mid = new THREE.Vector3().addVectors(fromPos, toPos).multiplyScalar(0.5);
-      mid.y += 3.5;
-      activeCurve = new THREE.QuadraticBezierCurve3(fromPos, mid, toPos);
-      const geo = new THREE.BufferGeometry().setFromPoints(activeCurve.getPoints(36));
-      activeArcLine = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xff4da6 }));
-      scene.add(activeArcLine);
-
-      packetMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(0.17, 12, 12),
-        new THREE.MeshBasicMaterial({ color: 0x5efce8 })
-      );
-      packetProgress = 0;
-      scene.add(packetMesh);
+    function clearRoutingVisuals() {
+      if (!routingSequence) return;
+      if (routingSequence.line1) scene.remove(routingSequence.line1);
+      if (routingSequence.line2) scene.remove(routingSequence.line2);
+      if (routingSequence.packet) scene.remove(routingSequence.packet);
+      routingSequence = null;
     }
 
-    function clearHandoffVisuals() {
-      if (handoffLine) { scene.remove(handoffLine); handoffLine = null; }
-      if (handoffPacket) { scene.remove(handoffPacket); handoffPacket = null; }
-      handoffCurve = null;
-      handoffFromId = null;
-      handoffToId = null;
+    function buildCurveBetween(pStart, pEnd, lift = 2.4) {
+      const mid = new THREE.Vector3().addVectors(pStart, pEnd).multiplyScalar(0.5);
+      mid.y += lift;
+      return new THREE.QuadraticBezierCurve3(pStart, mid, pEnd);
     }
 
-    function triggerHandoffAnimation(fromId, toId) {
-      const srcEntry = agentMeshes.get(Number(fromId));
-      const dstEntry = agentMeshes.get(Number(toId));
-      if (!srcEntry || !dstEntry) return;
+    function triggerAgentCoreRouting(fromPos, toPos, toManager = false) {
+      clearRoutingVisuals();
 
-      clearHandoffVisuals();
+      const start = fromPos.clone().setY(1.1);
+      const corePt = new THREE.Vector3(AI_AGENT_POS.x, 1.25, AI_AGENT_POS.z);
+      const end = toPos.clone().setY(1.15);
 
-      const start = srcEntry.basePos.clone().setY(1.2);
-      const end = dstEntry.basePos.clone().setY(1.2);
-      const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
-      mid.y += 3.0;
+      const curve1 = buildCurveBetween(start, corePt, 2.2);
+      const curve2 = buildCurveBetween(corePt, end, 2.2);
 
-      handoffCurve = new THREE.QuadraticBezierCurve3(start, mid, end);
-      const geo = new THREE.BufferGeometry().setFromPoints(handoffCurve.getPoints(36));
-      handoffLine = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x5efce8 }));
-      scene.add(handoffLine);
-
-      handoffPacket = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.22, 0),
-        new THREE.MeshBasicMaterial({ color: 0xff4da6 })
+      const line1 = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(curve1.getPoints(36)),
+        new THREE.LineBasicMaterial({ color: 0x00f5ff })
       );
-      handoffPacket.position.copy(start);
-      scene.add(handoffPacket);
+      const line2 = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(curve2.getPoints(36)),
+        new THREE.LineBasicMaterial({ color: toManager ? 0xfacc15 : 0xe879f9 })
+      );
 
-      handoffT = 0;
-      handoffFromId = Number(fromId);
-      handoffToId = Number(toId);
-      srcEntry.targetPos.copy(dstEntry.basePos.clone().add(new THREE.Vector3(0.65, 0, 0.35)));
+      const packet = new THREE.Group();
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 16, 16),
+        new THREE.MeshBasicMaterial({ color: 0x00f5ff })
+      );
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(0.28, 0.025, 8, 24),
+        new THREE.MeshBasicMaterial({ color: 0xe879f9 })
+      );
+      halo.rotation.x = Math.PI / 2;
+      packet.add(orb);
+      packet.add(halo);
+      packet.position.copy(start);
+
+      scene.add(line1);
+      scene.add(line2);
+      scene.add(packet);
+
+      routingSequence = {
+        curve1,
+        curve2,
+        line1,
+        line2,
+        packet,
+        phase: 1,
+        t: 0,
+      };
+    }
+
+    function routeAgentToAgent(fromId, toId) {
+      const src = agentMeshes.get(Number(fromId));
+      const dst = agentMeshes.get(Number(toId));
+      if (!src || !dst || Number(fromId) === Number(toId)) return;
+      triggerAgentCoreRouting(src.basePos, dst.basePos, false);
+    }
+
+    function routeAgentToManager(fromId) {
+      const src = agentMeshes.get(Number(fromId));
+      if (!src) return;
+      const mgrPos = new THREE.Vector3(MANAGER_POS.x, 0, MANAGER_POS.z + 1.2);
+      triggerAgentCoreRouting(src.basePos, mgrPos, true);
+    }
+
+    function routeManagerToAgent(toId) {
+      const dst = agentMeshes.get(Number(toId));
+      if (!dst) return;
+      const mgrPos = new THREE.Vector3(MANAGER_POS.x, 0, MANAGER_POS.z + 1.2);
+      triggerAgentCoreRouting(mgrPos, dst.basePos, false);
+    }
+
+    function formatAgentLabelSub(agent) {
+      const q = Number(agent.queued_work_count || 0);
+      if (agent.status === "working") {
+        return `در حال انجام کار${q ? ` • صف: ${q}` : ""}`;
+      }
+      if (agent.status === "waiting_approval") {
+        return agent.status_label;
+      }
+      if (Number(agent.watch_interval_seconds) > 0) {
+        return `پایش هر ${agent.watch_interval_seconds}s${q ? ` • صف: ${q}` : ""}`;
+      }
+      return `${agent.status_label}${q ? ` • صف: ${q}` : ""}`;
     }
 
     function rebuildLabelDOM() {
       labelsLayer.innerHTML = "";
-      labelNodes = { slots: [], manager: null, approval: null, agents: new Map() };
+      labelNodes = { slots: [], manager: null, core: null, approval: null, agents: new Map() };
 
       slotMeshes.forEach((slot) => {
         const plus = document.createElement("div");
@@ -903,13 +1361,18 @@
         labelNodes.slots.push({ el: plus, slot });
       });
 
+      const cTag = document.createElement("div");
+      cTag.className = "world-tag core-tag";
+      cTag.innerHTML = `<div class="title">ایجنت هوش مصنوعی</div><div class="sub">هسته واسط کارمندان و مدیریت</div>`;
+      labelsLayer.appendChild(cTag);
+      labelNodes.core = cTag;
+
       const mTag = document.createElement("div");
       mTag.className = "world-tag manager-tag";
-      mTag.innerHTML = `<div class="title">میز مدیریت</div><div class="sub">تصمیم‌گیری و تایید</div>`;
+      mTag.innerHTML = `<div class="title">میز مدیریت • مدیر ارشد</div><div class="sub">بررسی و تایید نهایی</div>`;
       mTag.onclick = (e) => {
         e.stopPropagation();
-        const rect = mTag.getBoundingClientRect();
-        openManagerCard(rect.left, rect.top);
+        openManagerCard();
       };
       labelsLayer.appendChild(mTag);
       labelNodes.manager = mTag;
@@ -919,8 +1382,7 @@
       badge.style.display = "none";
       badge.onclick = (e) => {
         e.stopPropagation();
-        const rect = badge.getBoundingClientRect();
-        openManagerCard(rect.left, rect.top);
+        openManagerCard();
       };
       labelsLayer.appendChild(badge);
       labelNodes.approval = badge;
@@ -930,13 +1392,12 @@
         tag.className = "world-tag";
         tag.innerHTML = `
           <div class="title">${agent.name} • ${agent.role_title}</div>
-          <div class="sub" data-sub>${agent.status_label}</div>
+          <div class="sub" data-sub>${formatAgentLabelSub(agent)}</div>
         `;
         tag.onclick = (e) => {
           e.stopPropagation();
           const latestAgent = state.agents.find((a) => a.id === agent.id) || agent;
-          const rect = tag.getBoundingClientRect();
-          openAgentCard(latestAgent, rect.left, rect.top);
+          openAgentCard(latestAgent, "work");
         };
         labelsLayer.appendChild(tag);
         labelNodes.agents.set(agent.id, tag);
@@ -944,12 +1405,10 @@
     }
 
     function syncRuntimeStatuses() {
-      let hasApprovalArc = false;
       state.agents.forEach((agent) => {
         const entry = agentMeshes.get(agent.id);
         if (!entry) return;
 
-        // به‌روزرسانی داده کارمند روی مش
         entry.group.traverse((child) => {
           if (child.userData?.kind === "agent") {
             child.userData.agent = agent;
@@ -959,29 +1418,12 @@
         const tag = labelNodes.agents.get(agent.id);
         if (tag) {
           const subEl = tag.querySelector("[data-sub]");
-          if (subEl && subEl.textContent !== agent.status_label) {
-            subEl.textContent = agent.status_label;
+          const nextSub = formatAgentLabelSub(agent);
+          if (subEl && subEl.textContent !== nextSub) {
+            subEl.textContent = nextSub;
           }
-        }
-
-        if (agent.status === "waiting_approval") {
-          const mgrPos = new THREE.Vector3(MANAGER_POS.x, 0, MANAGER_POS.z + 1.15);
-          entry.targetPos.copy(mgrPos);
-          if (!activeCurve) {
-            setupApprovalArc(entry.basePos.clone().setY(1.25), mgrPos.clone().setY(1.25));
-          }
-          hasApprovalArc = true;
-        } else if (handoffFromId !== agent.id) {
-          entry.targetPos.copy(entry.basePos);
         }
       });
-
-      if (!hasApprovalArc && activeArcLine) {
-        scene.remove(activeArcLine);
-        activeArcLine = null;
-        if (packetMesh) { scene.remove(packetMesh); packetMesh = null; }
-        activeCurve = null;
-      }
 
       if (labelNodes.approval) {
         if (state.pending_approvals.length > 0) {
@@ -991,56 +1433,55 @@
           labelNodes.approval.style.display = "none";
         }
       }
+
+      updateDeskFileStacks();
     }
 
     function rebuildSceneObjects() {
       deskMeshes.forEach((m) => scene.remove(m));
       deskMeshes.clear();
+      deskCoordsMap.clear();
+      deskFileStacks.clear();
       agentMeshes.forEach((obj) => scene.remove(obj.group));
       agentMeshes.clear();
       if (directorHuman) {
         scene.remove(directorHuman.group);
         directorHuman = null;
       }
-      clearHandoffVisuals();
-      if (activeArcLine) { scene.remove(activeArcLine); activeArcLine = null; }
-      if (packetMesh) { scene.remove(packetMesh); packetMesh = null; }
-      activeCurve = null;
+      clearRoutingVisuals();
 
       const mgrDesk = getManagerDesk();
-      const mgrMesh = createDesk3D(mgrDesk);
+      const mgrMesh = createDesk3D(mgrDesk, 0);
       deskMeshes.set("manager-desk", mgrMesh);
 
       directorHuman = createHumanCharacter({
         isManager: true,
-        outfitHex: 0xfacc15,
-        neonTrimHex: 0xff4da6,
-        hairHex: 0xfef9c3,
+        outfitHex: 0xb45309,
+        neonTrimHex: 0xfacc15,
+        hairHex: 0xfef08a,
       });
-      directorHuman.group.position.set(MANAGER_POS.x, 0, MANAGER_POS.z + 0.45);
+      directorHuman.group.position.set(MANAGER_POS.x, 0, MANAGER_POS.z + 1.25);
       directorHuman.group.traverse((child) => {
         child.userData = { kind: "manager", desk: mgrDesk };
       });
       scene.add(directorHuman.group);
 
-      state.desks
-        .filter((d) => d.desk_type !== "manager")
-        .forEach((desk) => {
-          const mesh = createDesk3D(desk);
-          deskMeshes.set(desk.id, mesh);
-        });
+      const empDesks = state.desks.filter((d) => d.desk_type !== "manager");
+      empDesks.forEach((desk, idx) => {
+        const mesh = createDesk3D(desk, idx);
+        deskMeshes.set(desk.id, mesh);
+      });
 
       buildSlots();
 
       state.agents.forEach((agent, idx) => {
-        const linked = state.desks.find((d) => d.id === agent.desk_id && d.desk_type !== "manager");
-        const home = linked
-          ? new THREE.Vector3(linked.pos_x, 0, linked.pos_y + 0.45)
-          : new THREE.Vector3(-4.5 + idx * 1.8, 0, 4.4);
+        const linkedDeskCoords = deskCoordsMap.get(Number(agent.desk_id));
+        const fallbackSlot = slotCoords[idx % slotCoords.length];
+        const targetCoords = linkedDeskCoords || fallbackSlot;
 
+        const home = new THREE.Vector3(targetCoords.x, 0, targetCoords.z + 1.25);
         const entry = createAgentHuman3D(agent, idx);
         entry.basePos.copy(home);
-        entry.targetPos.copy(home);
         entry.group.position.copy(home);
         agentMeshes.set(agent.id, entry);
       });
@@ -1076,8 +1517,16 @@
         }
       }
 
+      if (labelNodes.core) {
+        const scr = projectToScreen(AI_AGENT_POS.x, 2.05, AI_AGENT_POS.z);
+        labelNodes.core.style.display = scr.visible ? "block" : "none";
+        if (scr.visible) {
+          labelNodes.core.style.transform = `translate3d(${scr.x}px, ${scr.y}px, 0) translate(-50%, -100%)`;
+        }
+      }
+
       if (labelNodes.manager) {
-        const scr = projectToScreen(MANAGER_POS.x, 2.05, MANAGER_POS.z + 0.45);
+        const scr = projectToScreen(MANAGER_POS.x, 2.25, MANAGER_POS.z + 1.25);
         labelNodes.manager.style.display = scr.visible ? "block" : "none";
         if (scr.visible) {
           labelNodes.manager.style.transform = `translate3d(${scr.x}px, ${scr.y}px, 0) translate(-50%, -100%)`;
@@ -1085,22 +1534,50 @@
       }
 
       if (labelNodes.approval && state.pending_approvals.length > 0) {
-        const scr = projectToScreen(MANAGER_POS.x, 2.55, MANAGER_POS.z + 0.45);
+        const scr = projectToScreen(MANAGER_POS.x, 2.75, MANAGER_POS.z + 1.25);
         labelNodes.approval.style.display = scr.visible ? "block" : "none";
         if (scr.visible) {
           labelNodes.approval.style.transform = `translate3d(${scr.x}px, ${scr.y}px, 0) translate(-50%, -100%)`;
         }
       }
 
+      const placedRects = [];
+      let idx = 0;
       agentMeshes.forEach((entry, agentId) => {
         const tag = labelNodes.agents.get(agentId);
         if (!tag) return;
-        const p = entry.group.position;
+        const p = entry.basePos;
         const scr = projectToScreen(p.x, p.y + 1.95, p.z);
         tag.style.display = scr.visible ? "block" : "none";
-        if (scr.visible) {
-          tag.style.transform = `translate3d(${scr.x}px, ${scr.y}px, 0) translate(-50%, -100%)`;
+        if (!scr.visible) return;
+
+        const w = tag.offsetWidth || 160;
+        const h = tag.offsetHeight || 38;
+        let lx = scr.x;
+        let ly = scr.y - (idx % 2 === 0 ? 0 : 12);
+
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const left = lx - w / 2 - 4;
+          const right = lx + w / 2 + 4;
+          const top = ly - h - 4;
+          const bottom = ly + 4;
+
+          const overlaps = placedRects.some(
+            (r) => !(right < r.left || left > r.right || bottom < r.top || top > r.bottom)
+          );
+          if (!overlaps) break;
+          ly -= h + 8;
         }
+
+        placedRects.push({
+          left: lx - w / 2 - 4,
+          right: lx + w / 2 + 4,
+          top: ly - h - 4,
+          bottom: ly + 4,
+        });
+
+        tag.style.transform = `translate3d(${lx}px, ${ly}px, 0) translate(-50%, -100%)`;
+        idx++;
       });
     }
 
@@ -1122,49 +1599,46 @@
 
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(clickableMeshes, true);
-      if (!hits.length) {
-        closeCard();
-        return;
-      }
+      if (!hits.length) return;
 
       const info = hits[0].object.userData;
       if (!info || !info.kind) return;
 
       if (info.kind === "slot") {
-        openSlotCard(info.x, info.z, e.clientX, e.clientY);
+        openSlotCard(info.x, info.z);
       } else if (info.kind === "agent") {
-        openAgentCard(info.agent, e.clientX, e.clientY);
+        openAgentCard(info.agent, "work");
       } else if (info.kind === "manager") {
-        openManagerCard(e.clientX, e.clientY);
+        openManagerCard();
       } else if (info.kind === "desk") {
         if (info.desk.desk_type === "manager") {
-          openManagerCard(e.clientX, e.clientY);
+          openManagerCard();
         } else {
-          openDeskCard(info.desk, e.clientX, e.clientY);
+          openDeskCard(info.desk);
         }
       }
     });
 
     let isOrbiting = false;
     let lastMouse = { x: 0, y: 0 };
-    let camAngle = Math.PI / 4;
-    let camDist = 23.5;
-    let camHeight = 14;
+    let camAngle = Math.PI * 0.25;
+    let camDist = 36.5;
+    let camHeight = 22.0;
 
     function updateCameraPos() {
       camera.position.set(
-        Math.cos(camAngle) * camDist,
+        defaultTarget.x + Math.cos(camAngle) * camDist,
         camHeight,
-        Math.sin(camAngle) * camDist
+        defaultTarget.z + Math.sin(camAngle) * camDist
       );
       camera.lookAt(defaultTarget);
     }
     updateCameraPos();
 
     window.resetCamera = function () {
-      camAngle = Math.PI / 4;
-      camDist = 23.5;
-      camHeight = 14;
+      camAngle = Math.PI * 0.25;
+      camDist = 36.5;
+      camHeight = 22.0;
       updateCameraPos();
     };
 
@@ -1177,28 +1651,33 @@
     window.addEventListener("mousemove", (e) => {
       if (!isOrbiting) return;
       camAngle -= (e.clientX - lastMouse.x) * 0.008;
-      camHeight = Math.min(Math.max(camHeight + (e.clientY - lastMouse.y) * 0.06, 6), 22);
+      camHeight = Math.min(Math.max(camHeight + (e.clientY - lastMouse.y) * 0.06, 8), 32);
       lastMouse = { x: e.clientX, y: e.clientY };
       updateCameraPos();
     });
     window.addEventListener("mouseup", () => { isOrbiting = false; });
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     canvas.addEventListener("wheel", (e) => {
-      camDist = Math.min(Math.max(camDist + e.deltaY * 0.012, 11), 35);
+      camDist = Math.min(Math.max(camDist + e.deltaY * 0.012, 15), 50);
       updateCameraPos();
     });
 
-    function positionCard(x, y) {
-      const pad = 16;
-      const left = Math.min(Math.max(x + 14, pad), window.innerWidth - 375);
-      const top = Math.min(Math.max(y - 20, 64), window.innerHeight - 400);
-      contextCard.style.left = `${left}px`;
-      contextCard.style.top = `${top}px`;
-      contextCard.style.display = "block";
+    function openModal() {
+      modalBackdrop.classList.add("open");
+      document.getElementById("context-card").scrollTop = 0;
     }
 
     window.closeCard = function () {
-      contextCard.style.display = "none";
+      modalBackdrop.classList.remove("open");
+    };
+
+    window.switchModalTab = function (tabName) {
+      document.querySelectorAll(".modal-tab-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tab === tabName);
+      });
+      document.querySelectorAll(".tab-pane").forEach((p) => {
+        p.classList.toggle("active", p.dataset.pane === tabName);
+      });
     };
 
     function generateAgentIdentity(skillCode) {
@@ -1231,16 +1710,195 @@
       return { name: chosen, role_title: "کارمند تک‌وظیفه" };
     }
 
-    function openSlotCard(x, z, px, py) {
-      cardTitle.textContent = `ایجاد میز کارمند جدید (${x}, ${z})`;
+    function escapeHtml(text) {
+      return String(text ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    window.executeAgentQueuedTasks = async function (agentId, showToastMsg = true) {
+      const agent = state.agents.find((a) => Number(a.id) === Number(agentId));
+      if (!agent) return false;
+      const skillCode = (agent.skills && agent.skills[0]) || agent.watch_skill_code || "";
+      if (!skillCode) return false;
+
+      const openItems = (state.work_items || []).filter(
+        (w) =>
+          Number(w.current_agent_id) === Number(agentId) &&
+          !["completed", "failed", "cancelled", "done"].includes(String(w.state || "").toLowerCase())
+      );
+
+      watchAnimUntil.set(Number(agentId), performance.now() + 3000);
+
+      const endpoints = [
+        `/api/office/agents/${agentId}/process-queue/`,
+        `/api/office/agents/${agentId}/run-queued/`,
+      ];
+
+      let handled = false;
+      for (const ep of endpoints) {
+        try {
+          const r = await fetch(ep, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ agent_id: Number(agentId) }),
+          });
+          if (r.ok) {
+            const d = await r.json();
+            if (d && d.ok !== false) {
+              handled = true;
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (!handled && openItems.length > 0) {
+        const targetItem = openItems[0];
+        const runEndpoints = [
+          `/api/office/work-items/${targetItem.id}/run/`,
+          `/api/office/work-items/${targetItem.id}/execute/`,
+          `/api/office/work-items/${targetItem.id}/start/`,
+        ];
+        for (const rep of runEndpoints) {
+          try {
+            const r = await fetch(rep, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ agent_id: Number(agentId), skill_code: skillCode }),
+            });
+            if (r.ok) {
+              const d = await r.json();
+              if (d && d.ok !== false) {
+                handled = true;
+                break;
+              }
+            }
+          } catch (_) {}
+        }
+      }
+
+      await syncState(false);
+      if (showToastMsg) {
+        toast(handled ? "پرونده کارمند اجرا شد." : "درخواست اجرای صف ارسال شد.");
+      }
+      if (modalBackdrop.classList.contains("open")) {
+        const updatedAgent = state.agents.find((a) => Number(a.id) === Number(agentId));
+        if (updatedAgent) openAgentCard(updatedAgent, "tasks");
+      }
+      return handled;
+    };
+
+    function renderWorkItemsManagerList(agentId) {
+      const agent = state.agents.find((a) => Number(a.id) === Number(agentId));
+      const queueCount = Number(agent?.queued_work_count || 0);
+      const items = (state.work_items || []).filter(
+        (w) => !agentId || Number(w.current_agent_id) === Number(agentId) || (w.output_log || []).some((e) => Number(e?.meta?.agent_id) === Number(agentId))
+      );
+
+      const runQueueBtn = agentId
+        ? `<button class="act-btn btn-cyber-mix" style="margin-bottom:8px;" onclick="executeAgentQueuedTasks(${agentId}, true)">اجرای پرونده‌های صف (${queueCount})</button>`
+        : "";
+
+      if (!items.length) {
+        return `${runQueueBtn}<div style="color:#94a3b8; font-size:11px; margin-bottom:8px;">تسکی برای نمایش وجود ندارد.</div>`;
+      }
+      return `
+        ${runQueueBtn}
+        <div class="task-list-box">
+          ${items.map((w) => `
+            <div class="task-row">
+              <div style="min-width:0;">
+                <div class="task-row-title">#${w.id} • ${escapeHtml(w.title)}</div>
+                <div class="task-row-sub">${escapeHtml(w.state_label || w.state || "")}</div>
+              </div>
+              <button class="del-task-btn" onclick="deleteTask(${w.id}, ${agentId || "null"})">حذف تسک</button>
+            </div>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    window.deleteTask = async function (workItemId, currentAgentId = null) {
+      const res = await fetch(`/api/office/work-items/${workItemId}/delete/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      const data = await res.json();
+      if (data.ok) {
+        toast("تسک حذف شد.");
+        await syncState(false);
+        if (currentAgentId) {
+          const updatedAgent = state.agents.find((a) => Number(a.id) === Number(currentAgentId));
+          if (updatedAgent && modalBackdrop.classList.contains("open")) {
+            openAgentCard(updatedAgent, "tasks");
+          }
+        }
+      } else {
+        toast(data.error || "خطا در حذف تسک.");
+      }
+    };
+
+    function renderAgentOutputAndLogs(agentId) {
+      const relatedItems = (state.work_items || []).filter((w) => {
+        if (Number(w.current_agent_id) === Number(agentId)) return true;
+        return (w.output_log || []).some((entry) => Number(entry?.meta?.agent_id) === Number(agentId));
+      });
+
+      if (!relatedItems.length) {
+        return `
+          <div class="output-panel">
+            <div class="output-panel-title"><span>خروجی و لاگ</span></div>
+            <div style="color:#94a3b8;">هنوز کاری برای این کارمند ثبت یا اجرا نشده است.</div>
+          </div>
+        `;
+      }
+
+      const latestItem = relatedItems[0];
+      const logs = Array.isArray(latestItem.output_log) ? latestItem.output_log : [];
+      let outputDetail = "";
+      const lastLog = logs.length ? logs[logs.length - 1] : null;
+      if (lastLog?.meta?.data && typeof lastLog.meta.data === "object") {
+        outputDetail = JSON.stringify(lastLog.meta.data, null, 2);
+      } else if (latestItem.payload && Object.keys(latestItem.payload).length > 0) {
+        outputDetail = JSON.stringify(latestItem.payload, null, 2);
+      }
+
+      const recentLogsHtml = logs
+        .slice(-3)
+        .reverse()
+        .map((entry) => `
+          <div class="log-entry-item">
+            <span class="log-event-badge">${escapeHtml(entry.event || "LOG")}</span>
+            <span>${escapeHtml(entry.message || "")}</span>
+          </div>
+        `)
+        .join("");
+
+      return `
+        <div class="output-panel">
+          <div class="output-panel-title">
+            <span>خروجی و لاگ (#${latestItem.id})</span>
+            <span style="color:#c084fc; font-size:10px;">${escapeHtml(latestItem.state_label || latestItem.state || "")}</span>
+          </div>
+          ${recentLogsHtml}
+          ${outputDetail ? `<div class="log-output-box">${escapeHtml(outputDetail)}</div>` : ""}
+        </div>
+      `;
+    }
+
+    function openSlotCard(x, z) {
+      cardTitle.textContent = "ساخت میز جدید";
       cardBody.innerHTML = `
         <div class="field">
-          <label>نام میز</label>
-          <input id="slot-desk-name" placeholder="مثلاً میز جمع‌آوری اخبار و اطلاعات" />
+          <label>نام میز کارمند</label>
+          <input id="slot-desk-name" placeholder="مثلاً میز تحلیل بازار یا تولید محتوا" />
         </div>
-        <button class="act-btn btn-neon-pink" onclick="submitNewDesk(${x}, ${z})">ساخت میز کارمند</button>
+        <button class="act-btn btn-cyber-mix" onclick="submitNewDesk(${x}, ${z})">ساخت میز</button>
       `;
-      positionCard(px, py);
+      openModal();
     }
 
     window.submitNewDesk = async function (x, z) {
@@ -1254,14 +1912,13 @@
       const data = await res.json();
       if (data.ok) {
         closeCard();
-        toast("میز کارمند اضافه شد.");
+        toast("میز ساخته شد.");
         await syncState(true);
       }
     };
 
     window.selectSingleSkillCard = function (codeName) {
       selectedSkill = codeName;
-
       document.querySelectorAll(".skill-chip").forEach((chip) => {
         const active = chip.dataset.code === selectedSkill;
         chip.classList.toggle("selected", active);
@@ -1270,51 +1927,37 @@
       });
 
       const iden = generateAgentIdentity(selectedSkill);
-      const previewEl = document.getElementById("auto-identity-preview");
       const nameInput = document.getElementById("desk-agent-name");
       const roleInput = document.getElementById("desk-agent-role");
-      if (previewEl) {
-        previewEl.textContent = `نام و نقش خودکار: ${iden.name} — ${iden.role_title}`;
-      }
-      if (nameInput && !nameInput.dataset.manual) {
-        nameInput.value = iden.name;
-      }
-      if (roleInput && !roleInput.dataset.manual) {
-        roleInput.value = iden.role_title;
-      }
+      if (nameInput && !nameInput.dataset.manual) nameInput.value = iden.name;
+      if (roleInput && !roleInput.dataset.manual) roleInput.value = iden.role_title;
     };
 
-    function openDeskCard(desk, px, py) {
+    function openDeskCard(desk) {
       const firstSkillCode = state.skills[0]?.code_name || "";
       selectedSkill = firstSkillCode;
       const initialIden = generateAgentIdentity(selectedSkill);
 
-      cardTitle.textContent = desk.name;
+      cardTitle.textContent = `استقرار کارمند • ${desk.name}`;
       cardBody.innerHTML = `
-        <div style="font-size:11px; color:#c4b5fd; margin-bottom:8px;">
-          ایجنت فعلی: ${desk.agent_name || "بدون ایجنت"}
-        </div>
-        <div class="auto-preview" id="auto-identity-preview">
-          نام و نقش خودکار: ${initialIden.name} — ${initialIden.role_title}
+        <div class="field">
+          <label>نام کارمند</label>
+          <input id="desk-agent-name" value="${escapeHtml(initialIden.name)}" oninput="this.dataset.manual='1'" />
         </div>
         <div class="field">
-          <label>نام کارمند (نام‌دهی خودکار)</label>
-          <input id="desk-agent-name" value="${initialIden.name}" oninput="this.dataset.manual='1'" />
+          <label>نقش کارمند</label>
+          <input id="desk-agent-role" value="${escapeHtml(initialIden.role_title)}" oninput="this.dataset.manual='1'" />
         </div>
         <div class="field">
-          <label>عنوان / نوع کارمند</label>
-          <input id="desk-agent-role" value="${initialIden.role_title}" oninput="this.dataset.manual='1'" />
-        </div>
-        <div class="field">
-          <label>انتخاب فقط ۱ کار اختصاصی برای این کارمند</label>
+          <label>مهارت اختصاصی (فقط ۱ مهارت)</label>
           <div class="skill-cards-grid">
             ${state.skills.map((s) => {
               const isSel = s.code_name === selectedSkill;
               return `
-                <div class="skill-chip ${isSel ? "selected" : ""}" data-code="${s.code_name}" onclick="selectSingleSkillCard('${s.code_name}')">
+                <div class="skill-chip ${isSel ? "selected" : ""}" data-code="${escapeHtml(s.code_name)}" onclick="selectSingleSkillCard('${escapeHtml(s.code_name)}')">
                   <div class="skill-chip-main">
-                    <span class="skill-chip-title">${s.title}</span>
-                    <span class="skill-chip-cat">${s.category}</span>
+                    <span class="skill-chip-title">${escapeHtml(s.title)}</span>
+                    <span class="skill-chip-cat">${escapeHtml(s.category)}</span>
                   </div>
                   <span class="skill-chip-badge">${isSel ? "انتخاب شد ✓" : "انتخاب"}</span>
                 </div>
@@ -1322,14 +1965,13 @@
             }).join("")}
           </div>
         </div>
-        <button class="act-btn btn-neon-cyan" onclick="submitNewAgent(${desk.id})">استقرار کارمند روی میز</button>
+        <button class="act-btn btn-cyber-mix" onclick="submitNewAgent(${desk.id})">استقرار روی میز</button>
       `;
-      positionCard(px, py);
+      openModal();
     }
 
     window.submitNewAgent = async function (deskId) {
-      if (!selectedSkill) return toast("لطفاً ۱ کار برای این کارمند انتخاب کنید.");
-      const skills = [selectedSkill];
+      if (!selectedSkill) return toast("لطفاً ۱ مهارت انتخاب کنید.");
       const autoIden = generateAgentIdentity(selectedSkill);
       const name = (document.getElementById("desk-agent-name").value || "").trim() || autoIden.name;
       const role_title = (document.getElementById("desk-agent-role").value || "").trim() || autoIden.role_title;
@@ -1337,110 +1979,180 @@
       const res = await fetch("/api/office/agents/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, role_title, desk_id: deskId, skills }),
+        body: JSON.stringify({ name, role_title, desk_id: deskId, skills: [selectedSkill] }),
       });
       const data = await res.json();
       if (data.ok) {
         closeCard();
-        toast(`${name} (${role_title}) مستقر شد.`);
+        toast("کارمند مستقر شد.");
         await syncState(true);
       }
     };
 
-    function openAgentCard(agent, px, py) {
-      cardTitle.textContent = `${agent.name} — ${agent.role_title}`;
+    function openAgentCard(agent, defaultTab = "work") {
+      cardTitle.textContent = `${agent.name} • ${agent.role_title}`;
       const assignedCode = (agent.skills && agent.skills[0]) || "";
       const assignedSkillObj = state.skills.find((s) => s.code_name === assignedCode);
       const assignedTitle = assignedSkillObj ? assignedSkillObj.title : (assignedCode || "تعیین نشده");
 
       const otherAgents = state.agents
-        .filter((a) => a.id !== agent.id)
-        .map((a) => `<option value="${a.id}">${a.name} (${a.role_title})</option>`)
+        .filter((a) => Number(a.id) !== Number(agent.id))
+        .map((a) => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.role_title)})</option>`)
         .join("");
-      const workOpts = state.work_items
-        .map((w) => `<option value="${w.id}">#${w.id} - ${w.title}</option>`)
-        .join("");
+
+      const runAutoHandoffOpts = `<option value="">بدون ارجاع پس از تکمیل</option>` + otherAgents;
+
+      const allCandidateTasks = (state.work_items || []).filter(
+        (w) => !String(w.title || "").startsWith("[پایش #")
+      );
+      const watchTaskOpts = allCandidateTasks.length
+        ? allCandidateTasks
+            .map((w) => `<option value="${w.id}">#${w.id} - ${escapeHtml(w.title)}</option>`)
+            .join("")
+        : `<option value="">تسکی ثبت نشده است</option>`;
+
+      const savedWatchHandoffId = allCandidateTasks[0]?.payload?.handoff_to_agent_id || "";
+      const watchAutoHandoffOpts =
+        `<option value="">بدون ارجاع خودکار</option>` +
+        state.agents
+          .filter((a) => Number(a.id) !== Number(agent.id))
+          .map((a) => {
+            const sel = Number(savedWatchHandoffId) === Number(a.id) ? "selected" : "";
+            return `<option value="${a.id}" ${sel}>${escapeHtml(a.name)} (${escapeHtml(a.role_title)})</option>`;
+          })
+          .join("");
 
       cardBody.innerHTML = `
         <div class="auto-preview">
-          وضعیت: <b>${agent.status_label}</b><br/>
-          کار اختصاصی (تک‌وظیفه): <b>${assignedTitle}</b>
+          وضعیت: <b>${escapeHtml(agent.status_label)}</b> • مهارت: <b>${escapeHtml(assignedTitle)}</b> • صف: <b>${Number(agent.queued_work_count || 0)}</b>
         </div>
-        <input type="hidden" id="ag-skill" value="${assignedCode}" />
-        <div class="field">
-          <label>عنوان وظیفه</label>
-          <input id="ag-work-title" placeholder="مثلاً ${assignedTitle}" />
-        </div>
-        <div class="field">
-          <label>موضوع / هدف (روی چی کار کند؟)</label>
-          <input id="ag-work-focus" placeholder="مثلاً BTC، EURUSD، اخبار امروز یا بازه ۷ روزه" />
-        </div>
-        <button class="act-btn btn-neon-cyan" onclick="runAgentSkill(${agent.id})">اجرای کار اختصاصی</button>
 
-        <hr style="border:none; border-top:1px solid rgba(250,204,21,0.28); margin:12px 0;" />
-        <div class="field">
-          <label>وظیفه مستمر روی موضوع (پایش دوره‌ای)</label>
-          <input id="ag-watch-focus" placeholder="موضوع پایش مداوم (مثلاً BTC یا اخبار)" />
+        <div class="modal-tabs">
+          <button class="modal-tab-btn ${defaultTab === "work" ? "active" : ""}" data-tab="work" onclick="switchModalTab('work')">وظیفه جدید</button>
+          <button class="modal-tab-btn ${defaultTab === "watch" ? "active" : ""}" data-tab="watch" onclick="switchModalTab('watch')">پایش دوره‌ای</button>
+          <button class="modal-tab-btn ${defaultTab === "tasks" ? "active" : ""}" data-tab="tasks" onclick="switchModalTab('tasks')">تسک‌ها و لاگ</button>
         </div>
-        <div class="field">
-          <label>بازه تکرار (ثانیه — ۰ یعنی خاموش)</label>
-          <input id="ag-watch-interval" type="number" min="0" value="30" />
-        </div>
-        <button class="act-btn btn-neon-cyan" onclick="saveAgentWatch(${agent.id})">فعال‌سازی پایش مداوم</button>
-        <button class="act-btn btn-red" onclick="stopAgentWatch(${agent.id})">توقف پایش مداوم</button>
 
-        <hr style="border:none; border-top:1px solid rgba(94,252,232,0.22); margin:12px 0;" />
-        <div class="field">
-          <label>ارجاع پرونده</label>
-          <select id="ag-work-id">${workOpts}</select>
+        <input type="hidden" id="ag-skill" value="${escapeHtml(assignedCode)}" />
+
+        <div class="tab-pane ${defaultTab === "work" ? "active" : ""}" data-pane="work">
+          <div class="field">
+            <label>عنوان وظیفه</label>
+            <input id="ag-work-title" placeholder="مثلاً تحلیل BTC یا اخبار امروز" />
+          </div>
+          <div class="field">
+            <label>موضوع / هدف</label>
+            <input id="ag-work-focus" placeholder="مثلاً BTC، EURUSD یا موضوع مورد نظر" />
+          </div>
+          <div class="field">
+            <label>ارجاع خودکار پس از تکمیل (از طریق ایجنت هوش مصنوعی)</label>
+            <select id="ag-run-handoff-to">${runAutoHandoffOpts}</select>
+          </div>
+          <button class="act-btn btn-cyber-mix" onclick="runAgentSkill(${agent.id})">ساخت و اجرای وظیفه</button>
         </div>
-        <div class="field">
-          <label>به کارمند دیگر</label>
-          <select id="ag-to-id">${otherAgents}</select>
+
+        <div class="tab-pane ${defaultTab === "watch" ? "active" : ""}" data-pane="watch">
+          <div class="field">
+            <label>انتخاب تسک</label>
+            <select id="ag-watch-work-id">${watchTaskOpts}</select>
+          </div>
+          <div class="field">
+            <label>بازه زمانی تکرار (ثانیه)</label>
+            <input id="ag-watch-interval" type="number" min="5" value="${Number(agent.watch_interval_seconds) > 0 ? Number(agent.watch_interval_seconds) : 15}" />
+          </div>
+          <div class="field">
+            <label>ارجاع خودکار پس از تکمیل</label>
+            <select id="ag-watch-handoff-to">${watchAutoHandoffOpts}</select>
+          </div>
+          <button class="act-btn btn-cyber-mix" onclick="saveAgentWatch(${agent.id})">شروع پایش دوره‌ای</button>
+          <button class="act-btn btn-red" onclick="stopAgentWatch(${agent.id})">توقف پایش دوره‌ای</button>
         </div>
-        <button class="act-btn btn-neon-pink" onclick="handoffFromAgent(${agent.id})">ارجاع کار</button>
+
+        <div class="tab-pane ${defaultTab === "tasks" ? "active" : ""}" data-pane="tasks">
+          ${renderWorkItemsManagerList(agent.id)}
+          ${renderAgentOutputAndLogs(agent.id)}
+        </div>
       `;
-      positionCard(px, py);
+      openModal();
     }
 
     window.runAgentSkill = async function (agentId) {
-      const title = document.getElementById("ag-work-title").value.trim() || "وظیفه اختصاصی کارمند";
+      const title = document.getElementById("ag-work-title").value.trim() || "وظیفه اختصاصی";
       const focus = document.getElementById("ag-work-focus").value.trim();
       const skill_code = document.getElementById("ag-skill").value;
-      if (!skill_code) return toast("این کارمند هیچ مهارت اختصاصی ندارد.");
+      const handoff_to_agent_id = document.getElementById("ag-run-handoff-to")?.value || null;
+      if (!skill_code) return toast("این کارمند مهارت اختصاصی ندارد.");
+
       const payload = focus ? { topic: focus, symbol: focus, pair: focus } : {};
+      if (handoff_to_agent_id) payload.handoff_to_agent_id = Number(handoff_to_agent_id);
+
+      watchAnimUntil.set(Number(agentId), performance.now() + 2500);
 
       const res = await fetch("/api/office/work-items/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, agent_id: agentId, skill_code, payload }),
+        body: JSON.stringify({
+          title,
+          agent_id: agentId,
+          skill_code,
+          payload,
+          params: payload,
+          handoff_to_agent_id: handoff_to_agent_id ? Number(handoff_to_agent_id) : null,
+        }),
       });
       const data = await res.json();
       if (data.ok) {
-        closeCard();
-        toast("کار اختصاصی انجام شد.");
-        await syncState();
+        toast("وظیفه انجام شد.");
+        await syncState(false);
+        if (data.handed_off_to_agent_id) {
+          routeAgentToAgent(agentId, data.handed_off_to_agent_id);
+        }
+        const updatedAgent = state.agents.find((a) => Number(a.id) === Number(agentId));
+        if (updatedAgent && modalBackdrop.classList.contains("open")) {
+          openAgentCard(updatedAgent, "tasks");
+        }
       } else {
-        toast(data.error || "خطا در اجرای کار.");
+        toast(data.error || "خطا در اجرای وظیفه.");
       }
     };
 
     window.saveAgentWatch = async function (agentId) {
       const skill_code = document.getElementById("ag-skill").value;
-      const focus = document.getElementById("ag-watch-focus").value.trim();
+      const work_item_id = document.getElementById("ag-watch-work-id").value;
       const interval_seconds = Number(document.getElementById("ag-watch-interval").value || 0);
+      const handoff_raw = document.getElementById("ag-watch-handoff-to")?.value || "";
+      const handoff_to_agent_id = handoff_raw ? Number(handoff_raw) : null;
+
+      if (!work_item_id) return toast("ابتدا یک تسک بسازید و انتخاب کنید.");
       if (interval_seconds <= 0) return toast("بازه زمانی را بزرگ‌تر از ۰ وارد کنید.");
+
+      const selectedTask = (state.work_items || []).find((w) => Number(w.id) === Number(work_item_id));
+      const focus =
+        selectedTask?.payload?.topic ||
+        selectedTask?.payload?.symbol ||
+        selectedTask?.payload?.pair ||
+        selectedTask?.title ||
+        "";
 
       const res = await fetch(`/api/office/agents/${agentId}/watch/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ skill_code, focus, interval_seconds }),
+        body: JSON.stringify({
+          skill_code,
+          work_item_id: Number(work_item_id),
+          focus,
+          interval_seconds,
+          handoff_to_agent_id,
+        }),
       });
       const data = await res.json();
       if (data.ok) {
+        watchAnimUntil.set(Number(agentId), performance.now() + 2000);
         closeCard();
-        toast("پایش مداوم کارمند فعال شد.");
-        await syncState();
+        toast("پایش دوره‌ای فعال شد.");
+        await syncState(false);
+      } else {
+        toast(data.error || "خطا در تنظیم پایش.");
       }
     };
 
@@ -1452,48 +2164,94 @@
       });
       const data = await res.json();
       if (data.ok) {
+        watchAnimUntil.delete(Number(agentId));
         closeCard();
-        toast("پایش مداوم متوقف شد.");
-        await syncState();
+        toast("پایش دوره‌ای متوقف شد.");
+        await syncState(false);
       }
     };
 
-    window.handoffFromAgent = async function (fromId) {
-      const work_item_id = document.getElementById("ag-work-id").value;
-      const to_agent_id = document.getElementById("ag-to-id").value;
-      if (!work_item_id || !to_agent_id) return toast("پرونده و کارمند مقصد را انتخاب کنید.");
-      const res = await fetch("/api/office/handoff/", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ work_item_id, from_agent_id: fromId, to_agent_id }),
-      });
-      const data = await res.json();
-      if (data.ok) {
-        closeCard();
-        toast("کار ارجاع داده شد.");
-        await syncState();
-        triggerHandoffAnimation(fromId, to_agent_id);
-      }
-    };
+    function openManagerCard() {
+      cardTitle.textContent = "میز مدیریت • مدیر ارشد";
+      const agentOptions = state.agents
+        .map((a) => {
+          const sk = (a.skills && a.skills[0]) || "";
+          return `<option value="${a.id}" data-skill="${escapeHtml(sk)}">${escapeHtml(a.name)} • ${escapeHtml(a.role_title)}</option>`;
+        })
+        .join("");
 
-    function openManagerCard(px, py) {
-      cardTitle.textContent = "میز مدیریت";
+      const delegateSection = state.agents.length
+        ? `
+          <div class="auto-preview" style="margin-bottom:12px;">
+            <div style="font-weight:bold; color:#00f5ff; margin-bottom:6px;">ارجاع کار از طریق ایجنت هوش مصنوعی به کارمند</div>
+            <div class="field">
+              <label>انتخاب کارمند مقصد</label>
+              <select id="mgr-target-agent">${agentOptions}</select>
+            </div>
+            <div class="field">
+              <label>عنوان / موضوع کار</label>
+              <input id="mgr-task-title" placeholder="مثلاً بررسی فرصت‌های BTC یا ارسال گزارش" />
+            </div>
+            <button class="act-btn btn-cyber-mix" onclick="managerDelegateThroughAi()">ارسال از طریق ایجنت AI</button>
+          </div>
+        `
+        : "";
+
       if (!state.pending_approvals.length) {
-        cardBody.innerHTML = `<div style="font-size:12px; color:#94a3b8;">درخواست فعالی روی میز مدیریت نیست.</div>`;
+        cardBody.innerHTML = `${delegateSection}<div style="font-size:12px; color:#94a3b8;">درخواست تایید فعالی روی میز مدیریت نیست.</div>`;
       } else {
-        cardBody.innerHTML = state.pending_approvals.map((app) => `
+        cardBody.innerHTML =
+          delegateSection +
+          state.pending_approvals
+            .map(
+              (app) => `
           <div class="approval-box">
-            <div><b>${app.action_name}</b> (${app.requested_by_name || ""})</div>
-            <div style="color:#e2e8f0; margin:4px 0 8px;">${app.summary}</div>
+            <div><b>${escapeHtml(app.action_name)}</b> (${escapeHtml(app.requested_by_name || "")})</div>
+            <div style="color:#f8fafc; margin:4px 0 8px;">${escapeHtml(app.summary)}</div>
             <div style="display:flex; gap:6px;">
               <button class="act-btn btn-green" style="margin:0;" onclick="decideApproval(${app.id}, true)">تایید</button>
               <button class="act-btn btn-red" style="margin:0;" onclick="decideApproval(${app.id}, false)">رد</button>
             </div>
           </div>
-        `).join("");
+        `
+            )
+            .join("");
       }
-      positionCard(px, py);
+      openModal();
     }
+
+    window.managerDelegateThroughAi = async function () {
+      const sel = document.getElementById("mgr-target-agent");
+      const agentId = Number(sel?.value || 0);
+      const opt = sel?.options[sel.selectedIndex];
+      const skillCode = opt?.dataset?.skill || "";
+      const title = (document.getElementById("mgr-task-title")?.value || "").trim() || "کار ارجاعی مدیریت";
+
+      if (!agentId) return toast("کارمندی انتخاب نشده است.");
+      if (!skillCode) return toast("این کارمند مهارت اختصاصی ندارد.");
+
+      const payload = { topic: title, symbol: title, routed_via: "ai_agent_bridge", from_role: "manager" };
+      const res = await fetch("/api/office/work-items/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          agent_id: agentId,
+          skill_code: skillCode,
+          payload,
+          params: payload,
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        closeCard();
+        toast("کار از طریق ایجنت هوش مصنوعی به کارمند ارجاع و اجرا شد.");
+        await syncState(false);
+        routeManagerToAgent(agentId);
+      } else {
+        toast(data.error || "خطا در ارجاع کار.");
+      }
+    };
 
     window.decideApproval = async function (id, approved) {
       const res = await fetch(`/api/office/approvals/${id}/resolve/`, {
@@ -1505,7 +2263,7 @@
       if (data.ok) {
         closeCard();
         toast(approved ? "تایید شد." : "رد شد.");
-        await syncState();
+        await syncState(false);
       }
     };
 
@@ -1514,13 +2272,18 @@
       el.textContent = msg;
       el.style.display = "block";
       clearTimeout(window._t);
-      window._t = setTimeout(() => { el.style.display = "none"; }, 2600);
+      window._t = setTimeout(() => { el.style.display = "none"; }, 2400);
     }
 
     function computeStructureHash(data) {
       const dSig = (data.desks || []).map((d) => `${d.id}:${d.pos_x},${d.pos_y}`).join("|");
       const aSig = (data.agents || []).map((a) => `${a.id}:${a.desk_id}:${a.name}`).join("|");
       return `${dSig}__${aSig}`;
+    }
+
+    function computeQueueHash(data) {
+      const aQ = (data.agents || []).map((a) => `${a.id}:${a.queued_work_count || 0}`).join("|");
+      return `${aQ}__${(data.pending_approvals || []).length}`;
     }
 
     window.syncState = async function (forceRebuild = false) {
@@ -1537,24 +2300,50 @@
           `${data.desks.length} میز | ${data.agents.length} کارمند | ${data.pending_approvals.length} در انتظار تایید`;
 
         const nextHash = computeStructureHash(data);
+        const nextQHash = computeQueueHash(data);
         if (forceRebuild || nextHash !== lastStructureHash) {
           lastStructureHash = nextHash;
+          lastQueueHash = nextQHash;
           rebuildSceneObjects();
         } else {
           syncRuntimeStatuses();
+          if (nextQHash !== lastQueueHash) {
+            lastQueueHash = nextQHash;
+            updateDeskFileStacks();
+          }
         }
 
+        let newHandoffPair = null;
+        let newApprovalAgentId = null;
+
         (data.work_items || []).forEach((w) => {
-          (w.output_log || []).forEach((entry) => {
+          (w.output_log || []).forEach((entry, idx) => {
             if (entry.event === "HANDOFF" && entry.meta?.from_agent_id && entry.meta?.to_agent_id) {
-              const key = `${w.id}-${entry.timestamp}-${entry.meta.from_agent_id}-${entry.meta.to_agent_id}`;
+              const key = `${w.id}-${idx}-${entry.timestamp || ""}-${entry.meta.from_agent_id}-${entry.meta.to_agent_id}`;
               if (!seenHandoffKeys.has(key)) {
                 seenHandoffKeys.add(key);
-                triggerHandoffAnimation(entry.meta.from_agent_id, entry.meta.to_agent_id);
+                if (initialHandoffSyncDone) {
+                  newHandoffPair = [entry.meta.from_agent_id, entry.meta.to_agent_id];
+                }
+              }
+            } else if (entry.event === "APPROVAL_REQUESTED" && entry.meta?.approval_id) {
+              const key = `app-${w.id}-${entry.meta.approval_id}`;
+              if (!seenHandoffKeys.has(key)) {
+                seenHandoffKeys.add(key);
+                if (initialHandoffSyncDone && w.current_agent_id) {
+                  newApprovalAgentId = w.current_agent_id;
+                }
               }
             }
           });
         });
+
+        initialHandoffSyncDone = true;
+        if (newHandoffPair) {
+          routeAgentToAgent(newHandoffPair[0], newHandoffPair[1]);
+        } else if (newApprovalAgentId) {
+          routeAgentToManager(newApprovalAgentId);
+        }
       } finally {
         isSyncing = false;
       }
@@ -1565,48 +2354,82 @@
       requestAnimationFrame(animate);
       const dt = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.getElapsedTime();
+      const nowPerf = performance.now();
 
-      if (directorHuman) {
-        directorHuman.group.position.y = Math.sin(elapsed * 2.2) * 0.025;
+      if (ambientParticles) {
+        ambientParticles.rotation.y = elapsed * 0.03;
       }
 
-      const lerpAlpha = 1 - Math.exp(-6 * dt);
+      if (aiAgentBot) {
+        const routingBoost = routingSequence ? 2.2 : 1.0;
+        aiAgentBot.position.y = 0.92 + Math.sin(elapsed * 2.5) * 0.05;
+        aiAgentBot.rotation.y = Math.sin(elapsed * 0.8) * 0.12;
+        if (aiAuraRing) {
+          const rScale = 1 + Math.sin(elapsed * 3 * routingBoost) * 0.04;
+          aiAuraRing.scale.set(rScale, rScale, 1);
+        }
+        aiCpuPins.forEach((pin, idx) => {
+          const pulse = 0.75 + Math.abs(Math.sin(elapsed * 4.5 * routingBoost + idx * 0.35)) * 0.55;
+          pin.scale.y = pulse;
+        });
+      }
+
+      if (directorHuman) {
+        directorHuman.group.position.y = Math.sin(elapsed * 2.2) * 0.02;
+      }
+
       for (let i = 0; i < state.agents.length; i++) {
         const ag = state.agents[i];
         const entry = agentMeshes.get(ag.id);
         if (!entry) continue;
 
-        entry.group.position.lerp(entry.targetPos, lerpAlpha);
-        if (ag.status === "working") {
-          entry.group.position.y = Math.abs(Math.sin(elapsed * 8)) * 0.1;
-          entry.haloMat.color.setHex(0x5efce8);
-          if (entry.arms[0]) entry.arms[0].rotation.x = Math.sin(elapsed * 14) * 0.35;
-          if (entry.arms[1]) entry.arms[1].rotation.x = -Math.sin(elapsed * 14) * 0.35;
+        // تثبیت کامل مختصات افقی در جایگاه میز اختصاصی (بدون دویدن یا جابه‌جایی)
+        entry.group.position.x = entry.basePos.x;
+        entry.group.position.z = entry.basePos.z;
+        entry.group.position.y = 0;
+
+        const isWatchPulse = (watchAnimUntil.get(ag.id) || 0) > nowPerf;
+        const isActiveWork = ag.status === "working" || isWatchPulse;
+
+        if (isActiveWork) {
+          entry.haloMat.color.setHex(0x00f5ff);
+          const pulseScale = 1 + Math.sin(elapsed * 5 + ag.id) * 0.08;
+          entry.haloRing.scale.set(pulseScale, pulseScale, 1);
+          if (entry.arms[0]) entry.arms[0].rotation.x = Math.sin(elapsed * 6) * 0.14;
+          if (entry.arms[1]) entry.arms[1].rotation.x = -Math.sin(elapsed * 6) * 0.14;
         } else if (ag.status === "waiting_approval") {
-          entry.group.position.y = Math.abs(Math.sin(elapsed * 6)) * 0.09;
-          entry.haloMat.color.setHex(0xff4da6);
+          entry.haloMat.color.setHex(0xfacc15);
+          entry.haloRing.scale.set(1, 1, 1);
+        } else if (Number(ag.watch_interval_seconds) > 0) {
+          entry.haloMat.color.setHex(0xc084fc);
+          entry.haloRing.scale.set(1, 1, 1);
+          if (entry.arms[0]) entry.arms[0].rotation.x = 0;
+          if (entry.arms[1]) entry.arms[1].rotation.x = 0;
         } else {
-          entry.group.position.y = Math.sin(elapsed * 2 + ag.id) * 0.02;
           entry.haloMat.color.setHex(0x38bdf8);
+          entry.haloRing.scale.set(1, 1, 1);
           if (entry.arms[0]) entry.arms[0].rotation.x = 0;
           if (entry.arms[1]) entry.arms[1].rotation.x = 0;
         }
       }
 
-      if (activeCurve && packetMesh) {
-        packetProgress = (packetProgress + dt * 0.6) % 1;
-        packetMesh.position.copy(activeCurve.getPoint(packetProgress));
-      }
-
-      if (handoffCurve && handoffPacket) {
-        handoffT += dt * 0.75;
-        if (handoffT >= 1) {
-          const srcEntry = agentMeshes.get(handoffFromId);
-          if (srcEntry) srcEntry.targetPos.copy(srcEntry.basePos);
-          clearHandoffVisuals();
+      if (routingSequence) {
+        routingSequence.t += dt * 1.15;
+        if (routingSequence.phase === 1) {
+          const p = Math.min(routingSequence.t, 1);
+          routingSequence.packet.position.copy(routingSequence.curve1.getPoint(p));
+          routingSequence.packet.rotation.y += dt * 7;
+          if (routingSequence.t >= 1) {
+            routingSequence.phase = 2;
+            routingSequence.t = 0;
+          }
         } else {
-          handoffPacket.position.copy(handoffCurve.getPoint(handoffT));
-          handoffPacket.rotation.y += dt * 6;
+          const p = Math.min(routingSequence.t, 1);
+          routingSequence.packet.position.copy(routingSequence.curve2.getPoint(p));
+          routingSequence.packet.rotation.y += dt * 7;
+          if (routingSequence.t >= 1) {
+            clearRoutingVisuals();
+          }
         }
       }
 
@@ -1627,12 +2450,33 @@
       if (isTicking) return;
       isTicking = true;
       try {
-        await fetch("/api/office/tick/", { method: "POST" });
+        const tickRes = await fetch("/api/office/tick/", { method: "POST" });
+        const tickData = await tickRes.json();
         await syncState(false);
+
+        if (tickData?.ok && Array.isArray(tickData.triggered) && tickData.triggered.length > 0) {
+          tickData.triggered.forEach((t) => {
+            watchAnimUntil.set(Number(t.agent_id), performance.now() + 4500);
+            if (t.handed_off_to_agent_id) {
+              routeAgentToAgent(t.agent_id, t.handed_off_to_agent_id);
+            }
+          });
+        }
+
+        const queuedAgents = (state.agents || []).filter(
+          (a) => Number(a.queued_work_count || 0) > 0 && a.status !== "working"
+        );
+        for (const qa of queuedAgents.slice(0, 2)) {
+          const qKey = `${qa.id}:${qa.queued_work_count}`;
+          if (!processedQueueIds.has(qKey)) {
+            processedQueueIds.add(qKey);
+            await executeAgentQueuedTasks(qa.id, false);
+          }
+        }
       } finally {
         isTicking = false;
       }
-    }, 10000);
+    }, 5000);
   </script>
 </body>
 </html>
