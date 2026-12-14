@@ -23,14 +23,13 @@
       display: block;
       width: 100vw;
       height: 100vh;
-      cursor: default;
     }
 
     .hud-top {
       position: fixed;
-      top: 14px;
-      right: 16px;
-      left: 16px;
+      top: 12px;
+      right: 14px;
+      left: 14px;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -40,16 +39,16 @@
 
     .hud-pill {
       pointer-events: auto;
-      background: rgba(8, 16, 40, 0.82);
-      backdrop-filter: blur(16px);
-      border: 1px solid rgba(0, 245, 255, 0.45);
+      background: rgba(8, 16, 40, 0.84);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(0, 245, 255, 0.42);
       border-radius: 999px;
-      padding: 8px 18px;
-      font-size: 12px;
+      padding: 6px 14px;
+      font-size: 11px;
       display: flex;
       align-items: center;
-      gap: 12px;
-      box-shadow: 0 0 28px rgba(0, 245, 255, 0.16), 0 0 42px rgba(192, 132, 252, 0.14);
+      gap: 10px;
+      box-shadow: 0 0 22px rgba(0, 245, 255, 0.14);
     }
 
     .cyber-title {
@@ -57,27 +56,22 @@
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
       font-weight: bold;
-      letter-spacing: 0.6px;
     }
 
     .hud-btn {
       pointer-events: auto;
-      background: rgba(10, 20, 48, 0.85);
-      backdrop-filter: blur(12px);
+      background: rgba(10, 20, 48, 0.86);
       border: 1px solid rgba(192, 132, 252, 0.45);
       color: #e0f2fe;
-      padding: 7px 14px;
+      padding: 6px 12px;
       border-radius: 999px;
       font-family: inherit;
-      font-size: 12px;
+      font-size: 11px;
       cursor: pointer;
-      transition: all 0.18s ease;
     }
     .hud-btn:hover {
-      background: rgba(0, 245, 255, 0.16);
       border-color: #00f5ff;
       color: #00f5ff;
-      box-shadow: 0 0 16px rgba(0, 245, 255, 0.35);
     }
 
     #labels-layer {
@@ -93,54 +87,59 @@
       top: 0;
       left: 0;
       will-change: transform;
-      background: rgba(7, 16, 38, 0.9);
-      backdrop-filter: blur(10px);
-      border: 1px solid rgba(0, 245, 255, 0.55);
-      border-radius: 12px;
-      padding: 5px 11px;
+      background: rgba(7, 16, 38, 0.88);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(0, 245, 255, 0.5);
+      border-radius: 9px;
+      padding: 3px 8px;
       text-align: center;
       white-space: nowrap;
-      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55), 0 0 14px rgba(0, 245, 255, 0.18);
+      max-width: 170px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
       pointer-events: auto;
       cursor: pointer;
       z-index: 10;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
     .world-tag.manager-tag {
-      border: 1.5px solid rgba(250, 204, 21, 0.9);
-      background: rgba(18, 22, 46, 0.94);
-      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6), 0 0 22px rgba(250, 204, 21, 0.28);
+      border-color: rgba(250, 204, 21, 0.85);
       z-index: 12;
     }
     .world-tag.core-tag {
-      border: 1.5px solid rgba(232, 121, 249, 0.95);
-      background: linear-gradient(145deg, rgba(22, 12, 52, 0.95), rgba(8, 22, 48, 0.95));
-      box-shadow: 0 6px 26px rgba(0, 0, 0, 0.65), 0 0 24px rgba(232, 121, 249, 0.4), 0 0 14px rgba(0, 245, 255, 0.25);
+      border-color: rgba(232, 121, 249, 0.9);
       z-index: 13;
     }
-    .world-tag:hover {
-      border-color: #00f5ff;
-      box-shadow: 0 0 22px rgba(0, 245, 255, 0.45);
-      z-index: 16;
+    .world-tag .title {
+      font-size: 10px;
+      font-weight: bold;
+      color: #00f5ff;
+      line-height: 1.25;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
-
-    .world-tag .title { font-size: 11px; font-weight: bold; color: #00f5ff; }
-    .world-tag.manager-tag .title { color: #fde047; font-size: 11.5px; }
-    .world-tag.core-tag .title { color: #f0abfc; font-size: 11.5px; }
-    .world-tag .sub { font-size: 10px; color: #bae6fd; margin-top: 2px; }
+    .world-tag.manager-tag .title { color: #fde047; }
+    .world-tag.core-tag .title { color: #f0abfc; }
+    .world-tag .sub {
+      font-size: 9px;
+      color: #bae6fd;
+      line-height: 1.2;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
     .slot-plus-tag {
       position: absolute;
       top: 0;
       left: 0;
       will-change: transform;
-      width: 32px;
-      height: 32px;
+      width: 28px;
+      height: 28px;
       border-radius: 50%;
       background: rgba(8, 20, 46, 0.85);
       border: 1.5px dashed rgba(0, 245, 255, 0.75);
       color: #00f5ff;
-      font-size: 19px;
+      font-size: 16px;
       font-weight: bold;
       display: flex;
       align-items: center;
@@ -156,11 +155,9 @@
       background: linear-gradient(135deg, #facc15, #f97316);
       color: #090d16;
       font-weight: bold;
-      font-size: 11px;
-      padding: 5px 12px;
+      font-size: 10px;
+      padding: 3px 9px;
       border-radius: 999px;
-      border: 1px solid #fef9c3;
-      box-shadow: 0 0 20px rgba(250, 204, 21, 0.65);
       pointer-events: auto;
       cursor: pointer;
       z-index: 17;
@@ -172,45 +169,23 @@
       display: none;
       align-items: center;
       justify-content: center;
-      background: rgba(3, 7, 20, 0.78);
-      backdrop-filter: blur(8px);
+      background: rgba(3, 7, 20, 0.76);
+      backdrop-filter: blur(7px);
       z-index: 30;
-      padding: 16px;
+      padding: 14px;
     }
-    #modal-backdrop.open {
-      display: flex;
-    }
+    #modal-backdrop.open { display: flex; }
 
     #context-card {
-      width: 440px;
+      width: 410px;
       max-width: 100%;
-      max-height: 86vh;
+      max-height: 84vh;
       overflow-y: auto;
       background: linear-gradient(160deg, rgba(10, 22, 54, 0.98), rgba(5, 11, 28, 0.99));
       border: 1px solid rgba(0, 245, 255, 0.45);
-      border-radius: 20px;
-      padding: 18px 18px 22px;
-      box-shadow: 0 0 36px rgba(0, 245, 255, 0.18), 0 24px 60px rgba(0, 2, 10, 0.92);
-      animation: modalPop 0.16s ease-out;
-    }
-
-    @keyframes modalPop {
-      from { opacity: 0; transform: scale(0.96) translateY(8px); }
-      to { opacity: 1; transform: scale(1) translateY(0); }
-    }
-
-    #context-card::-webkit-scrollbar,
-    .skill-cards-grid::-webkit-scrollbar,
-    .log-output-box::-webkit-scrollbar,
-    .task-list-box::-webkit-scrollbar {
-      width: 5px;
-    }
-    #context-card::-webkit-scrollbar-thumb,
-    .skill-cards-grid::-webkit-scrollbar-thumb,
-    .log-output-box::-webkit-scrollbar-thumb,
-    .task-list-box::-webkit-scrollbar-thumb {
-      background: rgba(0, 245, 255, 0.35);
-      border-radius: 999px;
+      border-radius: 18px;
+      padding: 15px 16px 18px;
+      box-shadow: 0 0 32px rgba(0, 245, 255, 0.18);
     }
 
     .card-header {
@@ -218,100 +193,86 @@
       justify-content: space-between;
       align-items: center;
       border-bottom: 1px solid rgba(192, 132, 252, 0.25);
-      padding-bottom: 10px;
-      margin-bottom: 12px;
-      font-size: 13.5px;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+      font-size: 12.5px;
       font-weight: bold;
       color: #00f5ff;
     }
 
     .close-x {
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(148, 163, 184, 0.22);
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(148, 163, 184, 0.25);
       color: #e2e8f0;
-      width: 28px;
-      height: 28px;
-      border-radius: 9px;
-      font-size: 13px;
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
       cursor: pointer;
-    }
-    .close-x:hover {
-      color: #00f5ff;
-      border-color: #00f5ff;
     }
 
     .modal-tabs {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      gap: 6px;
-      margin-bottom: 13px;
+      gap: 5px;
+      margin-bottom: 10px;
       background: rgba(10, 24, 56, 0.85);
       padding: 4px;
-      border-radius: 12px;
-      border: 1px solid rgba(0, 245, 255, 0.18);
+      border-radius: 10px;
     }
     .modal-tab-btn {
       background: transparent;
       border: none;
       color: #93c5fd;
-      padding: 7px 6px;
-      border-radius: 9px;
+      padding: 6px;
+      border-radius: 8px;
       font-family: inherit;
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: bold;
       cursor: pointer;
-      transition: all 0.15s ease;
     }
     .modal-tab-btn.active {
-      background: linear-gradient(135deg, rgba(0, 245, 255, 0.22), rgba(168, 85, 247, 0.25));
+      background: rgba(0, 245, 255, 0.2);
       color: #00f5ff;
-      box-shadow: inset 0 0 0 1px rgba(0, 245, 255, 0.5);
     }
 
     .tab-pane { display: none; }
     .tab-pane.active { display: block; }
 
-    .field { margin-bottom: 10px; }
+    .field { margin-bottom: 8px; }
     .field label {
       display: block;
-      font-size: 11px;
+      font-size: 10.5px;
       color: #7dd3fc;
-      margin-bottom: 5px;
+      margin-bottom: 4px;
     }
     .field input, .field select {
       width: 100%;
       background: rgba(7, 19, 46, 0.95);
       border: 1px solid rgba(0, 245, 255, 0.28);
       color: #e8f7ff;
-      border-radius: 10px;
-      padding: 8px 11px;
+      border-radius: 9px;
+      padding: 7px 10px;
       font-family: inherit;
-      font-size: 12px;
-    }
-    .field input:focus, .field select:focus {
-      outline: none;
-      border-color: #00f5ff;
-      box-shadow: 0 0 10px rgba(0, 245, 255, 0.22);
+      font-size: 11.5px;
     }
 
     .auto-preview {
-      font-size: 11px;
+      font-size: 10.5px;
       color: #a5f3fc;
       background: rgba(0, 245, 255, 0.08);
-      border: 1px solid rgba(0, 245, 255, 0.25);
-      border-radius: 11px;
-      padding: 8px 11px;
-      margin-bottom: 10px;
-      line-height: 1.65;
+      border: 1px solid rgba(0, 245, 255, 0.22);
+      border-radius: 10px;
+      padding: 7px 10px;
+      margin-bottom: 9px;
     }
 
     .task-list-box {
-      max-height: 165px;
+      max-height: 145px;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
-      gap: 6px;
-      margin-bottom: 10px;
+      gap: 5px;
+      margin-bottom: 8px;
     }
     .task-row {
       display: flex;
@@ -320,85 +281,42 @@
       gap: 8px;
       background: rgba(9, 23, 52, 0.9);
       border: 1px solid rgba(148, 163, 184, 0.2);
-      border-radius: 10px;
-      padding: 7px 10px;
-      font-size: 11px;
-    }
-    .task-row-title {
-      color: #f1f5f9;
-      font-weight: bold;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .task-row-sub {
-      color: #94a3b8;
-      font-size: 10px;
+      border-radius: 9px;
+      padding: 6px 9px;
+      font-size: 10.5px;
     }
     .del-task-btn {
-      background: rgba(225, 29, 72, 0.2);
-      border: 1px solid rgba(244, 63, 94, 0.55);
+      background: rgba(225, 29, 72, 0.22);
+      border: 1px solid rgba(244, 63, 94, 0.5);
       color: #fda4af;
-      border-radius: 8px;
-      padding: 4px 9px;
+      border-radius: 7px;
+      padding: 3px 8px;
       font-family: inherit;
-      font-size: 10.5px;
-      font-weight: bold;
+      font-size: 10px;
       cursor: pointer;
-      white-space: nowrap;
-    }
-    .del-task-btn:hover {
-      background: #e11d48;
-      color: #fff;
     }
 
     .output-panel {
       background: rgba(6, 17, 40, 0.94);
-      border: 1px solid rgba(192, 132, 252, 0.32);
-      border-radius: 12px;
-      padding: 10px;
-      margin-bottom: 10px;
-      font-size: 11px;
-    }
-    .output-panel-title {
-      font-size: 11.5px;
-      font-weight: bold;
-      color: #00f5ff;
-      margin-bottom: 7px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
+      border: 1px solid rgba(192, 132, 252, 0.3);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 10.5px;
     }
     .log-entry-item {
-      background: rgba(12, 28, 62, 0.85);
-      border: 1px solid rgba(148, 163, 184, 0.16);
-      border-radius: 9px;
-      padding: 6px 9px;
-      margin-bottom: 5px;
-      line-height: 1.5;
+      padding: 4px 0;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.12);
     }
-    .log-entry-item:last-child { margin-bottom: 0; }
-    .log-event-badge {
-      display: inline-block;
-      font-size: 9.5px;
-      font-weight: bold;
-      padding: 1px 6px;
-      border-radius: 6px;
-      background: rgba(0, 245, 255, 0.16);
-      color: #00f5ff;
-      margin-left: 5px;
-    }
+    .log-entry-item:last-child { border-bottom: none; }
     .log-output-box {
-      max-height: 110px;
+      max-height: 95px;
       overflow-y: auto;
       background: rgba(3, 9, 22, 0.88);
-      border: 1px solid rgba(0, 245, 255, 0.18);
-      border-radius: 8px;
-      padding: 6px 8px;
+      border-radius: 7px;
+      padding: 6px;
       margin-top: 6px;
       color: #bae6fd;
-      font-size: 10.5px;
-      line-height: 1.45;
+      font-size: 10px;
       white-space: pre-wrap;
       word-break: break-word;
     }
@@ -406,55 +324,38 @@
     .skill-cards-grid {
       display: flex;
       flex-direction: column;
-      gap: 6px;
-      max-height: 175px;
+      gap: 5px;
+      max-height: 155px;
       overflow-y: auto;
-      padding-left: 3px;
-      margin-bottom: 10px;
+      margin-bottom: 8px;
     }
     .skill-chip {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      padding: 8px 10px;
-      border-radius: 11px;
+      padding: 7px 9px;
+      border-radius: 9px;
       background: rgba(9, 23, 52, 0.88);
       border: 1px solid rgba(148, 163, 184, 0.2);
       cursor: pointer;
+      font-size: 11px;
     }
     .skill-chip.selected {
-      background: linear-gradient(135deg, rgba(0, 245, 255, 0.18), rgba(168, 85, 247, 0.22));
       border-color: #00f5ff;
-    }
-    .skill-chip-main { display: flex; flex-direction: column; gap: 2px; text-align: right; }
-    .skill-chip-title { font-size: 11.5px; font-weight: bold; color: #f1f5f9; }
-    .skill-chip.selected .skill-chip-title { color: #00f5ff; }
-    .skill-chip-cat { font-size: 10px; color: #94a3b8; }
-    .skill-chip-badge {
-      font-size: 10px;
-      font-weight: bold;
-      padding: 3px 8px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.06);
-      color: #cbd5e1;
-      white-space: nowrap;
-    }
-    .skill-chip.selected .skill-chip-badge {
-      background: linear-gradient(135deg, #00f5ff, #c084fc);
-      color: #030714;
+      background: rgba(0, 245, 255, 0.16);
+      color: #00f5ff;
     }
 
     .act-btn {
       width: 100%;
-      padding: 9px;
-      border-radius: 10px;
+      padding: 8px;
+      border-radius: 9px;
       border: none;
       font-family: inherit;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: bold;
       cursor: pointer;
-      margin-top: 6px;
+      margin-top: 5px;
     }
     .btn-cyber-mix { background: linear-gradient(135deg, #00f5ff, #c084fc); color: #030714; }
     .btn-green { background: #10b981; color: #022c22; }
@@ -463,26 +364,25 @@
     .approval-box {
       background: rgba(9, 23, 52, 0.9);
       border: 1px solid rgba(251, 191, 36, 0.45);
-      border-radius: 12px;
-      padding: 10px;
-      margin-bottom: 8px;
-      font-size: 11px;
+      border-radius: 10px;
+      padding: 8px 10px;
+      margin-bottom: 7px;
+      font-size: 10.5px;
     }
 
     #toast {
       position: fixed;
-      bottom: 16px;
+      bottom: 14px;
       left: 50%;
       transform: translateX(-50%);
-      background: rgba(6, 15, 36, 0.96);
+      background: rgba(6, 15, 36, 0.95);
       border: 1px solid rgba(0, 245, 255, 0.8);
       color: #00f5ff;
-      padding: 8px 18px;
+      padding: 7px 16px;
       border-radius: 999px;
-      font-size: 12px;
+      font-size: 11.5px;
       z-index: 40;
       display: none;
-      box-shadow: 0 0 18px rgba(0, 245, 255, 0.3);
     }
   </style>
 </head>
@@ -492,11 +392,11 @@
 
   <div class="hud-top">
     <div class="hud-pill">
-      <strong class="cyber-title">OFFICE • NEXUS CYBERPUNK</strong>
-      <span id="hud-stats">در حال اتصال...</span>
+      <strong class="cyber-title">NEXUS OFFICE</strong>
+      <span id="hud-stats">...</span>
     </div>
-    <div style="display:flex; gap:8px;">
-      <button class="hud-btn" onclick="resetCamera()">بازنشانی زاویه</button>
+    <div style="display:flex; gap:6px;">
+      <button class="hud-btn" onclick="resetCamera()">زاویه پیش‌فرض</button>
       <button class="hud-btn" onclick="syncState(false)">بروزرسانی</button>
     </div>
   </div>
@@ -544,8 +444,9 @@
     let agentMeshes = new Map();
     let directorHuman = null;
     let aiAgentBot = null;
-    let aiAuraRing = null;
-    let aiCpuPins = [];
+    let aiOuterRing = null;
+    let aiInnerRing = null;
+    let aiCoreOrb = null;
     let ambientParticles = null;
     let slotMeshes = [];
 
@@ -561,10 +462,8 @@
     let seenHandoffKeys = new Set();
     let initialHandoffSyncDone = false;
     let watchAnimUntil = new Map();
-    let processedQueueIds = new Set();
     let selectedSkill = "";
 
-    // ۲ ستون منظم؛ هر ستون شامل ۴ میز (مجموعاً ۸ جایگاه)
     const colLeftX = -10.4;
     const colRightX = -2.2;
     const rowZ = [-8.6, -4.4, -0.2, 4.0];
@@ -578,24 +477,48 @@
     const MANAGER_POS = { x: 8.2, z: 7.4 };
     const AI_AGENT_POS = { x: 8.2, z: -1.8 };
 
-    function getEmployeeDeskCoords(desk, idx = 0) {
-      const fallback = slotCoords[idx % slotCoords.length];
+    function isSlotTaken(candidate, usedCoordsList) {
+      return usedCoordsList.some((u) => Math.hypot(u.x - candidate.x, u.z - candidate.z) < 1.8);
+    }
+
+    function resolveUniqueEmployeeDeskCoords(desk, idx, usedCoordsList) {
       let x = Number(desk?.pos_x);
       let z = Number(desk?.pos_y);
-      if (!Number.isFinite(x) || !Number.isFinite(z) || (x === 0 && z === 0) || x > 0.5) {
-        return { x: fallback.x, z: fallback.z };
-      }
-      const snappedX = Math.abs(x - colLeftX) < Math.abs(x - colRightX) ? colLeftX : colRightX;
-      let snappedZ = rowZ[0];
-      let bestDist = Infinity;
-      for (const rz of rowZ) {
-        const d = Math.abs(z - rz);
-        if (d < bestDist) {
-          bestDist = d;
-          snappedZ = rz;
+
+      if (Number.isFinite(x) && Number.isFinite(z) && !(x === 0 && z === 0) && x <= 0.5) {
+        const snappedX = Math.abs(x - colLeftX) < Math.abs(x - colRightX) ? colLeftX : colRightX;
+        let snappedZ = rowZ[0];
+        let bestDist = Infinity;
+        for (const rz of rowZ) {
+          const d = Math.abs(z - rz);
+          if (d < bestDist) {
+            bestDist = d;
+            snappedZ = rz;
+          }
+        }
+        const snapped = { x: snappedX, z: snappedZ };
+        if (!isSlotTaken(snapped, usedCoordsList)) {
+          usedCoordsList.push(snapped);
+          return snapped;
         }
       }
-      return { x: snappedX, z: snappedZ };
+
+      const preferred = slotCoords[idx % slotCoords.length];
+      if (!isSlotTaken(preferred, usedCoordsList)) {
+        usedCoordsList.push(preferred);
+        return { x: preferred.x, z: preferred.z };
+      }
+
+      for (const pt of slotCoords) {
+        if (!isSlotTaken(pt, usedCoordsList)) {
+          usedCoordsList.push(pt);
+          return { x: pt.x, z: pt.z };
+        }
+      }
+
+      const fallback = { x: colLeftX, z: rowZ[0] + (usedCoordsList.length * 1.4) };
+      usedCoordsList.push(fallback);
+      return fallback;
     }
 
     const scene = new THREE.Scene();
@@ -623,10 +546,6 @@
     const purpleLight = new THREE.PointLight(0xc084fc, 6.2, 48);
     purpleLight.position.set(6.5, 5.8, 5.5);
     scene.add(purpleLight);
-
-    const aiSpotLight = new THREE.PointLight(0xe879f9, 7.2, 22);
-    aiSpotLight.position.set(AI_AGENT_POS.x, 2.8, AI_AGENT_POS.z);
-    scene.add(aiSpotLight);
 
     function buildCyberCity() {
       const cityGroup = new THREE.Group();
@@ -664,21 +583,16 @@
     buildCyberCity();
 
     function buildAmbientParticles() {
-      const count = 140;
+      const count = 120;
       const positions = new Float32Array(count * 3);
       for (let i = 0; i < count; i++) {
         positions[i * 3] = (Math.random() - 0.5) * 22;
-        positions[i * 3 + 1] = 0.6 + Math.random() * 5.2;
+        positions[i * 3 + 1] = 0.6 + Math.random() * 5.0;
         positions[i * 3 + 2] = (Math.random() - 0.5) * 22;
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-      const mat = new THREE.PointsMaterial({
-        color: 0x38bdf8,
-        size: 0.11,
-        transparent: true,
-        opacity: 0.65,
-      });
+      const mat = new THREE.PointsMaterial({ color: 0x38bdf8, size: 0.1, transparent: true, opacity: 0.6 });
       ambientParticles = new THREE.Points(geo, mat);
       scene.add(ambientParticles);
     }
@@ -753,155 +667,62 @@
 
     scene.add(roomGroup);
 
-    function createAiCpuTexture(isFront = false) {
-      const c = document.createElement("canvas");
-      c.width = 512;
-      c.height = 512;
-      const ctx = c.getContext("2d");
-
-      const grad = ctx.createLinearGradient(0, 0, 512, 512);
-      grad.addColorStop(0, "#04162c");
-      grad.addColorStop(0.5, "#072547");
-      grad.addColorStop(1, "#031224");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 512, 512);
-
-      // قاب نئونی آبی روشن
-      ctx.strokeStyle = "#00f0ff";
-      ctx.lineWidth = 12;
-      ctx.strokeRect(20, 20, 472, 472);
-
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 4;
-      ctx.strokeRect(42, 42, 428, 428);
-
-      // مدارهای ریزپردازنده به رنگ آبی نئونی
-      ctx.strokeStyle = "rgba(0, 240, 255, 0.55)";
-      ctx.lineWidth = 3;
-      for (let i = 0; i < 5; i++) {
-        const y = 96 + i * 78;
-        ctx.beginPath();
-        ctx.moveTo(42, y);
-        ctx.lineTo(126, y);
-        ctx.lineTo(156, y + (i % 2 === 0 ? 14 : -14));
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.moveTo(470, y);
-        ctx.lineTo(386, y);
-        ctx.lineTo(356, y + (i % 2 === 0 ? 14 : -14));
-        ctx.stroke();
-      }
-
-      // نوشته درخشان AI با هاله آبی
-      ctx.save();
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.font = isFront ? "900 185px 'Segoe UI', Tahoma, sans-serif" : "900 205px 'Segoe UI', Tahoma, sans-serif";
-      ctx.shadowColor = "#00f0ff";
-      ctx.shadowBlur = 40;
-      ctx.fillStyle = "#7dd3fc";
-      ctx.fillText("AI", 256, 264);
-
-      ctx.shadowColor = "#38bdf8";
-      ctx.shadowBlur = 20;
-      ctx.strokeStyle = "#e0f7ff";
-      ctx.lineWidth = 4;
-      ctx.strokeText("AI", 256, 264);
-      ctx.restore();
-
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      return tex;
-    }
-
-    // ایجنت هوش مصنوعی به‌شکل CPU نئونی آبی با نوشته AI
     function buildAiAgentBot() {
       const group = new THREE.Group();
       group.position.set(AI_AGENT_POS.x, 0, AI_AGENT_POS.z);
 
-      const darkBlueBase = new THREE.MeshStandardMaterial({
-        color: 0x061933,
-        metalness: 0.85,
-        roughness: 0.25,
-      });
-      const blueCpuMat = new THREE.MeshStandardMaterial({
-        color: 0x082f5b,
-        emissive: 0x0284c7,
-        emissiveIntensity: 0.55,
-        metalness: 0.88,
+      const pedestalMat = new THREE.MeshStandardMaterial({
+        color: 0x0b1936,
+        metalness: 0.9,
         roughness: 0.2,
       });
-      const neonBlue = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
-      const skyBlue = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+      const cyanMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff });
+      const violetMat = new THREE.MeshBasicMaterial({ color: 0xc084fc });
 
-      // پایه زیرین آبی تیره + حلقه نئونی آبی
-      const baseDisc = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.32, 0.12, 36), darkBlueBase);
-      baseDisc.position.y = 0.06;
-      group.add(baseDisc);
+      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.25, 0.16, 36), pedestalMat);
+      pedestal.position.y = 0.08;
+      group.add(pedestal);
 
-      const auraRing = new THREE.Mesh(
-        new THREE.RingGeometry(1.22, 1.4, 40),
-        new THREE.MeshBasicMaterial({ color: 0x00f0ff, side: THREE.DoubleSide })
+      const baseGlow = new THREE.Mesh(
+        new THREE.RingGeometry(1.05, 1.28, 36),
+        new THREE.MeshBasicMaterial({ color: 0x00f5ff, side: THREE.DoubleSide })
       );
-      auraRing.rotation.x = -Math.PI / 2;
-      auraRing.position.y = 0.025;
-      group.add(auraRing);
+      baseGlow.rotation.x = -Math.PI / 2;
+      baseGlow.position.y = 0.025;
+      group.add(baseGlow);
 
-      // بدنه اصلی CPU آبی نئونی
-      const cpuGroup = new THREE.Group();
-      cpuGroup.position.set(0, 0.92, 0);
-      group.add(cpuGroup);
+      const holoGroup = new THREE.Group();
+      holoGroup.position.set(0, 1.05, 0);
+      group.add(holoGroup);
 
-      const chipCore = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.92, 1.56), blueCpuMat);
-      cpuGroup.add(chipCore);
-
-      const chipOutline = new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.BoxGeometry(1.6, 0.96, 1.6)),
-        neonBlue
+      const coreOrb = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.42, 1),
+        new THREE.MeshStandardMaterial({
+          color: 0x06b6d4,
+          emissive: 0x00f5ff,
+          emissiveIntensity: 0.75,
+          roughness: 0.15,
+          metalness: 0.7,
+        })
       );
-      cpuGroup.add(chipOutline);
+      holoGroup.add(coreOrb);
 
-      // صفحه بالایی با نوشته AI
-      const topPlate = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.42, 1.42),
-        new THREE.MeshBasicMaterial({ map: createAiCpuTexture(false) })
-      );
-      topPlate.rotation.x = -Math.PI / 2;
-      topPlate.position.y = 0.465;
-      cpuGroup.add(topPlate);
+      const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.82, 0.032, 12, 48), cyanMat);
+      holoGroup.add(outerRing);
 
-      // صفحه جلویی با نوشته AI برای دید مستقیم در نمای ایزومتریک
-      const frontPlate = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.4, 0.78),
-        new THREE.MeshBasicMaterial({ map: createAiCpuTexture(true) })
-      );
-      frontPlate.position.set(0, 0, 0.785);
-      cpuGroup.add(frontPlate);
-
-      // پین‌های آبی نئونی در زیر و اطراف CPU
-      aiCpuPins = [];
-      const pinGeo = new THREE.BoxGeometry(0.06, 0.18, 0.06);
-      for (let i = -2; i <= 2; i++) {
-        const off = i * 0.28;
-        const p1 = new THREE.Mesh(pinGeo, neonBlue);
-        p1.position.set(off, -0.54, 0.7);
-        cpuGroup.add(p1);
-        aiCpuPins.push(p1);
-
-        const p2 = new THREE.Mesh(pinGeo, skyBlue);
-        p2.position.set(off, -0.54, -0.7);
-        cpuGroup.add(p2);
-        aiCpuPins.push(p2);
-      }
+      const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.028, 12, 48), violetMat);
+      innerRing.rotation.x = Math.PI / 3;
+      holoGroup.add(innerRing);
 
       group.traverse((child) => {
         child.userData = { kind: "ai_core" };
       });
 
       scene.add(group);
-      aiAgentBot = cpuGroup;
-      aiAuraRing = auraRing;
+      aiAgentBot = holoGroup;
+      aiOuterRing = outerRing;
+      aiInnerRing = innerRing;
+      aiCoreOrb = coreOrb;
     }
     buildAiAgentBot();
 
@@ -938,13 +759,9 @@
       slotMeshes.forEach((m) => scene.remove(m));
       slotMeshes = [];
 
-      const empDesks = state.desks.filter((d) => d.desk_type !== "manager");
+      const occupiedList = Array.from(deskCoordsMap.values());
       slotCoords.forEach((pt, idx) => {
-        const occupied = empDesks.some((d, dIdx) => {
-          const c = getEmployeeDeskCoords(d, dIdx);
-          return Math.hypot(c.x - pt.x, c.z - pt.z) < 2.2;
-        });
-        if (occupied) return;
+        if (isSlotTaken(pt, occupiedList)) return;
 
         const pad = new THREE.Mesh(
           new THREE.BoxGeometry(2.1, 0.08, 1.9),
@@ -1008,16 +825,11 @@
       }
     }
 
-    function createDesk3D(desk, idx = 0) {
+    function createDesk3D(desk, coords) {
       const isMgr = desk.desk_type === "manager";
       const accentHex = isMgr ? 0xfacc15 : 0x00f5ff;
       const group = new THREE.Group();
-      const coords = isMgr ? MANAGER_POS : getEmployeeDeskCoords(desk, idx);
       group.position.set(coords.x, 0, coords.z);
-
-      if (!isMgr) {
-        deskCoordsMap.set(Number(desk.id), coords);
-      }
 
       const pod = new THREE.Mesh(
         new THREE.BoxGeometry(isMgr ? 3.2 : 2.4, 0.13, isMgr ? 2.2 : 1.9),
@@ -1303,15 +1115,7 @@
       scene.add(line2);
       scene.add(packet);
 
-      routingSequence = {
-        curve1,
-        curve2,
-        line1,
-        line2,
-        packet,
-        phase: 1,
-        t: 0,
-      };
+      routingSequence = { curve1, curve2, line1, line2, packet, phase: 1, t: 0 };
     }
 
     function routeAgentToAgent(fromId, toId) {
@@ -1337,16 +1141,10 @@
 
     function formatAgentLabelSub(agent) {
       const q = Number(agent.queued_work_count || 0);
-      if (agent.status === "working") {
-        return `در حال انجام کار${q ? ` • صف: ${q}` : ""}`;
-      }
-      if (agent.status === "waiting_approval") {
-        return agent.status_label;
-      }
-      if (Number(agent.watch_interval_seconds) > 0) {
-        return `پایش هر ${agent.watch_interval_seconds}s${q ? ` • صف: ${q}` : ""}`;
-      }
-      return `${agent.status_label}${q ? ` • صف: ${q}` : ""}`;
+      if (agent.status === "working") return `فعال${q ? ` • ${q}` : ""}`;
+      if (agent.status === "waiting_approval") return "منتظر تایید";
+      if (Number(agent.watch_interval_seconds) > 0) return `پایش ${agent.watch_interval_seconds}s`;
+      return agent.status_label || "آماده";
     }
 
     function rebuildLabelDOM() {
@@ -1363,13 +1161,13 @@
 
       const cTag = document.createElement("div");
       cTag.className = "world-tag core-tag";
-      cTag.innerHTML = `<div class="title">ایجنت هوش مصنوعی</div><div class="sub">هسته واسط کارمندان و مدیریت</div>`;
+      cTag.innerHTML = `<div class="title">هسته AI</div><div class="sub">واسط ارجاع</div>`;
       labelsLayer.appendChild(cTag);
       labelNodes.core = cTag;
 
       const mTag = document.createElement("div");
       mTag.className = "world-tag manager-tag";
-      mTag.innerHTML = `<div class="title">میز مدیریت • مدیر ارشد</div><div class="sub">بررسی و تایید نهایی</div>`;
+      mTag.innerHTML = `<div class="title">مدیریت</div><div class="sub">تایید نهایی</div>`;
       mTag.onclick = (e) => {
         e.stopPropagation();
         openManagerCard();
@@ -1391,8 +1189,8 @@
         const tag = document.createElement("div");
         tag.className = "world-tag";
         tag.innerHTML = `
-          <div class="title">${agent.name} • ${agent.role_title}</div>
-          <div class="sub" data-sub>${formatAgentLabelSub(agent)}</div>
+          <div class="title">${escapeHtml(agent.name)}</div>
+          <div class="sub" data-sub>${escapeHtml(formatAgentLabelSub(agent))}</div>
         `;
         tag.onclick = (e) => {
           e.stopPropagation();
@@ -1428,7 +1226,7 @@
       if (labelNodes.approval) {
         if (state.pending_approvals.length > 0) {
           labelNodes.approval.style.display = "block";
-          labelNodes.approval.textContent = `${state.pending_approvals.length} منتظر تایید شما`;
+          labelNodes.approval.textContent = `${state.pending_approvals.length} تایید`;
         } else {
           labelNodes.approval.style.display = "none";
         }
@@ -1451,7 +1249,7 @@
       clearRoutingVisuals();
 
       const mgrDesk = getManagerDesk();
-      const mgrMesh = createDesk3D(mgrDesk, 0);
+      const mgrMesh = createDesk3D(mgrDesk, MANAGER_POS);
       deskMeshes.set("manager-desk", mgrMesh);
 
       directorHuman = createHumanCharacter({
@@ -1466,9 +1264,13 @@
       });
       scene.add(directorHuman.group);
 
+      const usedCoordsList = [{ x: MANAGER_POS.x, z: MANAGER_POS.z }, { x: AI_AGENT_POS.x, z: AI_AGENT_POS.z }];
       const empDesks = state.desks.filter((d) => d.desk_type !== "manager");
+
       empDesks.forEach((desk, idx) => {
-        const mesh = createDesk3D(desk, idx);
+        const coords = resolveUniqueEmployeeDeskCoords(desk, idx, usedCoordsList);
+        deskCoordsMap.set(Number(desk.id), coords);
+        const mesh = createDesk3D(desk, coords);
         deskMeshes.set(desk.id, mesh);
       });
 
@@ -1476,8 +1278,17 @@
 
       state.agents.forEach((agent, idx) => {
         const linkedDeskCoords = deskCoordsMap.get(Number(agent.desk_id));
-        const fallbackSlot = slotCoords[idx % slotCoords.length];
-        const targetCoords = linkedDeskCoords || fallbackSlot;
+        let targetCoords = linkedDeskCoords;
+
+        if (!targetCoords) {
+          const freeSlot = slotCoords.find((pt) => !isSlotTaken(pt, usedCoordsList));
+          if (freeSlot) {
+            usedCoordsList.push(freeSlot);
+            targetCoords = { x: freeSlot.x, z: freeSlot.z };
+          } else {
+            targetCoords = slotCoords[idx % slotCoords.length];
+          }
+        }
 
         const home = new THREE.Vector3(targetCoords.x, 0, targetCoords.z + 1.25);
         const entry = createAgentHuman3D(agent, idx);
@@ -1518,7 +1329,7 @@
       }
 
       if (labelNodes.core) {
-        const scr = projectToScreen(AI_AGENT_POS.x, 2.05, AI_AGENT_POS.z);
+        const scr = projectToScreen(AI_AGENT_POS.x, 1.95, AI_AGENT_POS.z);
         labelNodes.core.style.display = scr.visible ? "block" : "none";
         if (scr.visible) {
           labelNodes.core.style.transform = `translate3d(${scr.x}px, ${scr.y}px, 0) translate(-50%, -100%)`;
@@ -1526,7 +1337,7 @@
       }
 
       if (labelNodes.manager) {
-        const scr = projectToScreen(MANAGER_POS.x, 2.25, MANAGER_POS.z + 1.25);
+        const scr = projectToScreen(MANAGER_POS.x, 2.2, MANAGER_POS.z + 1.25);
         labelNodes.manager.style.display = scr.visible ? "block" : "none";
         if (scr.visible) {
           labelNodes.manager.style.transform = `translate3d(${scr.x}px, ${scr.y}px, 0) translate(-50%, -100%)`;
@@ -1534,7 +1345,7 @@
       }
 
       if (labelNodes.approval && state.pending_approvals.length > 0) {
-        const scr = projectToScreen(MANAGER_POS.x, 2.75, MANAGER_POS.z + 1.25);
+        const scr = projectToScreen(MANAGER_POS.x, 2.65, MANAGER_POS.z + 1.25);
         labelNodes.approval.style.display = scr.visible ? "block" : "none";
         if (scr.visible) {
           labelNodes.approval.style.transform = `translate3d(${scr.x}px, ${scr.y}px, 0) translate(-50%, -100%)`;
@@ -1542,42 +1353,39 @@
       }
 
       const placedRects = [];
-      let idx = 0;
       agentMeshes.forEach((entry, agentId) => {
         const tag = labelNodes.agents.get(agentId);
         if (!tag) return;
         const p = entry.basePos;
-        const scr = projectToScreen(p.x, p.y + 1.95, p.z);
+        const scr = projectToScreen(p.x, p.y + 1.9, p.z);
         tag.style.display = scr.visible ? "block" : "none";
         if (!scr.visible) return;
 
-        const w = tag.offsetWidth || 160;
-        const h = tag.offsetHeight || 38;
+        const w = tag.offsetWidth || 120;
+        const h = tag.offsetHeight || 30;
         let lx = scr.x;
-        let ly = scr.y - (idx % 2 === 0 ? 0 : 12);
+        let ly = scr.y;
 
-        for (let attempt = 0; attempt < 8; attempt++) {
-          const left = lx - w / 2 - 4;
-          const right = lx + w / 2 + 4;
-          const top = ly - h - 4;
-          const bottom = ly + 4;
-
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const left = lx - w / 2 - 3;
+          const right = lx + w / 2 + 3;
+          const top = ly - h - 3;
+          const bottom = ly + 3;
           const overlaps = placedRects.some(
             (r) => !(right < r.left || left > r.right || bottom < r.top || top > r.bottom)
           );
           if (!overlaps) break;
-          ly -= h + 8;
+          ly -= h + 5;
         }
 
         placedRects.push({
-          left: lx - w / 2 - 4,
-          right: lx + w / 2 + 4,
-          top: ly - h - 4,
-          bottom: ly + 4,
+          left: lx - w / 2 - 3,
+          right: lx + w / 2 + 3,
+          top: ly - h - 3,
+          bottom: ly + 3,
         });
 
         tag.style.transform = `translate3d(${lx}px, ${ly}px, 0) translate(-50%, -100%)`;
-        idx++;
       });
     }
 
@@ -1604,18 +1412,12 @@
       const info = hits[0].object.userData;
       if (!info || !info.kind) return;
 
-      if (info.kind === "slot") {
-        openSlotCard(info.x, info.z);
-      } else if (info.kind === "agent") {
-        openAgentCard(info.agent, "work");
-      } else if (info.kind === "manager") {
-        openManagerCard();
-      } else if (info.kind === "desk") {
-        if (info.desk.desk_type === "manager") {
-          openManagerCard();
-        } else {
-          openDeskCard(info.desk);
-        }
+      if (info.kind === "slot") openSlotCard(info.x, info.z);
+      else if (info.kind === "agent") openAgentCard(info.agent, "work");
+      else if (info.kind === "manager") openManagerCard();
+      else if (info.kind === "desk") {
+        if (info.desk.desk_type === "manager") openManagerCard();
+        else openDeskCard(info.desk);
       }
     });
 
@@ -1682,20 +1484,20 @@
 
     function generateAgentIdentity(skillCode) {
       const skillRoleMap = {
-        news_aggregator: { role: "کارمند جمع‌آوری اطلاعات", names: ["سارا", "نگار", "آوا"] },
-        news_impact_summarizer: { role: "کارمند خلاصه‌سازی اخبار", names: ["الهام", "مریم", "هلیا"] },
-        btc_relative_performers: { role: "کارمند مقایسه با BTC", names: ["آرش", "رادین", "سام"] },
-        gem_opportunity_scanner: { role: "کارمند شکار فرصت کریپتو", names: ["نیما", "کیان", "پارسا"] },
-        onchain_metrics_analyzer: { role: "کارمند تحلیل آن‌چین", names: ["سپهر", "دانیال", "مانی"] },
-        token_unlock_and_catalyst_tracker: { role: "کارمند رصد رویداد و آنلاک", names: ["سهراب", "امیر", "آریان"] },
-        fetch_forex_data: { role: "کارمند داده و تحلیل فارکس", names: ["فرهاد", "بهراد", "شایان"] },
-        economic_calendar_monitor: { role: "کارمند تقویم اقتصادی", names: ["کاوه", "پویا", "ماهان"] },
-        instagram_content_writer: { role: "کارمند محتوای اینستاگرام", names: ["رها", "باران", "آناهیتا"] },
-        telegram_channel_publisher: { role: "کارمند کانال تلگرام", names: ["مبین", "سینا", "عرفان"] },
-        whatsapp_messenger: { role: "کارمند پیام‌رسان واتساپ", names: ["یاسمن", "نسترن", "مهسا"] },
-        visual_card_brief_generator: { role: "کارمند سناریوی پست و استوری", names: ["ترانه", "دلارام", "آیدا"] },
-        position_size_calculator: { role: "کارمند محاسبه ریسک و حجم", names: ["دارا", "سروش", "امید"] },
-        trade_journal_recorder: { role: "کارمند ثبت ژورنال و گزارش", names: ["بهار", "ندا", "سحر"] },
+        news_aggregator: { role: "جمع‌آوری اخبار", names: ["سارا", "نگار", "آوا"] },
+        news_impact_summarizer: { role: "خلاصه اخبار", names: ["الهام", "مریم", "هلیا"] },
+        btc_relative_performers: { role: "مقایسه BTC", names: ["آرش", "رادین", "سام"] },
+        gem_opportunity_scanner: { role: "شکار فرصت کریپتو", names: ["نیما", "کیان", "پارسا"] },
+        onchain_metrics_analyzer: { role: "تحلیل آن‌چین", names: ["سپهر", "دانیال", "مانی"] },
+        token_unlock_and_catalyst_tracker: { role: "رصد آنلاک", names: ["سهراب", "امیر", "آریان"] },
+        fetch_forex_data: { role: "داده فارکس", names: ["فرهاد", "بهراد", "شایان"] },
+        economic_calendar_monitor: { role: "تقویم اقتصادی", names: ["کاوه", "پویا", "ماهان"] },
+        instagram_content_writer: { role: "محتوای اینستاگرام", names: ["رها", "باران", "آناهیتا"] },
+        telegram_channel_publisher: { role: "کانال تلگرام", names: ["مبین", "سینا", "عرفان"] },
+        whatsapp_messenger: { role: "واتساپ", names: ["یاسمن", "نسترن", "مهسا"] },
+        visual_card_brief_generator: { role: "طراحی محتوا", names: ["ترانه", "دلارام", "آیدا"] },
+        position_size_calculator: { role: "محاسبه حجم", names: ["دارا", "سروش", "امید"] },
+        trade_journal_recorder: { role: "ژورنال معاملاتی", names: ["بهار", "ندا", "سحر"] },
       };
 
       const usedNames = new Set(state.agents.map((a) => a.name));
@@ -1707,7 +1509,7 @@
 
       const fallbackNames = ["آرش", "سارا", "نیما", "رها", "امیر", "نگار"];
       const chosen = fallbackNames.find((n) => !usedNames.has(n)) || `کارمند ${state.agents.length + 1}`;
-      return { name: chosen, role_title: "کارمند تک‌وظیفه" };
+      return { name: chosen, role_title: "کارمند" };
     }
 
     function escapeHtml(text) {
@@ -1721,69 +1523,23 @@
     window.executeAgentQueuedTasks = async function (agentId, showToastMsg = true) {
       const agent = state.agents.find((a) => Number(a.id) === Number(agentId));
       if (!agent) return false;
-      const skillCode = (agent.skills && agent.skills[0]) || agent.watch_skill_code || "";
-      if (!skillCode) return false;
-
-      const openItems = (state.work_items || []).filter(
-        (w) =>
-          Number(w.current_agent_id) === Number(agentId) &&
-          !["completed", "failed", "cancelled", "done"].includes(String(w.state || "").toLowerCase())
-      );
 
       watchAnimUntil.set(Number(agentId), performance.now() + 3000);
-
-      const endpoints = [
-        `/api/office/agents/${agentId}/process-queue/`,
-        `/api/office/agents/${agentId}/run-queued/`,
-      ];
-
       let handled = false;
-      for (const ep of endpoints) {
-        try {
-          const r = await fetch(ep, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ agent_id: Number(agentId) }),
-          });
-          if (r.ok) {
-            const d = await r.json();
-            if (d && d.ok !== false) {
-              handled = true;
-              break;
-            }
-          }
-        } catch (_) {}
-      }
-
-      if (!handled && openItems.length > 0) {
-        const targetItem = openItems[0];
-        const runEndpoints = [
-          `/api/office/work-items/${targetItem.id}/run/`,
-          `/api/office/work-items/${targetItem.id}/execute/`,
-          `/api/office/work-items/${targetItem.id}/start/`,
-        ];
-        for (const rep of runEndpoints) {
-          try {
-            const r = await fetch(rep, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ agent_id: Number(agentId), skill_code: skillCode }),
-            });
-            if (r.ok) {
-              const d = await r.json();
-              if (d && d.ok !== false) {
-                handled = true;
-                break;
-              }
-            }
-          } catch (_) {}
+      try {
+        const r = await fetch(`/api/office/agents/${agentId}/process-queue/`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ agent_id: Number(agentId) }),
+        });
+        if (r.ok) {
+          const d = await r.json();
+          handled = Boolean(d && d.ok !== false);
         }
-      }
+      } catch (_) {}
 
       await syncState(false);
-      if (showToastMsg) {
-        toast(handled ? "پرونده کارمند اجرا شد." : "درخواست اجرای صف ارسال شد.");
-      }
+      if (showToastMsg) toast(handled ? "صف پردازش شد." : "خطا در اجرای صف.");
       if (modalBackdrop.classList.contains("open")) {
         const updatedAgent = state.agents.find((a) => Number(a.id) === Number(agentId));
         if (updatedAgent) openAgentCard(updatedAgent, "tasks");
@@ -1795,15 +1551,18 @@
       const agent = state.agents.find((a) => Number(a.id) === Number(agentId));
       const queueCount = Number(agent?.queued_work_count || 0);
       const items = (state.work_items || []).filter(
-        (w) => !agentId || Number(w.current_agent_id) === Number(agentId) || (w.output_log || []).some((e) => Number(e?.meta?.agent_id) === Number(agentId))
+        (w) =>
+          !agentId ||
+          Number(w.current_agent_id) === Number(agentId) ||
+          (w.output_log || []).some((e) => Number(e?.meta?.agent_id) === Number(agentId))
       );
 
       const runQueueBtn = agentId
-        ? `<button class="act-btn btn-cyber-mix" style="margin-bottom:8px;" onclick="executeAgentQueuedTasks(${agentId}, true)">اجرای پرونده‌های صف (${queueCount})</button>`
+        ? `<button class="act-btn btn-cyber-mix" style="margin-bottom:6px;" onclick="executeAgentQueuedTasks(${agentId}, true)">اجرای صف (${queueCount})</button>`
         : "";
 
       if (!items.length) {
-        return `${runQueueBtn}<div style="color:#94a3b8; font-size:11px; margin-bottom:8px;">تسکی برای نمایش وجود ندارد.</div>`;
+        return `${runQueueBtn}<div style="color:#94a3b8; font-size:10.5px; margin-bottom:6px;">تسکی ثبت نشده است.</div>`;
       }
       return `
         ${runQueueBtn}
@@ -1811,10 +1570,10 @@
           ${items.map((w) => `
             <div class="task-row">
               <div style="min-width:0;">
-                <div class="task-row-title">#${w.id} • ${escapeHtml(w.title)}</div>
-                <div class="task-row-sub">${escapeHtml(w.state_label || w.state || "")}</div>
+                <div style="font-weight:bold; color:#f1f5f9;">#${w.id} • ${escapeHtml(w.title)}</div>
+                <div style="color:#94a3b8; font-size:9.5px;">${escapeHtml(w.state_label || w.state || "")}</div>
               </div>
-              <button class="del-task-btn" onclick="deleteTask(${w.id}, ${agentId || "null"})">حذف تسک</button>
+              <button class="del-task-btn" onclick="deleteTask(${w.id}, ${agentId || "null"})">حذف</button>
             </div>
           `).join("")}
         </div>
@@ -1828,7 +1587,7 @@
       });
       const data = await res.json();
       if (data.ok) {
-        toast("تسک حذف شد.");
+        toast("حذف شد.");
         await syncState(false);
         if (currentAgentId) {
           const updatedAgent = state.agents.find((a) => Number(a.id) === Number(currentAgentId));
@@ -1836,8 +1595,6 @@
             openAgentCard(updatedAgent, "tasks");
           }
         }
-      } else {
-        toast(data.error || "خطا در حذف تسک.");
       }
     };
 
@@ -1848,41 +1605,39 @@
       });
 
       if (!relatedItems.length) {
-        return `
-          <div class="output-panel">
-            <div class="output-panel-title"><span>خروجی و لاگ</span></div>
-            <div style="color:#94a3b8;">هنوز کاری برای این کارمند ثبت یا اجرا نشده است.</div>
-          </div>
-        `;
+        return `<div class="output-panel" style="color:#94a3b8;">خروجی یا لاگی ثبت نشده است.</div>`;
       }
 
-      const latestItem = relatedItems[0];
-      const logs = Array.isArray(latestItem.output_log) ? latestItem.output_log : [];
-      let outputDetail = "";
+      const itemWithDetails =
+        relatedItems.find((w) => {
+          const logs = Array.isArray(w.output_log) ? w.output_log : [];
+          const hasData = logs.some((e) => e?.meta?.data && typeof e.meta.data === "object");
+          const hasPayload = w.payload && Object.keys(w.payload).length > 0;
+          return logs.length > 0 || hasData || hasPayload;
+        }) || relatedItems[0];
+
+      const logs = Array.isArray(itemWithDetails.output_log) ? itemWithDetails.output_log : [];
       const lastLog = logs.length ? logs[logs.length - 1] : null;
+      let outputDetail = "";
       if (lastLog?.meta?.data && typeof lastLog.meta.data === "object") {
         outputDetail = JSON.stringify(lastLog.meta.data, null, 2);
-      } else if (latestItem.payload && Object.keys(latestItem.payload).length > 0) {
-        outputDetail = JSON.stringify(latestItem.payload, null, 2);
+      } else if (itemWithDetails.payload && Object.keys(itemWithDetails.payload).length > 0) {
+        outputDetail = JSON.stringify(itemWithDetails.payload, null, 2);
       }
 
       const recentLogsHtml = logs
-        .slice(-3)
+        .slice(-2)
         .reverse()
         .map((entry) => `
           <div class="log-entry-item">
-            <span class="log-event-badge">${escapeHtml(entry.event || "LOG")}</span>
-            <span>${escapeHtml(entry.message || "")}</span>
+            <b>[${escapeHtml(entry.event || "LOG")}]</b> ${escapeHtml(entry.message || "")}
           </div>
         `)
         .join("");
 
       return `
         <div class="output-panel">
-          <div class="output-panel-title">
-            <span>خروجی و لاگ (#${latestItem.id})</span>
-            <span style="color:#c084fc; font-size:10px;">${escapeHtml(latestItem.state_label || latestItem.state || "")}</span>
-          </div>
+          <div style="font-weight:bold; color:#00f5ff; margin-bottom:4px;">لاگ #${itemWithDetails.id}</div>
           ${recentLogsHtml}
           ${outputDetail ? `<div class="log-output-box">${escapeHtml(outputDetail)}</div>` : ""}
         </div>
@@ -1890,13 +1645,13 @@
     }
 
     function openSlotCard(x, z) {
-      cardTitle.textContent = "ساخت میز جدید";
+      cardTitle.textContent = "میز جدید";
       cardBody.innerHTML = `
         <div class="field">
-          <label>نام میز کارمند</label>
-          <input id="slot-desk-name" placeholder="مثلاً میز تحلیل بازار یا تولید محتوا" />
+          <label>نام میز</label>
+          <input id="slot-desk-name" placeholder="نام میز" />
         </div>
-        <button class="act-btn btn-cyber-mix" onclick="submitNewDesk(${x}, ${z})">ساخت میز</button>
+        <button class="act-btn btn-cyber-mix" onclick="submitNewDesk(${x}, ${z})">ساخت</button>
       `;
       openModal();
     }
@@ -1920,12 +1675,8 @@
     window.selectSingleSkillCard = function (codeName) {
       selectedSkill = codeName;
       document.querySelectorAll(".skill-chip").forEach((chip) => {
-        const active = chip.dataset.code === selectedSkill;
-        chip.classList.toggle("selected", active);
-        const badge = chip.querySelector(".skill-chip-badge");
-        if (badge) badge.textContent = active ? "انتخاب شد ✓" : "انتخاب";
+        chip.classList.toggle("selected", chip.dataset.code === selectedSkill);
       });
-
       const iden = generateAgentIdentity(selectedSkill);
       const nameInput = document.getElementById("desk-agent-name");
       const roleInput = document.getElementById("desk-agent-role");
@@ -1938,40 +1689,37 @@
       selectedSkill = firstSkillCode;
       const initialIden = generateAgentIdentity(selectedSkill);
 
-      cardTitle.textContent = `استقرار کارمند • ${desk.name}`;
+      cardTitle.textContent = `استقرار • ${desk.name}`;
       cardBody.innerHTML = `
         <div class="field">
           <label>نام کارمند</label>
           <input id="desk-agent-name" value="${escapeHtml(initialIden.name)}" oninput="this.dataset.manual='1'" />
         </div>
         <div class="field">
-          <label>نقش کارمند</label>
+          <label>نقش</label>
           <input id="desk-agent-role" value="${escapeHtml(initialIden.role_title)}" oninput="this.dataset.manual='1'" />
         </div>
         <div class="field">
-          <label>مهارت اختصاصی (فقط ۱ مهارت)</label>
+          <label>مهارت</label>
           <div class="skill-cards-grid">
             ${state.skills.map((s) => {
               const isSel = s.code_name === selectedSkill;
               return `
                 <div class="skill-chip ${isSel ? "selected" : ""}" data-code="${escapeHtml(s.code_name)}" onclick="selectSingleSkillCard('${escapeHtml(s.code_name)}')">
-                  <div class="skill-chip-main">
-                    <span class="skill-chip-title">${escapeHtml(s.title)}</span>
-                    <span class="skill-chip-cat">${escapeHtml(s.category)}</span>
-                  </div>
-                  <span class="skill-chip-badge">${isSel ? "انتخاب شد ✓" : "انتخاب"}</span>
+                  <span>${escapeHtml(s.title)}</span>
+                  <span>${isSel ? "✓" : ""}</span>
                 </div>
               `;
             }).join("")}
           </div>
         </div>
-        <button class="act-btn btn-cyber-mix" onclick="submitNewAgent(${desk.id})">استقرار روی میز</button>
+        <button class="act-btn btn-cyber-mix" onclick="submitNewAgent(${desk.id})">استقرار</button>
       `;
       openModal();
     }
 
     window.submitNewAgent = async function (deskId) {
-      if (!selectedSkill) return toast("لطفاً ۱ مهارت انتخاب کنید.");
+      if (!selectedSkill) return toast("مهارت انتخاب کنید.");
       const autoIden = generateAgentIdentity(selectedSkill);
       const name = (document.getElementById("desk-agent-name").value || "").trim() || autoIden.name;
       const role_title = (document.getElementById("desk-agent-role").value || "").trim() || autoIden.role_title;
@@ -1984,7 +1732,7 @@
       const data = await res.json();
       if (data.ok) {
         closeCard();
-        toast("کارمند مستقر شد.");
+        toast("مستقر شد.");
         await syncState(true);
       }
     };
@@ -1993,79 +1741,72 @@
       cardTitle.textContent = `${agent.name} • ${agent.role_title}`;
       const assignedCode = (agent.skills && agent.skills[0]) || "";
       const assignedSkillObj = state.skills.find((s) => s.code_name === assignedCode);
-      const assignedTitle = assignedSkillObj ? assignedSkillObj.title : (assignedCode || "تعیین نشده");
+      const assignedTitle = assignedSkillObj ? assignedSkillObj.title : (assignedCode || "—");
 
       const otherAgents = state.agents
         .filter((a) => Number(a.id) !== Number(agent.id))
-        .map((a) => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.role_title)})</option>`)
+        .map((a) => `<option value="${a.id}">${escapeHtml(a.name)}</option>`)
         .join("");
-
-      const runAutoHandoffOpts = `<option value="">بدون ارجاع پس از تکمیل</option>` + otherAgents;
 
       const allCandidateTasks = (state.work_items || []).filter(
         (w) => !String(w.title || "").startsWith("[پایش #")
       );
       const watchTaskOpts = allCandidateTasks.length
-        ? allCandidateTasks
-            .map((w) => `<option value="${w.id}">#${w.id} - ${escapeHtml(w.title)}</option>`)
-            .join("")
-        : `<option value="">تسکی ثبت نشده است</option>`;
+        ? allCandidateTasks.map((w) => `<option value="${w.id}">#${w.id} - ${escapeHtml(w.title)}</option>`).join("")
+        : `<option value="">بدون تسک</option>`;
 
       const savedWatchHandoffId = allCandidateTasks[0]?.payload?.handoff_to_agent_id || "";
       const watchAutoHandoffOpts =
-        `<option value="">بدون ارجاع خودکار</option>` +
+        `<option value="">بدون ارجاع</option>` +
         state.agents
           .filter((a) => Number(a.id) !== Number(agent.id))
-          .map((a) => {
-            const sel = Number(savedWatchHandoffId) === Number(a.id) ? "selected" : "";
-            return `<option value="${a.id}" ${sel}>${escapeHtml(a.name)} (${escapeHtml(a.role_title)})</option>`;
-          })
+          .map((a) => `<option value="${a.id}" ${Number(savedWatchHandoffId) === Number(a.id) ? "selected" : ""}>${escapeHtml(a.name)}</option>`)
           .join("");
 
       cardBody.innerHTML = `
         <div class="auto-preview">
-          وضعیت: <b>${escapeHtml(agent.status_label)}</b> • مهارت: <b>${escapeHtml(assignedTitle)}</b> • صف: <b>${Number(agent.queued_work_count || 0)}</b>
+          <b>${escapeHtml(agent.status_label)}</b> • ${escapeHtml(assignedTitle)} • صف: <b>${Number(agent.queued_work_count || 0)}</b>
         </div>
 
         <div class="modal-tabs">
-          <button class="modal-tab-btn ${defaultTab === "work" ? "active" : ""}" data-tab="work" onclick="switchModalTab('work')">وظیفه جدید</button>
-          <button class="modal-tab-btn ${defaultTab === "watch" ? "active" : ""}" data-tab="watch" onclick="switchModalTab('watch')">پایش دوره‌ای</button>
-          <button class="modal-tab-btn ${defaultTab === "tasks" ? "active" : ""}" data-tab="tasks" onclick="switchModalTab('tasks')">تسک‌ها و لاگ</button>
+          <button class="modal-tab-btn ${defaultTab === "work" ? "active" : ""}" data-tab="work" onclick="switchModalTab('work')">وظیفه</button>
+          <button class="modal-tab-btn ${defaultTab === "watch" ? "active" : ""}" data-tab="watch" onclick="switchModalTab('watch')">پایش</button>
+          <button class="modal-tab-btn ${defaultTab === "tasks" ? "active" : ""}" data-tab="tasks" onclick="switchModalTab('tasks')">لاگ</button>
         </div>
 
         <input type="hidden" id="ag-skill" value="${escapeHtml(assignedCode)}" />
 
         <div class="tab-pane ${defaultTab === "work" ? "active" : ""}" data-pane="work">
           <div class="field">
-            <label>عنوان وظیفه</label>
-            <input id="ag-work-title" placeholder="مثلاً تحلیل BTC یا اخبار امروز" />
+            <label>عنوان</label>
+            <input id="ag-work-title" placeholder="عنوان وظیفه" />
           </div>
           <div class="field">
-            <label>موضوع / هدف</label>
-            <input id="ag-work-focus" placeholder="مثلاً BTC، EURUSD یا موضوع مورد نظر" />
+            <label>موضوع</label>
+            <input id="ag-work-focus" placeholder="موضوع / نماد" />
           </div>
           <div class="field">
-            <label>ارجاع خودکار پس از تکمیل (از طریق ایجنت هوش مصنوعی)</label>
-            <select id="ag-run-handoff-to">${runAutoHandoffOpts}</select>
+            <label>ارجاع به (از طریق هسته AI)</label>
+            <select id="ag-run-handoff-to"><option value="">بدون ارجاع</option>${otherAgents}</select>
           </div>
-          <button class="act-btn btn-cyber-mix" onclick="runAgentSkill(${agent.id})">ساخت و اجرای وظیفه</button>
+          <button class="act-btn btn-cyber-mix" onclick="runAgentSkill(${agent.id})">اجرا</button>
         </div>
 
         <div class="tab-pane ${defaultTab === "watch" ? "active" : ""}" data-pane="watch">
           <div class="field">
-            <label>انتخاب تسک</label>
+            <label>تسک</label>
             <select id="ag-watch-work-id">${watchTaskOpts}</select>
           </div>
           <div class="field">
-            <label>بازه زمانی تکرار (ثانیه)</label>
+            <label>بازه (ثانیه)</label>
             <input id="ag-watch-interval" type="number" min="5" value="${Number(agent.watch_interval_seconds) > 0 ? Number(agent.watch_interval_seconds) : 15}" />
           </div>
           <div class="field">
-            <label>ارجاع خودکار پس از تکمیل</label>
+            <label>ارجاع خودکار</label>
             <select id="ag-watch-handoff-to">${watchAutoHandoffOpts}</select>
           </div>
-          <button class="act-btn btn-cyber-mix" onclick="saveAgentWatch(${agent.id})">شروع پایش دوره‌ای</button>
-          <button class="act-btn btn-red" onclick="stopAgentWatch(${agent.id})">توقف پایش دوره‌ای</button>
+          <button class="act-btn btn-cyber-mix" onclick="saveAgentWatch(${agent.id})">شروع پایش</button>
+          <button class="act-btn btn-red" onclick="stopAgentWatch(${agent.id})">توقف</button>
         </div>
 
         <div class="tab-pane ${defaultTab === "tasks" ? "active" : ""}" data-pane="tasks">
@@ -2077,11 +1818,11 @@
     }
 
     window.runAgentSkill = async function (agentId) {
-      const title = document.getElementById("ag-work-title").value.trim() || "وظیفه اختصاصی";
+      const title = document.getElementById("ag-work-title").value.trim() || "وظیفه";
       const focus = document.getElementById("ag-work-focus").value.trim();
       const skill_code = document.getElementById("ag-skill").value;
       const handoff_to_agent_id = document.getElementById("ag-run-handoff-to")?.value || null;
-      if (!skill_code) return toast("این کارمند مهارت اختصاصی ندارد.");
+      if (!skill_code) return toast("مهارت تنظیم نشده است.");
 
       const payload = focus ? { topic: focus, symbol: focus, pair: focus } : {};
       if (handoff_to_agent_id) payload.handoff_to_agent_id = Number(handoff_to_agent_id);
@@ -2102,17 +1843,18 @@
       });
       const data = await res.json();
       if (data.ok) {
-        toast("وظیفه انجام شد.");
+        toast("انجام شد.");
         await syncState(false);
-        if (data.handed_off_to_agent_id) {
-          routeAgentToAgent(agentId, data.handed_off_to_agent_id);
+        const targetHandoff = data.handed_off_to_agent_id || (handoff_to_agent_id ? Number(handoff_to_agent_id) : null);
+        if (targetHandoff) {
+          routeAgentToAgent(agentId, targetHandoff);
         }
         const updatedAgent = state.agents.find((a) => Number(a.id) === Number(agentId));
         if (updatedAgent && modalBackdrop.classList.contains("open")) {
           openAgentCard(updatedAgent, "tasks");
         }
       } else {
-        toast(data.error || "خطا در اجرای وظیفه.");
+        toast(data.error || "خطا");
       }
     };
 
@@ -2123,36 +1865,23 @@
       const handoff_raw = document.getElementById("ag-watch-handoff-to")?.value || "";
       const handoff_to_agent_id = handoff_raw ? Number(handoff_raw) : null;
 
-      if (!work_item_id) return toast("ابتدا یک تسک بسازید و انتخاب کنید.");
-      if (interval_seconds <= 0) return toast("بازه زمانی را بزرگ‌تر از ۰ وارد کنید.");
+      if (!work_item_id) return toast("تسک انتخاب کنید.");
+      if (interval_seconds <= 0) return toast("بازه نامعتبر است.");
 
       const selectedTask = (state.work_items || []).find((w) => Number(w.id) === Number(work_item_id));
-      const focus =
-        selectedTask?.payload?.topic ||
-        selectedTask?.payload?.symbol ||
-        selectedTask?.payload?.pair ||
-        selectedTask?.title ||
-        "";
+      const focus = selectedTask?.payload?.topic || selectedTask?.payload?.symbol || selectedTask?.title || "";
 
       const res = await fetch(`/api/office/agents/${agentId}/watch/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          skill_code,
-          work_item_id: Number(work_item_id),
-          focus,
-          interval_seconds,
-          handoff_to_agent_id,
-        }),
+        body: JSON.stringify({ skill_code, work_item_id: Number(work_item_id), focus, interval_seconds, handoff_to_agent_id }),
       });
       const data = await res.json();
       if (data.ok) {
         watchAnimUntil.set(Number(agentId), performance.now() + 2000);
         closeCard();
-        toast("پایش دوره‌ای فعال شد.");
+        toast("پایش فعال شد.");
         await syncState(false);
-      } else {
-        toast(data.error || "خطا در تنظیم پایش.");
       }
     };
 
@@ -2166,39 +1895,39 @@
       if (data.ok) {
         watchAnimUntil.delete(Number(agentId));
         closeCard();
-        toast("پایش دوره‌ای متوقف شد.");
+        toast("متوقف شد.");
         await syncState(false);
       }
     };
 
     function openManagerCard() {
-      cardTitle.textContent = "میز مدیریت • مدیر ارشد";
+      cardTitle.textContent = "مدیریت";
       const agentOptions = state.agents
         .map((a) => {
           const sk = (a.skills && a.skills[0]) || "";
-          return `<option value="${a.id}" data-skill="${escapeHtml(sk)}">${escapeHtml(a.name)} • ${escapeHtml(a.role_title)}</option>`;
+          return `<option value="${a.id}" data-skill="${escapeHtml(sk)}">${escapeHtml(a.name)}</option>`;
         })
         .join("");
 
       const delegateSection = state.agents.length
         ? `
-          <div class="auto-preview" style="margin-bottom:12px;">
-            <div style="font-weight:bold; color:#00f5ff; margin-bottom:6px;">ارجاع کار از طریق ایجنت هوش مصنوعی به کارمند</div>
+          <div class="auto-preview">
+            <div style="font-weight:bold; color:#00f5ff; margin-bottom:5px;">ارجاع از طریق هسته AI</div>
             <div class="field">
-              <label>انتخاب کارمند مقصد</label>
+              <label>مقصد</label>
               <select id="mgr-target-agent">${agentOptions}</select>
             </div>
             <div class="field">
-              <label>عنوان / موضوع کار</label>
-              <input id="mgr-task-title" placeholder="مثلاً بررسی فرصت‌های BTC یا ارسال گزارش" />
+              <label>عنوان</label>
+              <input id="mgr-task-title" placeholder="عنوان کار" />
             </div>
-            <button class="act-btn btn-cyber-mix" onclick="managerDelegateThroughAi()">ارسال از طریق ایجنت AI</button>
+            <button class="act-btn btn-cyber-mix" onclick="managerDelegateThroughAi()">ارجاع کار</button>
           </div>
         `
         : "";
 
       if (!state.pending_approvals.length) {
-        cardBody.innerHTML = `${delegateSection}<div style="font-size:12px; color:#94a3b8;">درخواست تایید فعالی روی میز مدیریت نیست.</div>`;
+        cardBody.innerHTML = `${delegateSection}<div style="font-size:11px; color:#94a3b8;">درخواستی در انتظار تایید نیست.</div>`;
       } else {
         cardBody.innerHTML =
           delegateSection +
@@ -2206,8 +1935,8 @@
             .map(
               (app) => `
           <div class="approval-box">
-            <div><b>${escapeHtml(app.action_name)}</b> (${escapeHtml(app.requested_by_name || "")})</div>
-            <div style="color:#f8fafc; margin:4px 0 8px;">${escapeHtml(app.summary)}</div>
+            <div><b>${escapeHtml(app.action_name)}</b></div>
+            <div style="margin:4px 0 6px;">${escapeHtml(app.summary)}</div>
             <div style="display:flex; gap:6px;">
               <button class="act-btn btn-green" style="margin:0;" onclick="decideApproval(${app.id}, true)">تایید</button>
               <button class="act-btn btn-red" style="margin:0;" onclick="decideApproval(${app.id}, false)">رد</button>
@@ -2225,31 +1954,25 @@
       const agentId = Number(sel?.value || 0);
       const opt = sel?.options[sel.selectedIndex];
       const skillCode = opt?.dataset?.skill || "";
-      const title = (document.getElementById("mgr-task-title")?.value || "").trim() || "کار ارجاعی مدیریت";
+      const title = (document.getElementById("mgr-task-title")?.value || "").trim() || "ارجاع مدیریت";
 
-      if (!agentId) return toast("کارمندی انتخاب نشده است.");
-      if (!skillCode) return toast("این کارمند مهارت اختصاصی ندارد.");
+      if (!agentId) return toast("مقصد را انتخاب کنید.");
+      if (!skillCode) return toast("مهارت تنظیم نشده است.");
 
       const payload = { topic: title, symbol: title, routed_via: "ai_agent_bridge", from_role: "manager" };
       const res = await fetch("/api/office/work-items/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title,
-          agent_id: agentId,
-          skill_code: skillCode,
-          payload,
-          params: payload,
-        }),
+        body: JSON.stringify({ title, agent_id: agentId, skill_code: skillCode, payload, params: payload }),
       });
       const data = await res.json();
       if (data.ok) {
         closeCard();
-        toast("کار از طریق ایجنت هوش مصنوعی به کارمند ارجاع و اجرا شد.");
+        toast("ارجاع انجام شد.");
         await syncState(false);
         routeManagerToAgent(agentId);
       } else {
-        toast(data.error || "خطا در ارجاع کار.");
+        toast(data.error || "خطا");
       }
     };
 
@@ -2272,11 +1995,11 @@
       el.textContent = msg;
       el.style.display = "block";
       clearTimeout(window._t);
-      window._t = setTimeout(() => { el.style.display = "none"; }, 2400);
+      window._t = setTimeout(() => { el.style.display = "none"; }, 2200);
     }
 
     function computeStructureHash(data) {
-      const dSig = (data.desks || []).map((d) => `${d.id}:${d.pos_x},${d.pos_y}`).join("|");
+      const dSig = (data.desks || []).map((d) => `${d.id}:${d.desk_type}:${d.pos_x},${d.pos_y}`).join("|");
       const aSig = (data.agents || []).map((a) => `${a.id}:${a.desk_id}:${a.name}`).join("|");
       return `${dSig}__${aSig}`;
     }
@@ -2297,7 +2020,7 @@
         await ensureManagerDeskInBackend();
 
         document.getElementById("hud-stats").textContent =
-          `${data.desks.length} میز | ${data.agents.length} کارمند | ${data.pending_approvals.length} در انتظار تایید`;
+          `${data.desks.length} میز | ${data.agents.length} کارمند | ${data.pending_approvals.length} تایید`;
 
         const nextHash = computeStructureHash(data);
         const nextQHash = computeQueueHash(data);
@@ -2356,22 +2079,24 @@
       const elapsed = clock.getElapsedTime();
       const nowPerf = performance.now();
 
-      if (ambientParticles) {
-        ambientParticles.rotation.y = elapsed * 0.03;
-      }
+      if (ambientParticles) ambientParticles.rotation.y = elapsed * 0.03;
 
       if (aiAgentBot) {
-        const routingBoost = routingSequence ? 2.2 : 1.0;
-        aiAgentBot.position.y = 0.92 + Math.sin(elapsed * 2.5) * 0.05;
-        aiAgentBot.rotation.y = Math.sin(elapsed * 0.8) * 0.12;
-        if (aiAuraRing) {
-          const rScale = 1 + Math.sin(elapsed * 3 * routingBoost) * 0.04;
-          aiAuraRing.scale.set(rScale, rScale, 1);
+        const boost = routingSequence ? 2.4 : 1.0;
+        aiAgentBot.position.y = 1.05 + Math.sin(elapsed * 2.2) * 0.06;
+        if (aiOuterRing) {
+          aiOuterRing.rotation.x = elapsed * 0.9 * boost;
+          aiOuterRing.rotation.y = elapsed * 1.2 * boost;
         }
-        aiCpuPins.forEach((pin, idx) => {
-          const pulse = 0.75 + Math.abs(Math.sin(elapsed * 4.5 * routingBoost + idx * 0.35)) * 0.55;
-          pin.scale.y = pulse;
-        });
+        if (aiInnerRing) {
+          aiInnerRing.rotation.y = -elapsed * 1.6 * boost;
+          aiInnerRing.rotation.z = elapsed * 0.8 * boost;
+        }
+        if (aiCoreOrb) {
+          aiCoreOrb.rotation.y = elapsed * 1.4 * boost;
+          const s = 1 + Math.sin(elapsed * 3.5 * boost) * 0.08;
+          aiCoreOrb.scale.set(s, s, s);
+        }
       }
 
       if (directorHuman) {
@@ -2383,7 +2108,6 @@
         const entry = agentMeshes.get(ag.id);
         if (!entry) continue;
 
-        // تثبیت کامل مختصات افقی در جایگاه میز اختصاصی (بدون دویدن یا جابه‌جایی)
         entry.group.position.x = entry.basePos.x;
         entry.group.position.z = entry.basePos.z;
         entry.group.position.y = 0;
@@ -2461,17 +2185,6 @@
               routeAgentToAgent(t.agent_id, t.handed_off_to_agent_id);
             }
           });
-        }
-
-        const queuedAgents = (state.agents || []).filter(
-          (a) => Number(a.queued_work_count || 0) > 0 && a.status !== "working"
-        );
-        for (const qa of queuedAgents.slice(0, 2)) {
-          const qKey = `${qa.id}:${qa.queued_work_count}`;
-          if (!processedQueueIds.has(qKey)) {
-            processedQueueIds.add(qKey);
-            await executeAgentQueuedTasks(qa.id, false);
-          }
         }
       } finally {
         isTicking = false;

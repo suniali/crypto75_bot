@@ -41,7 +41,7 @@ def _serialize_desk(desk: Desk) -> Dict[str, Any]:
 
 def _active_work_states():
     states = []
-    for attr in ("PENDING", "QUEUED", "OPEN", "NEW", "IN_PROGRESS", "WAITING_APPROVAL"):
+    for attr in ("PENDING", "QUEUED", "OPEN", "NEW", "WAITING_APPROVAL"):
         val = getattr(WorkItem.State, attr, None)
         if val is not None and val not in states:
             states.append(val)
@@ -126,12 +126,18 @@ def _extract_handoff_target_id(data: Dict[str, Any]) -> Optional[int]:
     return None
 
 
+def _release_agent_if_not_waiting(agent: Agent, activity_text: str) -> None:
+    if agent.status != Agent.Status.WAITING_APPROVAL:
+        agent.status = Agent.Status.IDLE
+        agent.current_activity = activity_text
+        agent.save(update_fields=["status", "current_activity", "updated_at"])
+
+
 def _maybe_auto_handoff(
     work_item: WorkItem,
     from_agent: Agent,
     payload: Dict[str, Any],
 ) -> Optional[Agent]:
-    """اگر کارمند مقصد ارجاع در payload تعریف شده باشد، پس از تکمیل کار ارجاع می‌دهد."""
     if not isinstance(payload, dict):
         return None
     target_id = _extract_handoff_target_id(payload)
@@ -160,6 +166,7 @@ def _run_single_work_item_for_agent(work_item: WorkItem, agent: Agent, skill_cod
         params=payload,
     )
 
+    handed_off_to: Optional[Agent] = None
     with transaction.atomic():
         work_item.refresh_from_db()
         agent.refresh_from_db()
@@ -174,27 +181,26 @@ def _run_single_work_item_for_agent(work_item: WorkItem, agent: Agent, skill_cod
                     message=f"پرونده '{work_item.title}' توسط {agent.name} تکمیل شد.",
                     meta={"agent_id": agent.id, "skill": skill_code},
                 )
-            _maybe_auto_handoff(work_item=work_item, from_agent=agent, payload=payload)
-            if agent.status == Agent.Status.WORKING:
-                agent.status = Agent.Status.IDLE
-                agent.current_activity = "پرونده انجام شد — آماده کار بعدی"
-                agent.save(update_fields=["status", "current_activity", "updated_at"])
+            handed_off_to = _maybe_auto_handoff(work_item=work_item, from_agent=agent, payload=payload)
+            activity = (
+                f"ارجاع شد به {handed_off_to.name}"
+                if handed_off_to
+                else "پرونده انجام شد — آماده کار بعدی"
+            )
+            _release_agent_if_not_waiting(agent, activity)
         else:
             if work_item.state == WorkItem.State.IN_PROGRESS:
                 work_item.state = WorkItem.State.FAILED
                 work_item.save(update_fields=["state", "updated_at"])
-            if agent.status == Agent.Status.WORKING:
-                agent.status = Agent.Status.IDLE
-                agent.current_activity = "خطا در اجرای پرونده"
-                agent.save(update_fields=["status", "current_activity", "updated_at"])
+            _release_agent_if_not_waiting(agent, "خطا در اجرای پرونده")
 
     return success
 
 
 @require_http_methods(["GET"])
 def office_state(request):
-    desks = [_serialize_desk(d) for d in Desk.objects.select_related("agent").filter(is_active=True)]
-    agents = [_serialize_agent(a) for a in Agent.objects.prefetch_related("skills").select_related("desk").all()]
+    desks = [_serialize_desk(d) for d in Desk.objects.select_related("agent").filter(is_active=True).order_by("id")]
+    agents = [_serialize_agent(a) for a in Agent.objects.prefetch_related("skills").select_related("desk").order_by("id")]
     skills = list(
         SkillDefinition.objects.filter(is_enabled=True).values(
             "id", "code_name", "title", "category", "description", "requires_approval"
@@ -227,7 +233,7 @@ def office_state(request):
 @require_http_methods(["GET", "POST"])
 def desks_collection(request):
     if request.method == "GET":
-        desks = [_serialize_desk(d) for d in Desk.objects.select_related("agent").all()]
+        desks = [_serialize_desk(d) for d in Desk.objects.select_related("agent").order_by("id")]
         return JsonResponse({"ok": True, "desks": desks})
 
     data = _parse_json_body(request)
@@ -242,6 +248,11 @@ def desks_collection(request):
 
     with _OFFICE_DB_LOCK:
         with transaction.atomic():
+            if desk_type == Desk.DeskType.MANAGER:
+                existing_mgr = Desk.objects.filter(desk_type=Desk.DeskType.MANAGER, is_active=True).first()
+                if existing_mgr:
+                    return JsonResponse({"ok": True, "desk": _serialize_desk(existing_mgr)}, status=200)
+
             desk = Desk.objects.create(
                 name=name,
                 desk_type=desk_type,
@@ -256,7 +267,7 @@ def desks_collection(request):
 @require_http_methods(["GET", "POST"])
 def agents_collection(request):
     if request.method == "GET":
-        agents = [_serialize_agent(a) for a in Agent.objects.prefetch_related("skills").select_related("desk").all()]
+        agents = [_serialize_agent(a) for a in Agent.objects.prefetch_related("skills").select_related("desk").order_by("id")]
         return JsonResponse({"ok": True, "agents": agents})
 
     data = _parse_json_body(request)
@@ -419,18 +430,17 @@ def create_and_run_work_item(request):
                             payload=merged_payload,
                         )
 
-                    if agent.status == Agent.Status.WORKING:
-                        agent.status = Agent.Status.IDLE
-                        agent.current_activity = "تکمیل شد — آماده کار بعدی"
-                        agent.save(update_fields=["status", "current_activity", "updated_at"])
+                    activity = (
+                        f"ارجاع شد به {handed_off_to.name}"
+                        if handed_off_to
+                        else "تکمیل شد — آماده کار بعدی"
+                    )
+                    _release_agent_if_not_waiting(agent, activity)
                 else:
                     if work_item.state == WorkItem.State.IN_PROGRESS:
                         work_item.state = WorkItem.State.FAILED
                         work_item.save(update_fields=["state", "updated_at"])
-                    if agent.status == Agent.Status.WORKING:
-                        agent.status = Agent.Status.IDLE
-                        agent.current_activity = "خطا در اجرای کار"
-                        agent.save(update_fields=["status", "current_activity", "updated_at"])
+                    _release_agent_if_not_waiting(agent, "خطا در اجرای کار")
 
         work_item.refresh_from_db()
 
@@ -470,10 +480,27 @@ def handoff_work_item(request):
 
     with _OFFICE_DB_LOCK:
         with transaction.atomic():
-            work_item = get_object_or_404(WorkItem, id=data.get("work_item_id"))
-            from_agent = get_object_or_404(Agent, id=data.get("from_agent_id"))
             to_agent = get_object_or_404(Agent, id=data.get("to_agent_id"))
+            from_agent_raw = data.get("from_agent_id")
+            if from_agent_raw is not None and str(from_agent_raw).strip() != "":
+                from_agent = get_object_or_404(Agent, id=from_agent_raw)
+            else:
+                from_agent = (
+                    Agent.objects.exclude(id=to_agent.id).order_by("id").first() or to_agent
+                )
+
             note = (data.get("note") or "").strip()
+            title = (data.get("title") or note or f"ارجاع به {to_agent.name}").strip()
+
+            raw_wid = data.get("work_item_id")
+            if raw_wid is not None and str(raw_wid).strip() != "":
+                work_item = get_object_or_404(WorkItem, id=raw_wid)
+            else:
+                work_item = WorkItem.objects.create(
+                    title=title,
+                    current_agent=from_agent,
+                    payload={"note": note, "handoff_to_agent_id": to_agent.id},
+                )
 
             office_engine.handoff_work(
                 work_item=work_item,
@@ -482,6 +509,10 @@ def handoff_work_item(request):
                 note=note,
             )
             work_item.refresh_from_db()
+            from_agent.refresh_from_db()
+            to_agent.refresh_from_db()
+            if from_agent.id != to_agent.id:
+                _release_agent_if_not_waiting(from_agent, f"ارجاع شد به {to_agent.name}")
 
     return JsonResponse(
         {
@@ -728,6 +759,7 @@ def office_tick(request):
 
             last_run_item = (
                 WorkItem.objects.filter(
+                    current_agent=agent,
                     title__startswith=f"[پایش #{base_work.id}]",
                 )
                 .order_by("-created_at")
@@ -791,10 +823,11 @@ def office_tick(request):
             )
 
             handed_off_to: Optional[Agent] = None
+            success = bool(getattr(res, "success", False))
             with transaction.atomic():
                 run_item.refresh_from_db()
                 agent.refresh_from_db()
-                if getattr(res, "success", False) and run_item.state == WorkItem.State.IN_PROGRESS:
+                if success and run_item.state == WorkItem.State.IN_PROGRESS:
                     run_item.state = WorkItem.State.COMPLETED
                     run_item.save(update_fields=["state", "updated_at"])
                     run_item.append_log(
@@ -802,18 +835,23 @@ def office_tick(request):
                         message=f"اجرای دوره‌ای تسک #{base_work_id} تکمیل شد.",
                         meta={"agent_id": agent.id, "skill": skill_code, "source_work_item_id": base_work_id},
                     )
+                elif not success and run_item.state == WorkItem.State.IN_PROGRESS:
+                    run_item.state = WorkItem.State.FAILED
+                    run_item.save(update_fields=["state", "updated_at"])
 
-                if getattr(res, "success", False) and run_item.state == WorkItem.State.COMPLETED:
+                if success and run_item.state == WorkItem.State.COMPLETED:
                     handed_off_to = _maybe_auto_handoff(
                         work_item=run_item,
                         from_agent=agent,
                         payload=payload,
                     )
 
-                if agent.status == Agent.Status.WORKING:
-                    agent.status = Agent.Status.IDLE
-                    agent.current_activity = f"پایش فعال (#{base_work_id}) هر {agent.watch_interval_seconds}s"
-                    agent.save(update_fields=["status", "current_activity", "updated_at"])
+                activity = (
+                    f"خطا در پایش (#{base_work_id})"
+                    if not success
+                    else f"پایش فعال (#{base_work_id}) هر {agent.watch_interval_seconds}s"
+                )
+                _release_agent_if_not_waiting(agent, activity)
 
             triggered.append(
                 {
