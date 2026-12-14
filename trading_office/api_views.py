@@ -14,7 +14,6 @@ from .engine import office_engine
 from .models import Agent, ApprovalRequest, Desk, SkillDefinition, WorkItem
 
 _OFFICE_DB_LOCK = threading.Lock()
-MAX_AUTO_HANDOFF_CHAIN = 3
 
 # در وضعیت فعلی هیچ کاری به مدیر ارجاع نمی‌شود مگر با پرچم صریح require_manager_approval
 ALLOW_MANAGER_APPROVAL_BY_DEFAULT = False
@@ -162,7 +161,25 @@ def _serialize_approval(approval: ApprovalRequest) -> Dict[str, Any]:
 
 
 def _extract_handoff_target_id(data: Dict[str, Any]) -> Optional[int]:
+    if not isinstance(data, dict):
+        return None
     for key in ("handoff_to_agent_id", "auto_handoff_to_agent_id", "to_agent_id"):
+        raw = data.get(key)
+        if raw is None or str(raw).strip() == "":
+            continue
+        try:
+            val = int(raw)
+            if val > 0:
+                return val
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _extract_next_handoff_target_id(data: Dict[str, Any]) -> Optional[int]:
+    if not isinstance(data, dict):
+        return None
+    for key in ("next_handoff_to_agent_id", "chained_handoff_to_agent_id"):
         raw = data.get(key)
         if raw is None or str(raw).strip() == "":
             continue
@@ -181,9 +198,6 @@ def _is_sensitive_action(
     payload: Optional[Dict[str, Any]] = None,
     title: str = "",
 ) -> bool:
-    """
-    در حال حاضر هیچ کاری به مدیر ارجاع نمی‌شود مگر اینکه صراحتاً require_manager_approval=True ارسال شود.
-    """
     if not ALLOW_MANAGER_APPROVAL_BY_DEFAULT:
         if isinstance(payload, dict) and payload.get("require_manager_approval") is True:
             return True
@@ -199,6 +213,43 @@ def _clean_text_for_channel(raw_text: str) -> str:
     return cleaned[:3800]
 
 
+def _format_gem_row(row: Any) -> str:
+    if isinstance(row, str):
+        return f"• {row.strip()}" if row.strip() else ""
+    if not isinstance(row, dict):
+        return ""
+
+    symbol = str(row.get("symbol") or row.get("ticker") or row.get("coin") or "").strip()
+    name = str(row.get("name") or row.get("title") or "").strip()
+    network = str(row.get("network") or row.get("chain") or row.get("ecosystem") or "").strip()
+
+    if symbol and name and symbol.lower() != name.lower():
+        header = f"{name} ({symbol})"
+    else:
+        header = symbol or name or "کوین"
+
+    details: List[str] = []
+    if network:
+        details.append(f"شبکه: {network}")
+
+    for metric_key, label in (
+        ("vol_to_mcap", "حجم/مارکت‌کپ"),
+        ("volume_to_market_cap", "حجم/مارکت‌کپ"),
+        ("price", "قیمت"),
+        ("price_usd", "قیمت"),
+        ("volume_24h", "حجم ۲۴h"),
+        ("volume", "حجم"),
+        ("market_cap", "مارکت‌کپ"),
+        ("score", "امتیاز"),
+    ):
+        val = row.get(metric_key)
+        if val is not None and str(val).strip() != "":
+            details.append(f"{label}: {val}")
+
+    meta_part = f" — {' | '.join(details)}" if details else ""
+    return f"• {header}{meta_part}"
+
+
 def _extract_previous_output_text(work_item: WorkItem, skill_result: Any) -> str:
     if skill_result is not None:
         data = getattr(skill_result, "data", None)
@@ -207,13 +258,42 @@ def _extract_previous_output_text(work_item: WorkItem, skill_result: Any) -> str
                 val = data.get(key)
                 if isinstance(val, str) and val.strip():
                     return _clean_text_for_channel(val)
-            for list_key in ("items", "news", "articles", "results", "headlines"):
+
+            gems_list = data.get("gems")
+            if isinstance(gems_list, list) and gems_list:
+                lines = []
+                intro_bits = []
+                if data.get("network"):
+                    intro_bits.append(f"شبکه: {data.get('network')}")
+                if data.get("risk_profile"):
+                    intro_bits.append(f"ریسک: {data.get('risk_profile')}")
+                if data.get("min_vol_to_mcap") is not None:
+                    intro_bits.append(f"حداقل نسبت حجم/مارکت‌کپ: {data.get('min_vol_to_mcap')}")
+                if intro_bits:
+                    lines.append(f"نتایج اسکن ({' | '.join(intro_bits)}):")
+
+                for row in gems_list[:10]:
+                    formatted = _format_gem_row(row)
+                    if formatted:
+                        lines.append(formatted)
+
+                if lines:
+                    return _clean_text_for_channel("\n".join(lines))
+
+            for list_key in ("items", "news", "articles", "results", "headlines", "coins", "opportunities"):
                 lst = data.get(list_key)
                 if isinstance(lst, list) and lst:
                     lines = []
                     for row in lst[:8]:
                         if isinstance(row, dict):
-                            t = row.get("title") or row.get("headline") or row.get("summary") or ""
+                            t = (
+                                row.get("title")
+                                or row.get("headline")
+                                or row.get("symbol")
+                                or row.get("name")
+                                or row.get("summary")
+                                or ""
+                            )
                             if t:
                                 lines.append(f"• {str(t).strip()}")
                         elif isinstance(row, str) and row.strip():
@@ -232,6 +312,11 @@ def _extract_previous_output_text(work_item: WorkItem, skill_result: Any) -> str
         meta = entry.get("meta")
         if isinstance(meta, dict) and isinstance(meta.get("data"), dict):
             d = meta["data"]
+            if isinstance(d.get("gems"), list) and d["gems"]:
+                lines = [_format_gem_row(row) for row in d["gems"][:10]]
+                lines = [ln for ln in lines if ln]
+                if lines:
+                    return _clean_text_for_channel("\n".join(lines))
             for key in ("text", "message", "content", "summary"):
                 val = d.get(key)
                 if isinstance(val, str) and val.strip():
@@ -243,7 +328,6 @@ def _extract_previous_output_text(work_item: WorkItem, skill_result: Any) -> str
         if topic and topic not in fallback:
             fallback = f"{fallback} - {topic}".strip(" -")
     return _clean_text_for_channel(fallback)
-
 
 def _create_sensitive_approval_if_needed(
     work_item: WorkItem,
@@ -318,6 +402,69 @@ def _release_agent_if_not_waiting(agent: Agent, activity_text: str) -> None:
         agent.current_activity = activity_text
         agent.save(update_fields=["status", "current_activity", "updated_at"])
 
+def _build_rich_handoff_message(
+    effective_payload: Dict[str, Any],
+    extracted_text: str,
+) -> str:
+    parts: List[str] = []
+
+    instruction = str(effective_payload.get("handoff_instruction") or "").strip()
+    if instruction:
+        parts.append(f"دستور: {instruction}")
+
+    if extracted_text:
+        parts.append(extracted_text.strip())
+
+    # اگر متریک‌های آن‌چین در payload هستند و هنوز در متن نیامده‌اند، به متن اضافه شوند
+    onchain_bits: List[str] = []
+    for key, label in (
+        ("exchange_netflow", "خالص جریان صرافی"),
+        ("funding_rate_pct", "فاندینگ ریت (%)"),
+        ("open_interest_change_pct", "تغییر Open Interest (%)"),
+        ("whale_activity", "فعالیت نهنگ‌ها"),
+    ):
+        val = effective_payload.get(key)
+        if val is not None and str(val).strip() != "":
+            tag = f"{label}: {val}"
+            if tag not in "\n".join(parts):
+                onchain_bits.append(tag)
+
+    if onchain_bits:
+        parts.append("متریک‌های آن‌چین:\n• " + "\n• ".join(onchain_bits))
+
+    return _clean_text_for_channel("\n\n".join(parts))
+
+def _extract_gems_from_context(
+    work_item: WorkItem,
+    skill_result: Any,
+    effective_payload: Dict[str, Any],
+) -> List[Any]:
+    if skill_result is not None:
+        data = getattr(skill_result, "data", None)
+        if isinstance(data, dict) and isinstance(data.get("gems"), list) and data["gems"]:
+            return list(data["gems"])
+
+    if isinstance(effective_payload, dict):
+        if isinstance(effective_payload.get("gems"), list) and effective_payload["gems"]:
+            return list(effective_payload["gems"])
+        for val in effective_payload.values():
+            if isinstance(val, dict) and isinstance(val.get("gems"), list) and val["gems"]:
+                return list(val["gems"])
+
+    logs = work_item.output_log if isinstance(work_item.output_log, list) else []
+    for entry in reversed(logs):
+        if isinstance(entry, dict):
+            meta = entry.get("meta")
+            if isinstance(meta, dict) and isinstance(meta.get("data"), dict):
+                d = meta["data"]
+                if isinstance(d.get("gems"), list) and d["gems"]:
+                    return list(d["gems"])
+
+    if isinstance(work_item.payload, dict) and isinstance(work_item.payload.get("gems"), list):
+        return list(work_item.payload["gems"])
+
+    return []
+
 
 def _execute_and_chain_handoff(
     work_item: WorkItem,
@@ -326,11 +473,27 @@ def _execute_and_chain_handoff(
     payload: Dict[str, Any],
     chain_depth: int = 0,
     visited_agent_ids: Optional[set] = None,
+    max_chain_depth: int = 6,
 ) -> Optional[Agent]:
     visited = set(visited_agent_ids or set())
     visited.add(agent.id)
 
-    target_id = _extract_handoff_target_id(payload) if isinstance(payload, dict) else None
+    if chain_depth > max_chain_depth:
+        work_item.append_log(
+            event="CHAIN_LIMIT_REACHED",
+            message=f"زنجیره ارجاع در عمق {chain_depth} متوقف شد.",
+            meta={"agent_id": agent.id, "chain_depth": chain_depth},
+        )
+        return agent
+
+    effective_payload = dict(payload) if isinstance(payload, dict) else {}
+    if chain_depth > 0 and effective_payload.get("handoff_instruction"):
+        instr = str(effective_payload["handoff_instruction"]).strip()
+        effective_payload["instruction"] = instr
+        if not effective_payload.get("topic"):
+            effective_payload["topic"] = instr
+
+    target_id = _extract_handoff_target_id(effective_payload)
     target_candidate = (
         Agent.objects.prefetch_related("skills")
         .filter(id=target_id)
@@ -346,7 +509,7 @@ def _execute_and_chain_handoff(
             agent=agent,
             skill_code=skill_code,
             target_agent=target_candidate,
-            payload=payload,
+            payload=effective_payload,
         )
         if approval is not None:
             return None
@@ -355,9 +518,10 @@ def _execute_and_chain_handoff(
         work_item=work_item,
         agent=agent,
         skill_code_name=skill_code,
-        params=payload,
+        params=effective_payload,
     )
 
+    next_work_item: Optional[WorkItem] = None
     next_agent: Optional[Agent] = None
     next_skill_code: Optional[str] = None
     next_payload: Dict[str, Any] = {}
@@ -381,33 +545,78 @@ def _execute_and_chain_handoff(
                 work_item.state == WorkItem.State.COMPLETED
                 and target_candidate
                 and target_candidate.id not in visited
-                and chain_depth < MAX_AUTO_HANDOFF_CHAIN
             ):
+                extracted_text = _extract_previous_output_text(work_item, res)
+                rich_message = _build_rich_handoff_message(effective_payload, extracted_text)
+                gems_list = _extract_gems_from_context(work_item, res, effective_payload)
+
+                child_payload = dict(effective_payload)
+                child_payload.pop("handoff_to_agent_id", None)
+                child_payload["source_work_item_id"] = work_item.id
+                child_payload["previous_output"] = extracted_text
+                child_payload["message_preview"] = rich_message
+
+                if gems_list:
+                    child_payload["gems"] = gems_list
+
+                second_target_id = _extract_next_handoff_target_id(effective_payload)
+                if second_target_id and second_target_id != target_candidate.id:
+                    child_payload["handoff_to_agent_id"] = second_target_id
+                    child_payload.pop("next_handoff_to_agent_id", None)
+
+                final_msg = rich_message or extracted_text
+                if final_msg:
+                    child_payload["message"] = final_msg
+                    for txt_key in ("text", "content", "summary", "caption"):
+                        if not child_payload.get(txt_key):
+                            child_payload[txt_key] = final_msg
+
+                child_title = (
+                    str(effective_payload.get("handoff_instruction") or "").strip()
+                    or f"{work_item.title} -> {target_candidate.name}"
+                )
+
+                next_work_item = WorkItem.objects.create(
+                    title=child_title[:200],
+                    current_agent=target_candidate,
+                    payload=child_payload,
+                )
                 office_engine.handoff_work(
-                    work_item=work_item,
+                    work_item=next_work_item,
                     from_agent=agent,
                     to_agent=target_candidate,
-                    note=f"ارجاع خودکار از طریق هسته ایجنت توسط {agent.name} به {target_candidate.name}.",
+                    note=str(effective_payload.get("handoff_instruction") or "").strip()
+                    or f"ارجاع خودکار از طریق هسته ایجنت توسط {agent.name} به {target_candidate.name}.",
                 )
-                work_item.refresh_from_db()
-                target_candidate.refresh_from_db()
 
+                watch_interval = int(agent.watch_interval_seconds or 0)
                 candidate_skills = list(target_candidate.skills.values_list("code_name", flat=True)[:1])
                 next_skill_code = candidate_skills[0] if candidate_skills else None
+
+                if watch_interval > 0 and next_skill_code:
+                    now_ts = int(timezone.now().timestamp())
+                    focus_val = str(
+                        child_payload.get("handoff_instruction")
+                        or child_payload.get("topic")
+                        or child_title
+                    )[:80]
+                    target_candidate.watch_skill_code = next_skill_code
+                    target_candidate.watch_focus = f"WI#{next_work_item.id}@{now_ts}:{focus_val}"[:120]
+                    target_candidate.watch_interval_seconds = watch_interval
+                    target_candidate.current_activity = f"پایش فعال ({next_work_item.title}) هر {watch_interval}s"
+                    target_candidate.save(
+                        update_fields=[
+                            "watch_skill_code",
+                            "watch_focus",
+                            "watch_interval_seconds",
+                            "current_activity",
+                            "updated_at",
+                        ]
+                    )
+
                 if next_skill_code:
                     next_agent = target_candidate
-                    next_payload = dict(work_item.payload) if isinstance(work_item.payload, dict) else {}
-                    if _extract_handoff_target_id(next_payload) == agent.id:
-                        next_payload.pop("handoff_to_agent_id", None)
-
-                    extracted_text = _extract_previous_output_text(work_item, res)
-                    if extracted_text:
-                        next_payload["message"] = extracted_text
-                        for txt_key in ("text", "content", "summary", "caption"):
-                            if not next_payload.get(txt_key):
-                                next_payload[txt_key] = extracted_text
-                        work_item.payload = next_payload
-                        work_item.save(update_fields=["payload", "updated_at"])
+                    next_payload = child_payload
 
             activity = (
                 f"ارجاع شد و توسط {next_agent.name} اجرا شد"
@@ -421,22 +630,22 @@ def _execute_and_chain_handoff(
                 work_item.save(update_fields=["state", "updated_at"])
             _release_agent_if_not_waiting(agent, "خطا در اجرای کار")
 
-    if next_agent and next_skill_code:
+    if next_work_item and next_agent and next_skill_code:
         _reconcile_stuck_agent_status(next_agent)
         if next_agent.status not in {Agent.Status.WORKING, Agent.Status.HANDOFF}:
             deeper_agent = _execute_and_chain_handoff(
-                work_item=work_item,
+                work_item=next_work_item,
                 agent=next_agent,
                 skill_code=next_skill_code,
                 payload=next_payload,
                 chain_depth=chain_depth + 1,
                 visited_agent_ids=visited,
+                max_chain_depth=max_chain_depth,
             )
             return deeper_agent or next_agent
         return next_agent
 
     return None
-
 
 def _run_single_work_item_for_agent(work_item: WorkItem, agent: Agent, skill_code: str) -> bool:
     payload = dict(work_item.payload) if isinstance(work_item.payload, dict) else {}
@@ -886,10 +1095,10 @@ def configure_agent_watch(request, agent_id: int):
 
             selected_work = None
             if work_item_id is not None and str(work_item_id).strip() != "":
-                selected_work = WorkItem.objects.filter(id=work_item_id).first()
+                selected_work = WorkItem.objects.filter(id=work_item_id, current_agent=agent).first()
                 if not selected_work:
                     return JsonResponse(
-                        {"ok": False, "error": "تسک انتخاب‌شده یافت نشد."},
+                        {"ok": False, "error": "این تسک متعلق به این کارمند نیست یا یافت نشد."},
                         status=404,
                     )
                 if selected_work.current_agent_id != agent.id:
@@ -923,6 +1132,7 @@ def configure_agent_watch(request, agent_id: int):
 
             derived_focus = (
                 focus
+                or payload_dict.get("handoff_instruction")
                 or payload_dict.get("topic")
                 or payload_dict.get("symbol")
                 or payload_dict.get("pair")
@@ -993,11 +1203,16 @@ def _parse_watch_meta(agent: Agent):
 
     base_work = None
     if work_item_id:
-        base_work = WorkItem.objects.filter(id=work_item_id, current_agent=agent).first() or WorkItem.objects.filter(
-            id=work_item_id
-        ).first()
+        base_work = WorkItem.objects.filter(id=work_item_id, current_agent=agent).first()
+
     if not base_work:
-        base_work = WorkItem.objects.filter(current_agent=agent).order_by("-id").first()
+        base_work = (
+            WorkItem.objects.filter(current_agent=agent)
+            .exclude(title__startswith="[پایش #")
+            .order_by("-id")
+            .first()
+            or WorkItem.objects.filter(current_agent=agent).order_by("-id").first()
+        )
 
     return base_work, started_ts, focus_val
 
@@ -1063,6 +1278,7 @@ def office_tick(request):
                 base_payload = dict(base_work.payload) if isinstance(base_work.payload, dict) else {}
                 resolved_focus = (
                     focus_val
+                    or base_payload.get("handoff_instruction")
                     or base_payload.get("topic")
                     or base_payload.get("symbol")
                     or base_payload.get("pair")
@@ -1164,6 +1380,7 @@ def agent_process_queue(request, agent_id: int):
 
     return JsonResponse({"ok": True, "processed": processed, "agent_id": agent_id})
 
+
 @csrf_exempt
 @require_http_methods(["DELETE", "POST"])
 def fire_agent(request, agent_id: int):
@@ -1174,7 +1391,6 @@ def fire_agent(request, agent_id: int):
             fired_name = agent.name
             freed_desk = agent.desk
 
-            # قطع اتصال از میز و مهارت‌ها و آزادسازی کارهای در حال اجرا
             agent.desk = None
             agent.skills.clear()
             agent.watch_skill_code = ""
@@ -1217,7 +1433,6 @@ def delete_desk(request, desk_id: int):
                 )
 
             deleted_id = desk.id
-            # اگر کارمندی روی این میز مستقر است، ابتدا میز را از او جدا می‌کنیم تا حذف تمیز انجام شود
             assigned_agent = getattr(desk, "agent", None)
             if assigned_agent:
                 assigned_agent.desk = None

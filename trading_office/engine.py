@@ -3,7 +3,7 @@ import os
 import re
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from django.utils import timezone
 
 from .models import Agent, ApprovalRequest, WorkItem
@@ -13,7 +13,7 @@ from bot_app.models import TelegramUser
 
 
 class OfficeEngine:
-    """موتور هماهنگی ایجنت‌ها، ارجاع کار و تایید انسانی."""
+    """موتور هماهنگی ایجنت‌ها، ارجاع کار و ارسال خروجی."""
 
     def set_agent_state(self, agent: Agent, status: str, activity: str = "") -> None:
         agent.status = status
@@ -28,14 +28,35 @@ class OfficeEngine:
         text = re.sub(r"\n{3,}", "\n\n", text).strip()
         return text[:3900]
 
+    def _resolve_telegram_channel_id(self, explicit_channel_id: Any) -> str:
+        raw = str(explicit_channel_id or "").strip()
+        placeholders = {
+            "",
+            "@your_channel",
+            "your_channel",
+            "channel_id",
+            "@channel_id",
+            "none",
+            "null",
+        }
+        if raw.lower() not in placeholders:
+            return raw
+
+        user = TelegramUser.objects.filter(is_blocked=False).order_by("-id").first()
+        if user and user.chat_id:
+            return str(user.chat_id).strip()
+        return ""
+
     def _send_telegram_message(self, chat_id: str, text: str) -> Dict[str, Any]:
         token = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
-        user =  TelegramUser.objects.filter(is_blocked=False).first()
-        if not user or not token:
-            raise ValueError("TELEGRAM_BOT_TOKEN یا chat_id تنظیم نشده است.")
-        
-        target_chat = int(user.chat_id)
+        if not token:
+            raise ValueError("TELEGRAM_BOT_TOKEN تنظیم نشده است.")
 
+        resolved = self._resolve_telegram_channel_id(chat_id)
+        if not resolved:
+            raise ValueError("chat_id / channel_id معتبر یا کاربر فعال تلگرام یافت نشد.")
+
+        target_chat: Any = int(resolved) if resolved.lstrip("-").isdigit() else resolved
         safe_text = self._sanitize_telegram_text(text)
         url = f"https://api.telegram.org/bot{token}/sendMessage"
         payload = urllib.parse.urlencode(
@@ -67,6 +88,141 @@ class OfficeEngine:
         with urllib.request.urlopen(req, timeout=15, context=SSL_CONTEXT) as resp:
             raw = resp.read().decode("utf-8")
             return json.loads(raw) if raw else {"ok": True}
+
+    def _format_gem_preview_line(self, row: Any) -> str:
+        if isinstance(row, str):
+            return f"• {row.strip()}" if row.strip() else ""
+        if not isinstance(row, dict):
+            return ""
+        symbol = str(row.get("symbol") or row.get("ticker") or row.get("coin") or "").strip()
+        name = str(row.get("name") or row.get("title") or "").strip()
+        header = (
+            f"{name} ({symbol})"
+            if (symbol and name and symbol.lower() != name.lower())
+            else (symbol or name or "کوین")
+        )
+        extras: List[str] = []
+        for k, lbl in (
+            ("network", "شبکه"),
+            ("vol_to_mcap_ratio", "حجم/مارکت‌کپ"),
+            ("vol_to_mcap", "حجم/مارکت‌کپ"),
+            ("price_usd", "قیمت"),
+            ("price", "قیمت"),
+            ("change_24h_pct", "تغییر ۲۴h (%)"),
+            ("score", "امتیاز"),
+        ):
+            v = row.get(k)
+            if v is not None and str(v).strip() != "":
+                extras.append(f"{lbl}: {v}")
+        return f"• {header}" + (f" — {' | '.join(extras)}" if extras else "")
+
+    def _build_rich_report_preview(
+        self,
+        work_item: WorkItem,
+        merged_params: Dict[str, Any],
+        result: SkillResult,
+    ) -> str:
+        res_data = result.data if isinstance(result.data, dict) else {}
+        payload_data = work_item.payload if isinstance(work_item.payload, dict) else {}
+
+        # جمع‌آوری gems از خروجی فعلی، پارامترها یا payload تسک
+        gems = None
+        for src in (res_data, merged_params, payload_data):
+            if isinstance(src.get("gems"), list) and src["gems"]:
+                gems = src["gems"]
+                break
+
+        # جمع‌آوری داده‌های آن‌چین
+        onchain = None
+        for src in (res_data, merged_params, payload_data):
+            if isinstance(src.get("onchain"), dict) and src["onchain"]:
+                onchain = src["onchain"]
+                break
+
+        # اگر اسکریپت خودش پیام کامل ساخته و حاوی gems یا onchain است، همان را نگه دار
+        for key in ("message_preview", "message", "text", "content", "post", "caption"):
+            val = res_data.get(key)
+            if isinstance(val, str) and val.strip():
+                has_detail = (
+                    "•" in val
+                    or "outflow" in val.lower()
+                    or "inflow" in val.lower()
+                    or "funding" in val.lower()
+                    or "netflow" in val.lower()
+                )
+                if has_detail or (not gems and not onchain):
+                    return self._sanitize_telegram_text(val)
+
+        sections: List[str] = []
+
+        if gems:
+            meta_bits: List[str] = []
+            for k, lbl in (
+                ("network", "شبکه"),
+                ("risk_profile", "ریسک"),
+                ("min_vol_to_mcap", "حداقل نسبت"),
+            ):
+                v = res_data.get(k) or merged_params.get(k) or payload_data.get(k)
+                if v is not None and str(v).strip() != "":
+                    meta_bits.append(f"{lbl}: {v}")
+            header = f"📊 نتایج اسکن ({' | '.join(meta_bits)}):" if meta_bits else "📊 نتایج اسکن:"
+            gem_lines = [header]
+            for r in gems[:10]:
+                line = self._format_gem_preview_line(r)
+                if line:
+                    gem_lines.append(line)
+            sections.append("\n".join(gem_lines))
+
+        if onchain:
+            oc_lines = ["⛓ وضعیت آن‌چین:"]
+            field_map = (
+                ("window", "بازه"),
+                ("exchange_netflow", "خالص جریان صرافی"),
+                ("funding_rate_pct", "فاندینگ ریت (%)"),
+                ("open_interest_change_pct", "تغییر Open Interest (%)"),
+                ("whale_activity", "فعالیت نهنگ‌ها"),
+            )
+            for k, lbl in field_map:
+                if k in onchain and onchain[k] is not None and str(onchain[k]).strip() != "":
+                    oc_lines.append(f"• {lbl}: {onchain[k]}")
+            if len(oc_lines) > 1:
+                sections.append("\n".join(oc_lines))
+
+        if sections:
+            return self._sanitize_telegram_text("\n\n".join(sections))
+
+        # سایر لیست‌های آیتم در خروجی
+        for list_key in ("items", "news", "articles", "results", "headlines", "coins", "opportunities"):
+            lst = res_data.get(list_key)
+            if isinstance(lst, list) and lst:
+                lines = []
+                for row in lst[:8]:
+                    if isinstance(row, dict):
+                        t = (
+                            row.get("title")
+                            or row.get("headline")
+                            or row.get("symbol")
+                            or row.get("name")
+                            or ""
+                        )
+                        if t:
+                            lines.append(f"• {str(t).strip()}")
+                    elif isinstance(row, str) and row.strip():
+                        lines.append(f"• {row.strip()}")
+                if lines:
+                    return self._sanitize_telegram_text("\n".join(lines))
+
+        for fallback_val in (
+            result.summary,
+            merged_params.get("message_preview"),
+            merged_params.get("message"),
+            merged_params.get("previous_output"),
+            work_item.title,
+        ):
+            if isinstance(fallback_val, str) and fallback_val.strip():
+                return self._sanitize_telegram_text(fallback_val)
+
+        return self._sanitize_telegram_text("بروزرسانی جدید از اتاق فرمان")
 
     def execute_skill(
         self,
@@ -104,48 +260,77 @@ class OfficeEngine:
             )
             return result
 
+        preview_text = self._build_rich_report_preview(work_item, merged_params, result)
+        enriched_data = dict(result.data) if isinstance(result.data, dict) else {"value": result.data}
+        enriched_data["message_preview"] = preview_text
+        if isinstance(result.data, dict):
+            result.data["message_preview"] = preview_text
+
         payload_dict = dict(work_item.payload) if isinstance(work_item.payload, dict) else {}
-        payload_dict[skill_code_name] = result.data
+        payload_dict[skill_code_name] = enriched_data
+        payload_dict["message_preview"] = preview_text
+        if isinstance(enriched_data.get("gems"), list) and enriched_data["gems"]:
+            payload_dict["gems"] = enriched_data["gems"]
+        elif isinstance(merged_params.get("gems"), list) and merged_params["gems"]:
+            payload_dict["gems"] = merged_params["gems"]
+
         work_item.payload = payload_dict
         work_item.save(update_fields=["payload", "updated_at"])
 
         work_item.append_log(
             event="SKILL_DONE",
             message=result.summary,
-            meta={"agent_id": agent.id, "skill": skill_code_name, "data": result.data},
+            meta={"agent_id": agent.id, "skill": skill_code_name, "data": enriched_data},
         )
 
-        # اگر مهارت انتشار در تلگرام یا واتساپ اجرا شد و پیام در خروجی/پارامترها بود، مستقیم ارسال شود
+        # اجرای مستقیم ارسال تلگرام بدون نیاز به تایید مدیر
         if skill_code_name == "telegram_channel_publisher":
-            res_data = result.data if isinstance(result.data, dict) else {}
-            channel_id = str(
+            res_data = enriched_data if isinstance(enriched_data, dict) else {}
+            raw_channel = (
                 merged_params.get("channel_id")
                 or merged_params.get("chat_id")
                 or res_data.get("channel_id")
                 or ""
-            ).strip()
-            msg_text = str(
-                merged_params.get("message")
-                or merged_params.get("text")
-                or res_data.get("message")
-                or res_data.get("message_preview")
-                or res_data.get("text")
-                or result.summary
-                or ""
-            ).strip()
+            )
+            channel_id = self._resolve_telegram_channel_id(raw_channel)
+
+            rich_msg = self._build_rich_report_preview(
+                work_item=work_item,
+                merged_params=merged_params,
+                result=result,
+            )
+            enriched_data["channel_id"] = channel_id or str(raw_channel)
+            enriched_data["message_preview"] = rich_msg
+
+            payload_dict[skill_code_name] = enriched_data
+            payload_dict["channel_id"] = channel_id
+            payload_dict["message_preview"] = rich_msg
+            work_item.payload = payload_dict
+            work_item.save(update_fields=["payload", "updated_at"])
+
+            msg_text = str(rich_msg or "").strip()
             if msg_text:
                 try:
                     api_res = self._send_telegram_message(channel_id, msg_text)
                     work_item.append_log(
                         event="DISPATCHED_TELEGRAM",
                         message=f"پیام تلگرام ارسال شد ({channel_id or 'پیش‌فرض'}).",
-                        meta={"agent_id": agent.id, "response": api_res},
+                        meta={
+                            "agent_id": agent.id,
+                            "channel_id": channel_id,
+                            "message_preview": msg_text,
+                            "response": api_res,
+                        },
                     )
                 except Exception as exc:
                     work_item.append_log(
                         event="DISPATCH_ERROR",
                         message=f"خطا در ارسال پیام تلگرام: {exc}",
-                        meta={"agent_id": agent.id},
+                        meta={
+                            "agent_id": agent.id,
+                            "channel_id": channel_id,
+                            "error": str(exc),
+                        },
                     )
 
         work_item.state = WorkItem.State.COMPLETED
@@ -202,35 +387,64 @@ class OfficeEngine:
 
     def _dispatch_approved_action(self, approval: ApprovalRequest) -> None:
         work_item = approval.work_item
-        preview = approval.preview_data or {}
+        preview = approval.preview_data if isinstance(approval.preview_data, dict) else {}
+        item_payload = work_item.payload if isinstance(work_item.payload, dict) else {}
 
         if approval.action_name == "telegram_channel_publisher":
-            channel_id = str(preview.get("channel_id") or "")
-            message = str(
-                preview.get("message")
-                or preview.get("message_preview")
-                or work_item.payload.get("message")
-                or approval.summary
+            raw_channel = (
+                preview.get("channel_id")
+                or item_payload.get("channel_id")
+                or ""
             )
+            channel_id = self._resolve_telegram_channel_id(raw_channel)
+
+            merged_ctx: Dict[str, Any] = {**item_payload, **preview}
+            synthetic_result = SkillResult(
+                success=True,
+                summary=str(
+                    preview.get("summary")
+                    or item_payload.get("summary")
+                    or approval.summary
+                    or ""
+                ),
+                data=merged_ctx,
+            )
+
+            message = self._build_rich_report_preview(
+                work_item=work_item,
+                merged_params=merged_ctx,
+                result=synthetic_result,
+            )
+
             try:
                 api_res = self._send_telegram_message(channel_id, message)
                 work_item.state = WorkItem.State.COMPLETED
                 work_item.save(update_fields=["state", "updated_at"])
                 work_item.append_log(
                     event="DISPATCHED_TELEGRAM",
-                    message=f"پیام تلگرام پس از تایید مدیر ارسال شد ({channel_id}).",
-                    meta={"response": api_res},
+                    message=f"پیام تلگرام پس از تایید مدیر ارسال شد ({channel_id or 'پیش‌فرض'}).",
+                    meta={
+                        "response": api_res,
+                        "channel_id": channel_id,
+                        "message_preview": message,
+                    },
                 )
             except Exception as exc:
                 work_item.append_log(
                     event="DISPATCH_ERROR",
                     message=f"خطا در ارسال پیام تلگرام پس از تایید: {exc}",
-                    meta={"approval_id": approval.id},
+                    meta={"approval_id": approval.id, "channel_id": channel_id},
                 )
 
         elif approval.action_name == "whatsapp_messenger":
-            recipient = str(preview.get("recipient") or "")
-            message = str(preview.get("message") or work_item.payload.get("message") or approval.summary)
+            recipient = str(preview.get("recipient") or item_payload.get("recipient") or "").strip()
+            message = str(
+                preview.get("message_preview")
+                or preview.get("message")
+                or item_payload.get("message_preview")
+                or item_payload.get("message")
+                or approval.summary
+            )
             try:
                 api_res = self._send_whatsapp_message(recipient, message)
                 work_item.state = WorkItem.State.COMPLETED

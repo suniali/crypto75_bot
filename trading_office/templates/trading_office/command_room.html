@@ -323,16 +323,45 @@
     }
     .log-entry-item:last-child { border-bottom: none; }
     .log-output-box {
-      max-height: 95px;
-      overflow-y: auto;
-      background: rgba(3, 9, 22, 0.88);
-      border-radius: 7px;
-      padding: 6px;
+      max-height: 150px;
+      overflow: auto;
+      background: rgba(3, 9, 22, 0.94);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 8px;
+      padding: 8px;
       margin-top: 6px;
       color: #bae6fd;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 10px;
-      white-space: pre-wrap;
-      word-break: break-word;
+      line-height: 1.45;
+      direction: ltr;
+      text-align: left;
+      white-space: pre;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .log-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .copy-json-btn {
+      background: rgba(0, 245, 255, 0.14);
+      border: 1px solid rgba(0, 245, 255, 0.45);
+      color: #00f5ff;
+      border-radius: 6px;
+      padding: 2px 8px;
+      font-family: inherit;
+      font-size: 9.5px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .copy-json-btn:hover {
+      background: rgba(0, 245, 255, 0.25);
     }
 
     .skill-cards-grid {
@@ -397,6 +426,13 @@
       font-size: 11.5px;
       z-index: 40;
       display: none;
+    }
+
+    .crypto-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+      margin-bottom: 6px;
     }
   </style>
 </head>
@@ -698,7 +734,6 @@
 
     scene.add(roomGroup);
 
-    // ساخت مغز مدرن و زیبا برای هسته هوش مصنوعی
     function buildAiAgentBot() {
       const group = new THREE.Group();
       group.position.set(AI_AGENT_POS.x, 0, AI_AGENT_POS.z);
@@ -1167,7 +1202,6 @@
       return new THREE.QuadraticBezierCurve3(pStart, mid, pEnd);
     }
 
-    // ساخت انیمیشن زیبا و چندلایه برای ارسال درخواست/ارجاع
     function createRequestPacketMesh(accentHex = 0x00f5ff) {
       const packet = new THREE.Group();
 
@@ -1250,15 +1284,6 @@
       triggerTwoLegRouting(src.basePos, corePt, dst.basePos, 0xe879f9, 0x00f5ff);
     }
 
-    function routeAgentToManager(fromId) {
-      const src = agentMeshes.get(Number(fromId));
-      if (!src) return;
-      const corePt = new THREE.Vector3(AI_AGENT_POS.x, 0, AI_AGENT_POS.z);
-      const mgrPos = new THREE.Vector3(MANAGER_POS.x, 0, MANAGER_POS.z + 1.25);
-      triggerTwoLegRouting(src.basePos, corePt, mgrPos, 0xfacc15, 0x38bdf8);
-    }
-
-    // پس از تایید/رد مدیر: ابتدا به سمت هوش مصنوعی و سپس از هوش مصنوعی به سمت کارمند
     function routeManagerToAiThenAgent(toAgentId) {
       const dst = agentMeshes.get(Number(toAgentId));
       if (!dst) return;
@@ -1676,7 +1701,22 @@
       return handled;
     };
 
-    // هر کارمند فقط به تسک‌هایی دسترسی دارد که هم‌اکنون به او سپرده شده‌اند
+    window.deleteTask = async function (taskId, agentId = null) {
+      const res = await fetch(`/api/office/work-items/${taskId}/delete/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      const data = await res.json();
+      if (data.ok) {
+        toast("تسک حذف شد.");
+        await syncState(false);
+        if (agentId && modalBackdrop.classList.contains("open")) {
+          const updatedAgent = state.agents.find((a) => Number(a.id) === Number(agentId));
+          if (updatedAgent) openAgentCard(updatedAgent, "tasks");
+        }
+      }
+    };
+
     function renderWorkItemsManagerList(agentId) {
       const agent = state.agents.find((a) => Number(a.id) === Number(agentId));
       const queueCount = Number(agent?.queued_work_count || 0);
@@ -1744,6 +1784,34 @@
       }
     };
 
+    window.copyLogJson = async function (btnEl, encodedJson) {
+      try {
+        const text = decodeURIComponent(encodedJson);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+        }
+        if (btnEl) {
+          const prev = btnEl.textContent;
+          btnEl.textContent = "کپی شد ✓";
+          setTimeout(() => {
+            btnEl.textContent = prev;
+          }, 1400);
+        }
+        toast("JSON کپی شد.");
+      } catch (_) {
+        toast("امکان کپی خودکار نبود؛ متن را دستی انتخاب کنید.");
+      }
+    };
+
     function renderAgentOutputAndLogs(agentId) {
       const relatedItems = (state.work_items || []).filter(
         (w) => Number(w.current_agent_id) === Number(agentId)
@@ -1762,10 +1830,13 @@
         }) || relatedItems[0];
 
       const logs = Array.isArray(itemWithDetails.output_log) ? itemWithDetails.output_log : [];
-      const lastLog = logs.length ? logs[logs.length - 1] : null;
+      const lastLogWithData = [...logs]
+        .reverse()
+        .find((entry) => entry?.meta?.data && typeof entry.meta.data === "object");
+
       let outputDetail = "";
-      if (lastLog?.meta?.data && typeof lastLog.meta.data === "object") {
-        outputDetail = JSON.stringify(lastLog.meta.data, null, 2);
+      if (lastLogWithData?.meta?.data && typeof lastLogWithData.meta.data === "object") {
+        outputDetail = JSON.stringify(lastLogWithData.meta.data, null, 2);
       } else if (itemWithDetails.payload && Object.keys(itemWithDetails.payload).length > 0) {
         outputDetail = JSON.stringify(itemWithDetails.payload, null, 2);
       }
@@ -1780,15 +1851,23 @@
         `)
         .join("");
 
+      const encodedJson = encodeURIComponent(outputDetail);
+      const copyBtnHtml = outputDetail
+        ? `<button type="button" class="copy-json-btn" onclick="copyLogJson(this, '${encodedJson}')">کپی JSON</button>`
+        : "";
+
       return `
         <div class="output-panel">
-          <div style="font-weight:bold; color:#00f5ff; margin-bottom:4px;">لاگ #${itemWithDetails.id}</div>
+          <div class="log-header-row">
+            <span style="font-weight:bold; color:#00f5ff;">لاگ #${itemWithDetails.id}</span>
+            ${copyBtnHtml}
+          </div>
           ${recentLogsHtml}
-          ${outputDetail ? `<div class="log-output-box">${escapeHtml(outputDetail)}</div>` : ""}
+          ${outputDetail ? `<pre class="log-output-box">${escapeHtml(outputDetail)}</pre>` : ""}
         </div>
       `;
     }
-
+    
     function openSlotCard(x, z) {
       cardTitle.textContent = "میز جدید";
       cardBody.innerHTML = `
@@ -1940,23 +2019,68 @@
 
         <div class="tab-pane ${defaultTab === "work" ? "active" : ""}" data-pane="work">
           <div class="field">
-            <label>مهارت انحصاری این کارمند (غیرقابل تغییر)</label>
-            <div class="locked-skill-box">
-              <span>${escapeHtml(assignedTitle)}</span>
-              <span style="font-size:10px; opacity:0.8;">انحصاری</span>
-            </div>
-          </div>
-          <div class="field">
             <label>عنوان</label>
             <input id="ag-work-title" placeholder="عنوان وظیفه مرتبط با ${escapeHtml(assignedTitle)}" />
           </div>
-          <div class="field">
-            <label>موضوع</label>
-            <input id="ag-work-focus" placeholder="موضوع / نماد" />
+
+          <div class="crypto-grid">
+            <div class="field" style="margin-bottom:0;">
+              <label>نوع بررسی کریپتو</label>
+              <select id="ag-crypto-goal">
+                <option value="gem_scan">شکار کوین و پروژه جدید</option>
+                <option value="onchain_check">تحلیل آن‌چین و نقدینگی</option>
+                <option value="btc_relative">مقایسه عملکرد با BTC</option>
+                <option value="unlock_catalyst">آنلاک توکن و کاتالیزور</option>
+              </select>
+            </div>
+
+            <div class="field" style="margin-bottom:0;">
+              <label>شبکه / اکوسیستم</label>
+              <select id="ag-crypto-network">
+                <option value="all">همه شبکه‌ها</option>
+                <option value="solana">Solana</option>
+                <option value="ethereum">Ethereum</option>
+                <option value="base">Base</option>
+                <option value="arbitrum">Arbitrum</option>
+                <option value="sui">Sui</option>
+                <option value="bnb">BNB Chain</option>
+              </select>
+            </div>
+
+            <div class="field" style="margin-bottom:0;">
+              <label>نماد کوین (اختیاری)</label>
+              <select id="ag-crypto-symbol">
+                <option value="AUTO">کشف خودکار (پروژه‌های جدید)</option>
+                <option value="BTC">BTC</option>
+                <option value="ETH">ETH</option>
+                <option value="SOL">SOL</option>
+                <option value="SUI">SUI</option>
+                <option value="LINK">LINK</option>
+                <option value="TON">TON</option>
+              </select>
+            </div>
+
+            <div class="field" style="margin-bottom:0;">
+              <label>سطح ریسک و افق</label>
+              <select id="ag-crypto-risk">
+                <option value="balanced">متعادل (Swing)</option>
+                <option value="conservative">محافظه‌کارانه (Mid-term)</option>
+                <option value="high_risk">پرریسک (Early / High Beta)</option>
+              </select>
+            </div>
           </div>
+
           <div class="field">
             <label>ارجاع خروجی به متخصص بعدی (از طریق هسته AI)</label>
             <select id="ag-run-handoff-to"><option value="">بدون ارجاع</option>${otherAgents}</select>
+          </div>
+          <div class="field">
+            <label>دستور کار برای متخصص مقصد</label>
+            <input id="ag-handoff-instruction" placeholder="مثلاً: نقدینگی و جریان کیف‌پول‌های شبکه را بررسی کن" />
+          </div>
+          <div class="field">
+            <label>ارجاع مرحلهٔ بعد (پس از متخصص مقصد)</label>
+            <select id="ag-next-handoff-to"><option value="">بدون ارجاع بعدی</option>${otherAgents}</select>
           </div>
           <button class="act-btn btn-cyber-mix" onclick="runAgentSkill(${agent.id})">اجرا با مهارت ${escapeHtml(assignedTitle)}</button>
         </div>
@@ -2002,12 +2126,31 @@
       const lockedSkillCode = (agent?.skills && agent.skills[0]) || document.getElementById("ag-skill").value;
       if (!lockedSkillCode) return toast("مهارت تنظیم نشده است.");
 
-      const title = document.getElementById("ag-work-title").value.trim() || getSkillTitleByCode(lockedSkillCode);
-      const focus = document.getElementById("ag-work-focus").value.trim();
+      const titleInput = document.getElementById("ag-work-title").value.trim();
+      const goal = document.getElementById("ag-crypto-goal")?.value || "gem_scan";
+      const network = document.getElementById("ag-crypto-network")?.value || "all";
+      const rawSymbol = document.getElementById("ag-crypto-symbol")?.value || "AUTO";
+      const risk = document.getElementById("ag-crypto-risk")?.value || "balanced";
       const handoff_to_agent_id = document.getElementById("ag-run-handoff-to")?.value || null;
+      const handoff_instruction = document.getElementById("ag-handoff-instruction")?.value.trim() || "";
+      const next_handoff_to_agent_id = document.getElementById("ag-next-handoff-to")?.value || null;
 
-      const payload = focus ? { topic: focus, symbol: focus, pair: focus } : {};
-      if (handoff_to_agent_id) payload.handoff_to_agent_id = Number(handoff_to_agent_id);
+      const structuredSummary = `${goal} | net:${network} | sym:${rawSymbol} | risk:${risk}`;
+      const title = titleInput || `${getSkillTitleByCode(lockedSkillCode)} (${network.toUpperCase()} - ${rawSymbol})`;
+
+      const payload = {
+        topic: structuredSummary,
+        crypto_goal: goal,
+        network,
+        symbol: rawSymbol === "AUTO" ? "" : rawSymbol,
+        pair: rawSymbol === "AUTO" ? "" : `${rawSymbol}USDT`,
+        risk_profile: risk,
+      };
+      if (handoff_to_agent_id) {
+        payload.handoff_to_agent_id = Number(handoff_to_agent_id);
+        if (handoff_instruction) payload.handoff_instruction = handoff_instruction;
+        if (next_handoff_to_agent_id) payload.next_handoff_to_agent_id = Number(next_handoff_to_agent_id);
+      }
 
       watchAnimUntil.set(Number(agentId), performance.now() + 2500);
 
@@ -2052,7 +2195,12 @@
       if (interval_seconds <= 0) return toast("بازه نامعتبر است.");
 
       const selectedTask = (state.work_items || []).find((w) => Number(w.id) === Number(work_item_id));
-      const focus = selectedTask?.payload?.topic || selectedTask?.payload?.symbol || selectedTask?.title || "";
+      const focus =
+        selectedTask?.payload?.handoff_instruction ||
+        selectedTask?.payload?.topic ||
+        selectedTask?.payload?.symbol ||
+        selectedTask?.title ||
+        "";
 
       const res = await fetch(`/api/office/agents/${agentId}/watch/`, {
         method: "POST",
@@ -2112,7 +2260,6 @@
       openModal();
     }
 
-    // پس از تایید یا رد، پنجره بسته نمی‌شود تا درخواست‌های بعدی نیز بررسی شوند
     window.decideApproval = async function (id, approved) {
       const targetApp = state.pending_approvals.find((a) => Number(a.id) === Number(id));
       const fallbackAgentId =

@@ -1,13 +1,9 @@
-import json
-import urllib.error
-import urllib.parse
-import urllib.request
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from .base import BaseSkill, SkillResult, register_skill
 from .net_utils import http_get_json
 
 
-def _fetch_coingecko_markets(vs_currency: str = "usd", per_page: int = 60) -> List[Dict[str, Any]]:
+def _fetch_coingecko_markets(vs_currency: str = "usd", per_page: int = 80) -> List[Dict[str, Any]]:
     return http_get_json(
         "https://api.coingecko.com/api/v3/coins/markets",
         params={
@@ -26,6 +22,76 @@ def _fetch_coingecko_markets(vs_currency: str = "usd", per_page: int = 60) -> Li
     )
 
 
+def _parse_topic_hints(topic_raw: Any) -> Dict[str, str]:
+    """استخراج مقادیر احتمالی از رشته topic در صورت ارسال خلاصه ساختاریافته."""
+    hints: Dict[str, str] = {}
+    text = str(topic_raw or "").strip()
+    if not text:
+        return hints
+
+    for part in text.split("|"):
+        seg = part.strip()
+        lower = seg.lower()
+        if lower.startswith("net:"):
+            hints["network"] = seg.split(":", 1)[1].strip().lower()
+        elif lower.startswith("sym:"):
+            hints["symbol"] = seg.split(":", 1)[1].strip().upper()
+        elif lower.startswith("risk:"):
+            hints["risk_profile"] = seg.split(":", 1)[1].strip().lower()
+        elif lower in {"24h", "7d", "30d"}:
+            hints["period"] = lower
+
+    if "symbol" not in hints and len(text) <= 12 and text.replace("-", "").replace("/", "").isalnum():
+        cleaned = text.upper()
+        for suffix in ("USDT", "USDC", "USD", "PERP"):
+            if cleaned.endswith(suffix) and len(cleaned) > len(suffix):
+                cleaned = cleaned[: -len(suffix)]
+                break
+        hints["symbol"] = cleaned
+
+    return hints
+
+
+def _normalize_crypto_params(params: Dict[str, Any]) -> Dict[str, Any]:
+    hints = _parse_topic_hints(params.get("topic"))
+
+    raw_symbol = str(params.get("symbol") or "").strip().upper()
+    if not raw_symbol and params.get("pair"):
+        pair_val = str(params.get("pair")).strip().upper()
+        for suffix in ("USDT", "USDC", "USD"):
+            if pair_val.endswith(suffix) and len(pair_val) > len(suffix):
+                pair_val = pair_val[: -len(suffix)]
+                break
+        raw_symbol = pair_val
+    if not raw_symbol:
+        raw_symbol = hints.get("symbol", "AUTO")
+    if raw_symbol in {"", "ALL", "NONE", "AUTO"}:
+        symbol: Optional[str] = None
+    else:
+        symbol = raw_symbol
+
+    network = str(params.get("network") or hints.get("network") or "all").strip().lower()
+    valid_networks = {"all", "solana", "ethereum", "base", "arbitrum", "sui", "ton", "bnb"}
+    if network not in valid_networks:
+        network = "all"
+
+    risk_profile = str(params.get("risk_profile") or hints.get("risk_profile") or "balanced").strip().lower()
+    if risk_profile not in {"conservative", "balanced", "high_risk"}:
+        risk_profile = "balanced"
+
+    crypto_goal = str(params.get("crypto_goal") or "").strip().lower()
+    if not crypto_goal:
+        crypto_goal = "gem_scan"
+
+    return {
+        "crypto_goal": crypto_goal,
+        "network": network,
+        "symbol": symbol,
+        "risk_profile": risk_profile,
+        "period_hint": hints.get("period"),
+    }
+
+
 @register_skill
 class BtcRelativePerformersRealSkill(BaseSkill):
     name = "btc_relative_performers"
@@ -35,18 +101,26 @@ class BtcRelativePerformersRealSkill(BaseSkill):
     requires_approval = False
 
     def validate_params(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        period = str(params.get("period", "7d")).lower()
+        norm = _normalize_crypto_params(params)
+        period = str(params.get("period") or norm["period_hint"] or "7d").lower()
         if period not in {"24h", "7d", "30d"}:
             period = "7d"
         return {
             "period": period,
             "top_n": int(params.get("top_n", 5)),
             "universe_size": int(params.get("universe_size", 60)),
+            "network": norm["network"],
+            "symbol": norm["symbol"],
+            "risk_profile": norm["risk_profile"],
+            "crypto_goal": norm["crypto_goal"],
         }
 
     def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> SkillResult:
         period = params["period"]
         top_n = params["top_n"]
+        target_symbol = params.get("symbol")
+        network = params.get("network", "all")
+        risk_profile = params.get("risk_profile", "balanced")
         pct_key = f"price_change_percentage_{period}_in_currency"
 
         try:
@@ -91,6 +165,8 @@ class BtcRelativePerformersRealSkill(BaseSkill):
                 {
                     "symbol": sym.upper(),
                     "name": c.get("name"),
+                    "network": network,
+                    "risk_profile": risk_profile,
                     "price_usd": curr,
                     "coin_return_pct": round(coin_ret, 2),
                     "btc_return_pct": round(btc_return, 2),
@@ -103,15 +179,25 @@ class BtcRelativePerformersRealSkill(BaseSkill):
         ranked.sort(key=lambda x: x["outperformance_vs_btc_pct"], reverse=True)
         top_coins = ranked[:top_n]
 
+        focused_coin = None
+        if target_symbol:
+            focused_coin = next((item for item in ranked if item["symbol"] == target_symbol), None)
+            if focused_coin and all(item["symbol"] != target_symbol for item in top_coins):
+                top_coins = [focused_coin] + top_coins[: max(top_n - 1, 0)]
+
         top_names = ", ".join(
             f"{item['symbol']} ({item['outperformance_vs_btc_pct']:+.1f}% vs BTC)"
             for item in top_coins
         )
+        focus_note = f" | تمرکز روی {target_symbol}" if target_symbol else ""
         return SkillResult(
             success=True,
-            summary=f"برترین کوین‌ها نسبت به BTC در بازه {period}: {top_names}",
+            summary=f"برترین کوین‌ها نسبت به BTC در بازه {period} (شبکه: {network}، ریسک: {risk_profile}){focus_note}: {top_names}",
             data={
                 "period": period,
+                "network": network,
+                "risk_profile": risk_profile,
+                "target_symbol": target_symbol,
                 "btc_benchmark_pct": round(btc_return, 2),
                 "performers": top_coins,
             },
@@ -123,16 +209,33 @@ class GemOpportunityScannerSkill(BaseSkill):
     name = "gem_opportunity_scanner"
     title = "یافتن کوین‌ها و پروژه‌های مستعد رشد (زنده)"
     category = "crypto"
-    description = "فیلتر کردن کوین‌های بازار بر اساس نسبت حجم ۲۴ ساعته به مارکت‌کپ و مومنتوم قیمتی."
+    description = "فیلتر کردن کوین‌های بازار بر اساس نسبت حجم ۲۴ ساعته به مارکت‌کپ، مومنتوم قیمتی و پروفایل ریسک."
     requires_approval = False
 
     def validate_params(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        norm = _normalize_crypto_params(params)
+        default_ratio_by_risk = {
+            "conservative": 0.08,
+            "balanced": 0.12,
+            "high_risk": 0.20,
+        }
+        default_ratio = default_ratio_by_risk.get(norm["risk_profile"], 0.12)
+
         return {
-            "min_vol_to_mcap": float(params.get("min_vol_to_mcap", 0.12)),
+            "min_vol_to_mcap": float(params.get("min_vol_to_mcap", default_ratio)),
             "limit": int(params.get("limit", 5)),
+            "network": norm["network"],
+            "symbol": norm["symbol"],
+            "risk_profile": norm["risk_profile"],
+            "crypto_goal": norm["crypto_goal"],
         }
 
     def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> SkillResult:
+        network = params.get("network", "all")
+        target_symbol = params.get("symbol")
+        risk_profile = params.get("risk_profile", "balanced")
+        min_ratio = float(params["min_vol_to_mcap"])
+
         try:
             coins = _fetch_coingecko_markets(per_page=80)
         except Exception as exc:
@@ -144,6 +247,7 @@ class GemOpportunityScannerSkill(BaseSkill):
 
         stable_symbols = {"usdt", "usdc", "dai", "fdusd", "usde", "tusd"}
         gems: List[Dict[str, Any]] = []
+        matched_symbol_row: Optional[Dict[str, Any]] = None
 
         for c in coins:
             sym = (c.get("symbol") or "").lower()
@@ -156,26 +260,44 @@ class GemOpportunityScannerSkill(BaseSkill):
                 continue
 
             vol_ratio = round(vol / mcap, 3)
-            if vol_ratio >= params["min_vol_to_mcap"] and change_24h > 0:
-                gems.append(
-                    {
-                        "symbol": sym.upper(),
-                        "name": c.get("name"),
-                        "price_usd": c.get("current_price"),
-                        "change_24h_pct": round(change_24h, 2),
-                        "vol_to_mcap_ratio": vol_ratio,
-                        "volume_24h_usd": vol,
-                    }
-                )
+            row_data = {
+                "symbol": sym.upper(),
+                "name": c.get("name"),
+                "network": network,
+                "risk_profile": risk_profile,
+                "price_usd": c.get("current_price"),
+                "change_24h_pct": round(change_24h, 2),
+                "vol_to_mcap_ratio": vol_ratio,
+                "volume_24h_usd": vol,
+            }
+
+            if target_symbol and sym.upper() == target_symbol:
+                matched_symbol_row = row_data
+
+            if vol_ratio >= min_ratio and change_24h > 0:
+                gems.append(row_data)
 
         gems.sort(key=lambda x: (x["vol_to_mcap_ratio"], x["change_24h_pct"]), reverse=True)
         selected = gems[: params["limit"]]
 
+        if matched_symbol_row and all(item["symbol"] != target_symbol for item in selected):
+            selected = [matched_symbol_row] + selected[: max(params["limit"] - 1, 0)]
+
         return SkillResult(
             success=True,
-            summary=f"{len(selected)} کوین با نسبت حجم به مارکت‌کپ بالا و مومنتوم مثبت پیدا شد.",
-            data={"gems": selected},
+            summary=(
+                f"{len(selected)} کوین با نسبت حجم/مارکت‌کپ ≥ {min_ratio} "
+                f"(شبکه: {network}، ریسک: {risk_profile}) پیدا شد."
+            ),
+            data={
+                "network": network,
+                "risk_profile": risk_profile,
+                "target_symbol": target_symbol,
+                "min_vol_to_mcap": min_ratio,
+                "gems": selected,
+            },
         )
+
 
 @register_skill
 class OnchainMetricsAnalyzerSkill(BaseSkill):
@@ -186,18 +308,26 @@ class OnchainMetricsAnalyzerSkill(BaseSkill):
     requires_approval = False
 
     def validate_params(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        norm = _normalize_crypto_params(params)
+        symbol = norm["symbol"] or "BTC"
         return {
-            "symbol": str(params.get("symbol", "BTC")).upper(),
-            "window": params.get("window", "24h"),
+            "symbol": symbol,
+            "network": norm["network"],
+            "risk_profile": norm["risk_profile"],
+            "crypto_goal": norm["crypto_goal"],
+            "window": str(params.get("window", "24h")),
         }
 
     def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> SkillResult:
         symbol = params["symbol"]
+        network = params["network"]
+        risk_profile = params["risk_profile"]
         window = params["window"]
 
-        # TODO: اتصال به API واقعی آن‌چین در صورت نیاز
         metrics = {
             "symbol": symbol,
+            "network": network,
+            "risk_profile": risk_profile,
             "window": window,
             "exchange_netflow": "outflow",
             "funding_rate_pct": 0.012,
@@ -206,6 +336,6 @@ class OnchainMetricsAnalyzerSkill(BaseSkill):
         }
         return SkillResult(
             success=True,
-            summary=f"گزارش آن‌چین {symbol} در بازه {window} آماده شد.",
+            summary=f"گزارش آن‌چین {symbol} (شبکه: {network}، ریسک: {risk_profile}) در بازه {window} آماده شد.",
             data={"onchain": metrics},
         )
