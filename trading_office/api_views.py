@@ -1137,6 +1137,40 @@ def configure_agent_watch(request, agent_id: int):
             assigned_skills = list(agent.skills.values_list("code_name", flat=True)[:1])
 
             if interval <= 0:
+                # یافتن تسک مادر و زنجیره ایجنت‌های ارجاعی برای توقف کامل پایش زنجیره‌ای
+                target_work = None
+                if work_item_id is not None and str(work_item_id).strip() != "":
+                    target_work = WorkItem.objects.filter(id=work_item_id).first()
+                if not target_work:
+                    target_work, _, _ = _parse_watch_meta(agent)
+
+                chained_agent_ids = set()
+                if target_work and isinstance(target_work.payload, dict):
+                    p_dict = dict(target_work.payload)
+                    for k in ("handoff_to_agent_id", "next_handoff_to_agent_id", "chained_handoff_to_agent_id"):
+                        raw_id = p_dict.pop(k, None)
+                        if raw_id is not None and str(raw_id).strip().isdigit():
+                            chained_agent_ids.add(int(raw_id))
+                    target_work.payload = p_dict
+                    target_work.save(update_fields=["payload", "updated_at"])
+
+                if chained_agent_ids:
+                    Agent.objects.filter(id__in=chained_agent_ids).update(
+                        watch_skill_code="",
+                        watch_focus="",
+                        watch_interval_seconds=0,
+                        current_activity="پایش زنجیره‌ای متوقف شد",
+                        updated_at=timezone.now(),
+                    )
+                    if target_work:
+                        WorkItem.objects.filter(
+                            current_agent_id__in=chained_agent_ids,
+                            title__startswith=f"[پایش #{target_work.id}]",
+                        ).exclude(state__in=["completed", "failed", "cancelled"]).update(
+                            state="cancelled",
+                            updated_at=timezone.now(),
+                        )
+
                 agent.watch_skill_code = ""
                 agent.watch_focus = ""
                 agent.watch_interval_seconds = 0
@@ -1150,7 +1184,13 @@ def configure_agent_watch(request, agent_id: int):
                         "updated_at",
                     ]
                 )
-                return JsonResponse({"ok": True, "agent": _serialize_agent(agent)})
+                return JsonResponse(
+                    {
+                        "ok": True,
+                        "agent": _serialize_agent(agent),
+                        "stopped_chained_agent_ids": list(chained_agent_ids),
+                    }
+                )
 
             if not assigned_skills:
                 return JsonResponse(

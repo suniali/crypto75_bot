@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Office — Nexus Cyberpunk Command</title>
+  <title>Office — Nexus Cyberpunk</title>
+  <link rel="icon" type="image/png" href="/static/office/ai_banner.png" />
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -514,6 +515,7 @@
     let routeStepQueue = [];
     let activeRouteLeg = null;
     let routePauseUntil = 0;
+    let destinationPulse = null;
     let seenHandoffKeys = new Set();
     let initialHandoffSyncDone = false;
     let watchAnimUntil = new Map();
@@ -532,8 +534,7 @@
     const MANAGER_POS = { x: 8.2, z: 7.4 };
     const AI_AGENT_POS = { x: 8.2, z: -1.8 };
 
-    // مسیر محلی/آفلاین برای تصویر هوش مصنوعی (در صورت وجود فایل محلی بارگذاری می‌شود؛ در غیر این صورت بافت آفلاین Canvas ساخته می‌شود)
-    const OFFLINE_AI_IMAGE_SRC = "./ai_robot_server_room.png";
+    const OFFLINE_AI_IMAGE_SRC = "/static/office/ai_banner.png";
 
     function createOfflineAiServerTexture() {
       const texCanvas = document.createElement("canvas");
@@ -548,7 +549,6 @@
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, 512, 512);
 
-      // رک‌های اتاق سرور در پس‌زمینه بافت
       const rackXs = [48, 122, 330, 404];
       rackXs.forEach((rx) => {
         ctx.fillStyle = "rgba(10, 25, 58, 0.9)";
@@ -565,7 +565,6 @@
         }
       });
 
-      // مدارهای دیجیتال مرکزی
       ctx.strokeStyle = "rgba(0, 245, 255, 0.45)";
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -577,7 +576,6 @@
       ctx.arc(256, 256, 154, 0, Math.PI * 2);
       ctx.stroke();
 
-      // سر و پیکره ربات هوش مصنوعی در مرکز بافت
       ctx.fillStyle = "#0e2954";
       ctx.strokeStyle = "#00f5ff";
       ctx.lineWidth = 3;
@@ -586,7 +584,6 @@
       ctx.fill();
       ctx.stroke();
 
-      // ویزور و چشم‌های ربات
       ctx.fillStyle = "#041024";
       ctx.fillRect(212, 204, 88, 34);
       ctx.fillStyle = "#00f5ff";
@@ -595,7 +592,6 @@
       ctx.arc(278, 221, 8, 0, Math.PI * 2);
       ctx.fill();
 
-      // نشان هسته AI روی سینه ربات
       ctx.fillStyle = "#e879f9";
       ctx.beginPath();
       ctx.moveTo(256, 254);
@@ -869,19 +865,23 @@
       const outerCage = new THREE.Mesh(new THREE.IcosahedronGeometry(0.58, 1), outerCageMat);
       coreAssembly.add(outerCage);
 
-      // تلاش بی‌صدا برای بارگذاری فایل محلی آفلاین بدون خطای شبکه در صورت نبود فایل
       const loader = new THREE.TextureLoader();
-      loader.load(
-        OFFLINE_AI_IMAGE_SRC,
-        (loadedTex) => {
-          loadedTex.colorSpace = THREE.SRGBColorSpace;
-          coreCrystalMat.map = loadedTex;
-          coreCrystalMat.color.setHex(0xffffff);
-          coreCrystalMat.needsUpdate = true;
-        },
-        undefined,
-        () => {}
-      );
+      fetch(OFFLINE_AI_IMAGE_SRC, { cache: "no-store" })
+        .then((resp) => {
+          if (!resp.ok) throw new Error("not_found");
+          loader.load(
+            OFFLINE_AI_IMAGE_SRC,
+            (loadedTex) => {
+              loadedTex.colorSpace = THREE.SRGBColorSpace;
+              coreCrystalMat.map = loadedTex;
+              coreCrystalMat.color.setHex(0xffffff);
+              coreCrystalMat.needsUpdate = true;
+            },
+            undefined,
+            () => {}
+          );
+        })
+        .catch(() => {});
 
       const leftNode = new THREE.Mesh(
         new THREE.OctahedronGeometry(0.14, 0),
@@ -1269,6 +1269,27 @@
       };
     }
 
+    function spawnDestinationBurst(pos, colorHex = 0x00f5ff) {
+      if (destinationPulse) {
+        scene.remove(destinationPulse.mesh);
+        destinationPulse.mesh.geometry?.dispose();
+        destinationPulse.mesh.material?.dispose();
+        destinationPulse = null;
+      }
+      const ringGeo = new THREE.RingGeometry(0.28, 0.44, 32);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.95,
+      });
+      const mesh = new THREE.Mesh(ringGeo, ringMat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(pos.x, 0.08, pos.z);
+      scene.add(mesh);
+      destinationPulse = { mesh, age: 0, maxAge: 0.55 };
+    }
+
     function disposeActiveLeg() {
       if (!activeRouteLeg) return;
       if (activeRouteLeg.line) {
@@ -1278,6 +1299,11 @@
       }
       if (activeRouteLeg.packet) {
         scene.remove(activeRouteLeg.packet);
+      }
+      if (activeRouteLeg.trail) {
+        scene.remove(activeRouteLeg.trail);
+        activeRouteLeg.trail.geometry?.dispose();
+        activeRouteLeg.trail.material?.dispose();
       }
       activeRouteLeg = null;
     }
@@ -1339,21 +1365,50 @@
       if (!routeStepQueue.length) return;
 
       const nextSpec = routeStepQueue.shift();
-      const curve = buildCurveBetween(nextSpec.start, nextSpec.end, 2.2);
+      const curve = buildCurveBetween(nextSpec.start, nextSpec.end, 2.35);
+
       const line = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(curve.getPoints(48)),
-        new THREE.LineBasicMaterial({ color: nextSpec.colorHex })
+        new THREE.BufferGeometry().setFromPoints(curve.getPoints(64)),
+        new THREE.LineBasicMaterial({
+          color: nextSpec.colorHex,
+          transparent: true,
+          opacity: 0.55,
+        })
       );
+
       const packet = createRequestPacketMesh(nextSpec.colorHex);
       packet.position.copy(nextSpec.start);
 
+      const trailCount = 18;
+      const trailPositions = new Float32Array(trailCount * 3);
+      for (let i = 0; i < trailCount; i++) {
+        const pt = curve.getPoint(0);
+        trailPositions[i * 3] = pt.x;
+        trailPositions[i * 3 + 1] = pt.y;
+        trailPositions[i * 3 + 2] = pt.z;
+      }
+      const trailGeo = new THREE.BufferGeometry();
+      trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPositions, 3));
+      const trailMat = new THREE.PointsMaterial({
+        color: nextSpec.colorHex,
+        size: 0.14,
+        transparent: true,
+        opacity: 0.9,
+      });
+      const trail = new THREE.Points(trailGeo, trailMat);
+
       scene.add(line);
       scene.add(packet);
+      scene.add(trail);
 
       activeRouteLeg = {
         curve,
         line,
         packet,
+        trail,
+        trailCount,
+        endPos: nextSpec.end.clone(),
+        colorHex: nextSpec.colorHex,
         progress: 0,
         duration: nextSpec.duration || 0.95,
       };
@@ -1415,7 +1470,7 @@
         startNextQueuedLeg();
       }
     }
-    
+
     function playChainedRoute(agentIds) {
       clearRoutingVisuals();
       enqueueChainedRoute(agentIds);
@@ -2370,16 +2425,25 @@
     };
 
     window.stopAgentWatch = async function (agentId) {
+      const watchWorkEl = document.getElementById("ag-watch-work-id");
+      const selectedWorkId = watchWorkEl && watchWorkEl.value ? Number(watchWorkEl.value) : null;
+
       const res = await fetch(`/api/office/agents/${agentId}/watch/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ interval_seconds: 0 }),
+        body: JSON.stringify({
+          interval_seconds: 0,
+          work_item_id: selectedWorkId,
+        }),
       });
       const data = await res.json();
       if (data.ok) {
         watchAnimUntil.delete(Number(agentId));
+        if (Array.isArray(data.stopped_chained_agent_ids)) {
+          data.stopped_chained_agent_ids.forEach((cid) => watchAnimUntil.delete(Number(cid)));
+        }
         closeCard();
-        toast("متوقف شد.");
+        toast("پایش و ارجاع‌های زنجیره‌ای متوقف شد.");
         await syncState(false);
       }
     };
@@ -2536,7 +2600,7 @@
         isSyncing = false;
       }
     };
-    
+
     const clock = new THREE.Clock();
     function animate() {
       requestAnimationFrame(animate);
@@ -2614,18 +2678,47 @@
         }
       }
 
+      if (destinationPulse) {
+        destinationPulse.age += dt;
+        const p = Math.min(destinationPulse.age / destinationPulse.maxAge, 1);
+        const s = 1 + p * 2.4;
+        destinationPulse.mesh.scale.set(s, s, 1);
+        destinationPulse.mesh.material.opacity = 0.95 * (1 - p);
+        if (p >= 1) {
+          scene.remove(destinationPulse.mesh);
+          destinationPulse.mesh.geometry?.dispose();
+          destinationPulse.mesh.material?.dispose();
+          destinationPulse = null;
+        }
+      }
+
       if (activeRouteLeg) {
         activeRouteLeg.progress += dt / activeRouteLeg.duration;
         const rawT = Math.min(activeRouteLeg.progress, 1);
         const easedT = easeInOutCubic(rawT);
-        activeRouteLeg.packet.position.copy(activeRouteLeg.curve.getPoint(easedT));
-        activeRouteLeg.packet.rotation.y += dt * 7.5;
-        activeRouteLeg.packet.rotation.x += dt * 3.8;
+        const headPos = activeRouteLeg.curve.getPoint(easedT);
+
+        activeRouteLeg.packet.position.copy(headPos);
+        activeRouteLeg.packet.rotation.y += dt * 8.0;
+        activeRouteLeg.packet.rotation.x += dt * 4.2;
+
+        if (activeRouteLeg.trail) {
+          const posAttr = activeRouteLeg.trail.geometry.getAttribute("position");
+          for (let i = 0; i < activeRouteLeg.trailCount; i++) {
+            const lagT = Math.max(0, easedT - (i + 1) * 0.022);
+            const pt = activeRouteLeg.curve.getPoint(lagT);
+            posAttr.setXYZ(i, pt.x, pt.y, pt.z);
+          }
+          posAttr.needsUpdate = true;
+        }
 
         if (activeRouteLeg.progress >= 1) {
+          const burstColor = activeRouteLeg.colorHex;
+          const burstPos = activeRouteLeg.endPos.clone();
           disposeActiveLeg();
+          spawnDestinationBurst(burstPos, burstColor);
           if (routeStepQueue.length > 0) {
-            routePauseUntil = elapsed + 0.18;
+            routePauseUntil = elapsed + 0.16;
           }
         }
       } else if (routeStepQueue.length > 0 && elapsed >= routePauseUntil) {
