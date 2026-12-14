@@ -25,8 +25,23 @@ class BaseSkill:
         raise NotImplementedError("هر مهارت باید متد execute را پیاده‌سازی کند.")
 
     def run(self, context: Dict[str, Any], params: Optional[Dict[str, Any]] = None) -> SkillResult:
-        clean_params = self.validate_params(params or {})
-        return self.execute(context=context, params=clean_params)
+        """Run a skill without allowing malformed input to crash the HTTP request."""
+        safe_context = context if isinstance(context, dict) else {}
+        safe_params = params if isinstance(params, dict) else {}
+        try:
+            clean_params = self.validate_params(safe_params)
+            if not isinstance(clean_params, dict):
+                raise TypeError("validate_params باید یک دیکشنری برگرداند.")
+            result = self.execute(context=safe_context, params=clean_params)
+            if not isinstance(result, SkillResult):
+                raise TypeError("execute باید یک SkillResult برگرداند.")
+            return result
+        except Exception as exc:
+            return SkillResult(
+                success=False,
+                summary=f"اجرای مهارت {self.name} با خطا متوقف شد.",
+                error=f"{type(exc).__name__}: {exc}",
+            )
 
 
 class SkillRegistry:
@@ -39,6 +54,11 @@ class SkillRegistry:
         instance = skill_cls()
         if not instance.name:
             raise ValueError(f"مهارت {skill_cls.__name__} باید مقدار name داشته باشد.")
+        existing = self._skills.get(instance.name)
+        if existing is not None and type(existing) is not skill_cls:
+            raise ValueError(
+                f"نام مهارت تکراری است: '{instance.name}' قبلاً توسط {type(existing).__name__} ثبت شده است."
+            )
         self._skills[instance.name] = instance
         return skill_cls
 

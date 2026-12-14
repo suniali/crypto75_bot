@@ -39,10 +39,11 @@ class RealNewsAggregatorSkill(BaseSkill):
     requires_approval = False
 
     def validate_params(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        return {
-            "market": str(params.get("market", "all")).lower(),  # all, crypto, forex
-            "limit": int(params.get("limit", 4)),
-        }
+        market = str(params.get("market", "all")).strip().lower()
+        if market not in {"all", "crypto", "forex"}:
+            raise ValueError("market فقط می‌تواند all، crypto یا forex باشد.")
+        limit = int(params.get("limit", 4))
+        return {"market": market, "limit": max(1, min(limit, 20))}
 
     def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> SkillResult:
         market = params["market"]
@@ -87,23 +88,25 @@ class EconomicCalendarMonitorSkill(BaseSkill):
     requires_approval = False
 
     def validate_params(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        return {
-            "currency": str(params.get("currency", "USD")).upper(),
-            "only_high_impact": bool(params.get("only_high_impact", True)),
-        }
+        raw_flag = params.get("only_high_impact", True)
+        if isinstance(raw_flag, bool):
+            only_high_impact = raw_flag
+        elif isinstance(raw_flag, (int, float)):
+            only_high_impact = bool(raw_flag)
+        else:
+            only_high_impact = str(raw_flag).strip().lower() in {"1", "true", "yes", "on"}
+        currency = str(params.get("currency", "USD")).strip().upper()
+        if not currency or len(currency) > 10 or not currency.isalpha():
+            raise ValueError("currency باید کد معتبر ارزی باشد.")
+        return {"currency": currency, "only_high_impact": only_high_impact}
 
     def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> SkillResult:
         currency = params["currency"]
-        # TODO: اتصال به تقویم اقتصادی واقعی در صورت نیاز
-        events: List[Dict[str, Any]] = [
-            {"currency": currency, "title": "Core CPI m/m", "impact": "high", "time_utc": "13:30"},
-            {"currency": currency, "title": "FOMC Press Conference", "impact": "high", "time_utc": "19:30"},
-        ]
-        if params["only_high_impact"]:
-            events = [e for e in events if str(e.get("impact", "")).lower() == "high"]
-
+        # No calendar provider is configured. Returning fictional events with
+        # fixed times can cause unsafe decisions, so report unavailable instead.
         return SkillResult(
-            success=True,
-            summary=f"{len(events)} رویداد مهم تقویم اقتصادی برای {currency} پیدا شد.",
-            data={"calendar_events": events},
+            success=False,
+            summary=f"تقویم اقتصادی زنده برای {currency} هنوز متصل نشده است.",
+            data={"currency": currency, "calendar_events": [], "available": False},
+            error="برای این مهارت منبع تقویم اقتصادی معتبر پیکربندی نشده است.",
         )

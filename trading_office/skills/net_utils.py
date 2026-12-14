@@ -16,39 +16,36 @@ def _build_verified_ssl_context() -> ssl.SSLContext:
     return ctx
 
 
-def _build_unverified_ssl_context() -> ssl.SSLContext:
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-    if hasattr(ssl, "OP_IGNORE_UNEXPECTED_EOF"):
-        ctx.options |= ssl.OP_IGNORE_UNEXPECTED_EOF
-    return ctx
-
-
-SSL_CONTEXT = _build_unverified_ssl_context()
-_VERIFIED_SSL_CONTEXT = _build_verified_ssl_context()
+# Shared, certificate-verifying context used by both the skills HTTP helpers
+# and OfficeEngine's Telegram/WhatsApp HTTPS requests. Keep the public name
+# SSL_CONTEXT because engine.py imports it directly.
+SSL_CONTEXT = _build_verified_ssl_context()
+_VERIFIED_SSL_CONTEXT = SSL_CONTEXT
 
 
 def _open_with_ssl_fallback(req: urllib.request.Request, timeout: int = 12) -> str:
-    contexts = [_VERIFIED_SSL_CONTEXT, SSL_CONTEXT]
+    """Perform a verified HTTPS request with bounded retries.
+
+    Certificate verification is intentionally never disabled: silently falling
+    back to CERT_NONE would make market/news data vulnerable to interception.
+    """
     last_exc: Optional[BaseException] = None
-
-    for ctx in contexts:
-        for attempt in range(2):
-            try:
-                with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-                    return resp.read().decode("utf-8", errors="replace")
-            except urllib.error.URLError as exc:
-                last_exc = exc
-                reason = getattr(exc, "reason", exc)
-                is_ssl = isinstance(reason, ssl.SSLError) or "SSL" in str(reason)
-                if not is_ssl and attempt == 1:
-                    raise
-                time.sleep(0.35)
-            except ssl.SSLError as exc:
-                last_exc = exc
-                time.sleep(0.35)
-
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(
+                req,
+                timeout=timeout,
+                context=_VERIFIED_SSL_CONTEXT,
+            ) as resp:
+                charset = resp.headers.get_content_charset() or "utf-8"
+                return resp.read().decode(charset, errors="replace")
+        except (urllib.error.URLError, ssl.SSLError) as exc:
+            last_exc = exc
+            reason = getattr(exc, "reason", exc)
+            is_ssl = isinstance(reason, ssl.SSLError) or "SSL" in str(reason)
+            if is_ssl or attempt == 1:
+                raise
+            time.sleep(0.35)
     if last_exc:
         raise last_exc
     raise RuntimeError("خطای نامشخص در ارتباط شبکه.")

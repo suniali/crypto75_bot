@@ -1,3 +1,4 @@
+import math
 from typing import Any, Dict
 from .base import BaseSkill, SkillResult, register_skill
 
@@ -6,9 +7,12 @@ def _safe_float(val: Any, default: float) -> float:
     if val is None or val == "":
         return default
     try:
-        return float(val)
+        parsed = float(val)
     except (TypeError, ValueError):
-        return default
+        raise ValueError("مقدار عددی نامعتبر است.")
+    if not math.isfinite(parsed):
+        raise ValueError("مقدار عددی باید محدود و معتبر باشد.")
+    return parsed
 
 
 @register_skill
@@ -20,10 +24,19 @@ class PositionSizeCalculatorSkill(BaseSkill):
     requires_approval = False
 
     def validate_params(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        balance = _safe_float(params.get("balance"), 1000.0)
+        risk_pct = _safe_float(params.get("risk_pct"), 1.0)
+        stop_distance = _safe_float(params.get("stop_distance"), 0.0)
+        if balance <= 0:
+            raise ValueError("balance باید بزرگ‌تر از صفر باشد.")
+        if not 0 < risk_pct <= 100:
+            raise ValueError("risk_pct باید بین صفر و ۱۰۰ باشد.")
+        if stop_distance <= 0:
+            raise ValueError("stop_distance باید بزرگ‌تر از صفر باشد.")
         return {
-            "balance": _safe_float(params.get("balance"), 1000.0),
-            "risk_pct": _safe_float(params.get("risk_pct"), 1.0),
-            "stop_distance": _safe_float(params.get("stop_distance"), 0.0),
+            "balance": balance,
+            "risk_pct": risk_pct,
+            "stop_distance": stop_distance,
         }
 
     def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> SkillResult:
@@ -40,11 +53,17 @@ class PositionSizeCalculatorSkill(BaseSkill):
 
         return SkillResult(
             success=True,
-            summary=f"حداکثر ریسک مجاز {risk_amount:.2f} و حجم پیشنهادی {suggested_units} محاسبه شد.",
+            summary=(
+                f"حداکثر ریسک مجاز {risk_amount:.2f} و حجم نظری {suggested_units} محاسبه شد؛ "
+                "این مقدار لات استاندارد MT5 یا حجم قابل ارسال به بروکر نیست."
+            ),
             data={
                 "risk_amount": risk_amount,
                 "suggested_units": suggested_units,
                 "risk_pct": params["risk_pct"],
+                "stop_distance": stop_dist,
+                "sizing_assumption": "stop_distance باید ارزش پولی زیان هر واحد حجم باشد؛ تبدیل به لات/قرارداد بروکر انجام نشده است.",
+                "broker_lot_conversion_performed": False,
             },
         )
 

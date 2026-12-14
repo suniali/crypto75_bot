@@ -1,17 +1,33 @@
 import json
+import math
 import re
 import threading
+from functools import wraps
 from typing import Any, Dict, List, Optional
 
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_POST
 
 from .engine import office_engine
 from .models import Agent, ApprovalRequest, Desk, SkillDefinition, WorkItem
+
+
+def staff_required(view_func):
+    """Protect office APIs from anonymous and non-staff users."""
+    @wraps(view_func)
+    def _wrapped(request, *args, **kwargs):
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated or not user.is_staff:
+            return JsonResponse(
+                {"ok": False, "error": "برای مدیریت اتاق فرمان باید با حساب staff وارد شوید."},
+                status=403,
+            )
+        return view_func(request, *args, **kwargs)
+    return _wrapped
+
 
 _OFFICE_DB_LOCK = threading.Lock()
 
@@ -23,9 +39,30 @@ def _parse_json_body(request) -> Dict[str, Any]:
     if not request.body:
         return {}
     try:
-        return json.loads(request.body.decode("utf-8"))
+        parsed = json.loads(request.body.decode("utf-8"))
+        return parsed if isinstance(parsed, dict) else {}
     except (UnicodeDecodeError, json.JSONDecodeError):
         return {}
+
+
+def _parse_finite_float(value: Any, field_name: str, default: float = 0.0) -> float:
+    try:
+        parsed = float(default if value in (None, "") else value)
+    except (TypeError, ValueError):
+        raise ValueError(f"مقدار {field_name} باید عددی باشد.")
+    if not math.isfinite(parsed):
+        raise ValueError(f"مقدار {field_name} باید عدد محدود و معتبر باشد.")
+    return parsed
+
+
+def _parse_bool(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _serialize_desk(desk: Desk) -> Dict[str, Any]:
@@ -60,14 +97,34 @@ def _active_work_states():
     return states
 
 
+def _agent_has_active_work(agent: Agent) -> bool:
+    active_states = [
+        WorkItem.State.IN_PROGRESS,
+        WorkItem.State.APPROVED,
+        WorkItem.State.WAITING_APPROVAL,
+    ]
+    return WorkItem.objects.filter(current_agent=agent, state__in=active_states).exists()
+
+
+def _agent_has_any_work(agent: Agent) -> bool:
+    return _agent_has_active_work(agent) or WorkItem.objects.filter(
+        current_agent=agent,
+        state=WorkItem.State.CREATED,
+    ).exists()
+
+
+def _agent_has_pending_approval(agent: Agent) -> bool:
+    return ApprovalRequest.objects.filter(
+        requested_by=agent,
+        decision=ApprovalRequest.Decision.PENDING,
+    ).exists()
+
+
 def _reconcile_stuck_agent_status(agent: Agent) -> Agent:
     if agent.status in {Agent.Status.WORKING, Agent.Status.WAITING_APPROVAL}:
-        in_progress_state = getattr(WorkItem.State, "IN_PROGRESS", "in_progress")
-        has_active_execution = WorkItem.objects.filter(
-            current_agent=agent,
-            state=in_progress_state,
-        ).exists()
-        if not has_active_execution:
+        has_active_execution = _agent_has_any_work(agent)
+        has_pending_approval = _agent_has_pending_approval(agent)
+        if not has_active_execution and not has_pending_approval:
             agent.status = Agent.Status.IDLE
             agent.current_activity = "آماده به کار"
             agent.save(update_fields=["status", "current_activity", "updated_at"])
@@ -75,7 +132,12 @@ def _reconcile_stuck_agent_status(agent: Agent) -> Agent:
 
 
 def _reconcile_stuck_agents_bulk(agents: List[Agent]) -> List[Agent]:
-    in_progress_state = getattr(WorkItem.State, "IN_PROGRESS", "in_progress")
+    active_states = [
+        WorkItem.State.CREATED,
+        WorkItem.State.IN_PROGRESS,
+        WorkItem.State.APPROVED,
+        WorkItem.State.WAITING_APPROVAL,
+    ]
     working_ids = [
         a.id
         for a in agents
@@ -87,9 +149,16 @@ def _reconcile_stuck_agents_bulk(agents: List[Agent]) -> List[Agent]:
     busy_agent_ids = set(
         WorkItem.objects.filter(
             current_agent_id__in=working_ids,
-            state=in_progress_state,
+            state__in=active_states,
         ).values_list("current_agent_id", flat=True)
     )
+    pending_approval_agent_ids = set(
+        ApprovalRequest.objects.filter(
+            requested_by_id__in=working_ids,
+            decision=ApprovalRequest.Decision.PENDING,
+        ).values_list("requested_by_id", flat=True)
+    )
+    busy_agent_ids.update(pending_approval_agent_ids)
 
     for agent in agents:
         if (
@@ -198,11 +267,10 @@ def _is_sensitive_action(
     payload: Optional[Dict[str, Any]] = None,
     title: str = "",
 ) -> bool:
-    if not ALLOW_MANAGER_APPROVAL_BY_DEFAULT:
-        if isinstance(payload, dict) and payload.get("require_manager_approval") is True:
-            return True
+    if isinstance(payload, dict) and payload.get("_manager_approval_granted") is True:
         return False
-    return False
+    explicitly_requested = isinstance(payload, dict) and payload.get("require_manager_approval") is True
+    return bool(explicitly_requested or (ALLOW_MANAGER_APPROVAL_BY_DEFAULT and skill_code))
 
 
 def _clean_text_for_channel(raw_text: str) -> str:
@@ -351,11 +419,7 @@ def _create_sensitive_approval_if_needed(
     if existing:
         return existing
 
-    action_label = (
-        f"ارجاع حساس به {target_agent.name}"
-        if target_agent
-        else f"اجرای حساس ({skill_code})"
-    )
+    action_label = "manager_gate"
     summary_text = (
         f"درخواست تایید مدیر برای اقدام حساس روی '{work_item.title}' توسط {agent.name}"
         + (f" به مقصد {target_agent.name}" if target_agent else "")
@@ -371,7 +435,7 @@ def _create_sensitive_approval_if_needed(
     approval = ApprovalRequest.objects.create(
         work_item=work_item,
         requested_by=agent,
-        action_name=action_label[:120],
+        action_name=action_label,
         summary=summary_text[:300],
         preview_data=preview,
         decision=ApprovalRequest.Decision.PENDING,
@@ -557,8 +621,26 @@ def _execute_and_chain_handoff(
         if target_id
         else None
     )
+    if target_candidate:
+        _reconcile_stuck_agent_status(target_candidate)
+        if (
+            target_candidate.status in {
+                Agent.Status.WORKING,
+                Agent.Status.HANDOFF,
+                Agent.Status.WAITING_APPROVAL,
+                Agent.Status.OFFLINE,
+            }
+            or _agent_has_any_work(target_candidate)
+            or _agent_has_pending_approval(target_candidate)
+        ):
+            work_item.append_log(
+                event="HANDOFF_SKIPPED_BUSY_TARGET",
+                message=f"ارجاع خودکار انجام نشد؛ کارمند مقصد {target_candidate.name} مشغول است یا تاییدیه باز دارد.",
+                meta={"target_agent_id": target_candidate.id},
+            )
+            target_candidate = None
 
-    if chain_depth == 0:
+    if chain_depth == 0 and not effective_payload.get("_manager_approval_granted"):
         approval = _create_sensitive_approval_if_needed(
             work_item=work_item,
             agent=agent,
@@ -575,6 +657,9 @@ def _execute_and_chain_handoff(
         skill_code_name=skill_code,
         params=effective_payload,
     )
+    work_item.refresh_from_db()
+    if work_item.state == WorkItem.State.WAITING_APPROVAL:
+        return None
 
     next_work_item: Optional[WorkItem] = None
     next_agent: Optional[Agent] = None
@@ -733,6 +818,7 @@ def _run_single_work_item_for_agent(work_item: WorkItem, agent: Agent, skill_cod
     return work_item.state == WorkItem.State.COMPLETED
 
 
+@staff_required
 @require_http_methods(["GET"])
 def office_state(request):
     desks = [_serialize_desk(d) for d in Desk.objects.select_related("agent").filter(is_active=True).order_by("id")]
@@ -770,7 +856,7 @@ def office_state(request):
     )
 
 
-@csrf_exempt
+@staff_required
 @require_http_methods(["GET", "POST"])
 def desks_collection(request):
     if request.method == "GET":
@@ -786,6 +872,11 @@ def desks_collection(request):
     valid_types = {choice[0] for choice in Desk.DeskType.choices}
     if desk_type not in valid_types:
         return JsonResponse({"ok": False, "error": "نوع میز نامعتبر است."}, status=400)
+    try:
+        pos_x = _parse_finite_float(data.get("pos_x"), "pos_x")
+        pos_y = _parse_finite_float(data.get("pos_y"), "pos_y")
+    except ValueError as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=400)
 
     with _OFFICE_DB_LOCK:
         with transaction.atomic():
@@ -797,14 +888,14 @@ def desks_collection(request):
             desk = Desk.objects.create(
                 name=name,
                 desk_type=desk_type,
-                pos_x=float(data.get("pos_x", 0.0)),
-                pos_y=float(data.get("pos_y", 0.0)),
-                is_active=bool(data.get("is_active", True)),
+                pos_x=pos_x,
+                pos_y=pos_y,
+                is_active=_parse_bool(data.get("is_active"), default=True),
             )
     return JsonResponse({"ok": True, "desk": _serialize_desk(desk)}, status=201)
 
 
-@csrf_exempt
+@staff_required
 @require_http_methods(["GET", "POST"])
 def agents_collection(request):
     if request.method == "GET":
@@ -823,7 +914,11 @@ def agents_collection(request):
         )
 
     raw_skill_codes = data.get("skills") or []
-    single_skill_code = str(raw_skill_codes[0]).strip() if raw_skill_codes else ""
+    if not isinstance(raw_skill_codes, list):
+        return JsonResponse({"ok": False, "error": "فیلد skills باید آرایه‌ای از کد مهارت‌ها باشد."}, status=400)
+    if len(raw_skill_codes) != 1:
+        return JsonResponse({"ok": False, "error": "هر کارمند باید دقیقاً یک مهارت اختصاصی داشته باشد."}, status=400)
+    single_skill_code = str(raw_skill_codes[0]).strip()
     if not single_skill_code:
         return JsonResponse(
             {"ok": False, "error": "هر کارمند باید دقیقاً ۱ مهارت اختصاصی داشته باشد."},
@@ -844,13 +939,23 @@ def agents_collection(request):
             if desk_id is not None:
                 desk = get_object_or_404(Desk, id=desk_id)
 
-            existing_agent = Agent.objects.filter(desk=desk).first() if desk else None
+            existing_agent = Agent.objects.select_for_update().filter(desk=desk).first() if desk else None
             if existing_agent:
+                _reconcile_stuck_agent_status(existing_agent)
+                if (
+                    existing_agent.status in {Agent.Status.WORKING, Agent.Status.HANDOFF, Agent.Status.WAITING_APPROVAL}
+                    or _agent_has_any_work(existing_agent)
+                    or _agent_has_pending_approval(existing_agent)
+                ):
+                    return JsonResponse(
+                        {"ok": False, "error": "کارمند مشغول است یا درخواست تایید باز دارد؛ ابتدا کار جاری را تعیین تکلیف کنید."},
+                        status=409,
+                    )
                 existing_agent.name = name
                 existing_agent.role_title = role_title
                 existing_agent.system_prompt = data.get("system_prompt", "")
-                existing_agent.status = data.get("status", Agent.Status.IDLE)
-                existing_agent.current_activity = data.get("current_activity", "آماده به کار")
+                existing_agent.status = Agent.Status.IDLE
+                existing_agent.current_activity = "آماده به کار"
                 existing_agent.watch_skill_code = ""
                 existing_agent.watch_focus = ""
                 existing_agent.watch_interval_seconds = 0
@@ -862,8 +967,8 @@ def agents_collection(request):
                     role_title=role_title,
                     desk=desk,
                     system_prompt=data.get("system_prompt", ""),
-                    status=data.get("status", Agent.Status.IDLE),
-                    current_activity=data.get("current_activity", "آماده به کار"),
+                    status=Agent.Status.IDLE,
+                    current_activity="آماده به کار",
                 )
 
             agent.skills.set([matched_skill])
@@ -871,7 +976,7 @@ def agents_collection(request):
     return JsonResponse({"ok": True, "agent": _serialize_agent(agent)}, status=201)
 
 
-@csrf_exempt
+@staff_required
 @require_http_methods(["POST"])
 def create_and_run_work_item(request):
     data = _parse_json_body(request)
@@ -891,12 +996,18 @@ def create_and_run_work_item(request):
             assigned_skill_code = ""
 
             if agent_id is not None:
-                agent = get_object_or_404(Agent, id=agent_id)
+                agent = get_object_or_404(
+                    Agent.objects.select_for_update().prefetch_related("skills"), id=agent_id
+                )
                 _reconcile_stuck_agent_status(agent)
 
-                if agent.status in {Agent.Status.WORKING, Agent.Status.HANDOFF}:
+                if (
+                    agent.status in {Agent.Status.WORKING, Agent.Status.HANDOFF, Agent.Status.WAITING_APPROVAL}
+                    or _agent_has_any_work(agent)
+                    or _agent_has_pending_approval(agent)
+                ):
                     return JsonResponse(
-                        {"ok": False, "error": "این کارمند هم‌اکنون مشغول انجام کار است."},
+                        {"ok": False, "error": "این کارمند هم‌اکنون مشغول انجام کار است یا تاییدیه باز دارد."},
                         status=409,
                     )
 
@@ -936,21 +1047,27 @@ def create_and_run_work_item(request):
                 message=f"تسک '{title}' ایجاد شد.",
                 meta={"agent_id": agent.id if agent else None, "skill": assigned_skill_code or None},
             )
+            if agent and assigned_skill_code:
+                # Reserve the agent before releasing the DB transaction so a
+                # second web worker cannot start a competing task in the gap.
+                agent.status = Agent.Status.WORKING
+                agent.current_activity = "تسک جدید در صف اجرا"
+                agent.save(update_fields=["status", "current_activity", "updated_at"])
 
-        handed_off_to: Optional[Agent] = None
-        if agent and assigned_skill_code:
-            run_params = dict(merged_payload)
-            run_params.update(params)
-            handed_off_to = _execute_and_chain_handoff(
-                work_item=work_item,
-                agent=agent,
-                skill_code=assigned_skill_code,
-                payload=run_params,
-                chain_depth=0,
-                visited_agent_ids=set(),
-            )
+    handed_off_to: Optional[Agent] = None
+    if agent and assigned_skill_code:
+        run_params = dict(merged_payload)
+        run_params.update(params)
+        handed_off_to = _execute_and_chain_handoff(
+            work_item=work_item,
+            agent=agent,
+            skill_code=assigned_skill_code,
+            payload=run_params,
+            chain_depth=0,
+            visited_agent_ids=set(),
+        )
 
-        work_item.refresh_from_db()
+    work_item.refresh_from_db()
 
     response_payload: Dict[str, Any] = {
         "ok": True,
@@ -960,7 +1077,7 @@ def create_and_run_work_item(request):
     return JsonResponse(response_payload, status=201)
 
 
-@csrf_exempt
+@staff_required
 @require_http_methods(["DELETE", "POST"])
 def delete_work_item(request, work_item_id: int):
     with _OFFICE_DB_LOCK:
@@ -973,20 +1090,38 @@ def delete_work_item(request, work_item_id: int):
     return JsonResponse({"ok": True, "deleted_id": deleted_id})
 
 
-@csrf_exempt
+@staff_required
 @require_http_methods(["POST"])
 def handoff_work_item(request):
     data = _parse_json_body(request)
 
     with _OFFICE_DB_LOCK:
         with transaction.atomic():
-            to_agent = get_object_or_404(Agent.objects.prefetch_related("skills"), id=data.get("to_agent_id"))
+            to_agent = get_object_or_404(
+                Agent.objects.select_for_update().prefetch_related("skills"), id=data.get("to_agent_id")
+            )
             from_agent_raw = data.get("from_agent_id")
             if from_agent_raw is not None and str(from_agent_raw).strip() != "":
-                from_agent = get_object_or_404(Agent, id=from_agent_raw)
+                from_agent = get_object_or_404(Agent.objects.select_for_update(), id=from_agent_raw)
             else:
                 from_agent = (
                     Agent.objects.exclude(id=to_agent.id).order_by("id").first() or to_agent
+                )
+
+            _reconcile_stuck_agent_status(to_agent)
+            if to_agent.id != from_agent.id and (
+                to_agent.status in {
+                    Agent.Status.WORKING,
+                    Agent.Status.HANDOFF,
+                    Agent.Status.WAITING_APPROVAL,
+                    Agent.Status.OFFLINE,
+                }
+                or _agent_has_any_work(to_agent)
+                or _agent_has_pending_approval(to_agent)
+            ):
+                return JsonResponse(
+                    {"ok": False, "error": "کارمند مقصد مشغول است یا درخواست تایید باز دارد."},
+                    status=409,
                 )
 
             note = (data.get("note") or "").strip()
@@ -994,7 +1129,23 @@ def handoff_work_item(request):
 
             raw_wid = data.get("work_item_id")
             if raw_wid is not None and str(raw_wid).strip() != "":
-                work_item = get_object_or_404(WorkItem, id=raw_wid)
+                work_item = get_object_or_404(WorkItem.objects.select_for_update(), id=raw_wid)
+                if work_item.current_agent_id != from_agent.id:
+                    return JsonResponse(
+                        {"ok": False, "error": "این پرونده متعلق به کارمند مبدا نیست."},
+                        status=409,
+                    )
+                if work_item.state in {
+                    WorkItem.State.COMPLETED,
+                    WorkItem.State.FAILED,
+                    WorkItem.State.REJECTED,
+                    WorkItem.State.APPROVED,
+                    WorkItem.State.WAITING_APPROVAL,
+                }:
+                    return JsonResponse(
+                        {"ok": False, "error": "پرونده بسته شده یا منتظر تایید است و قابل ارجاع مجدد نیست."},
+                        status=409,
+                    )
             else:
                 work_item = WorkItem.objects.create(
                     title=title,
@@ -1037,19 +1188,19 @@ def handoff_work_item(request):
             if from_agent.id != to_agent.id:
                 _release_agent_if_not_waiting(from_agent, f"ارجاع شد به {to_agent.name}")
 
-        _reconcile_stuck_agent_status(to_agent)
-        to_skills = list(to_agent.skills.values_list("code_name", flat=True)[:1])
-        if to_skills and to_agent.status not in {Agent.Status.WORKING, Agent.Status.HANDOFF}:
-            _execute_and_chain_handoff(
-                work_item=work_item,
-                agent=to_agent,
-                skill_code=to_skills[0],
-                payload=payload_copy,
-                chain_depth=0,
-                visited_agent_ids={from_agent.id},
-            )
-            work_item.refresh_from_db()
-            to_agent.refresh_from_db()
+    _reconcile_stuck_agent_status(to_agent)
+    to_skills = list(to_agent.skills.values_list("code_name", flat=True)[:1])
+    if to_skills and to_agent.status not in {Agent.Status.WORKING, Agent.Status.HANDOFF}:
+        _execute_and_chain_handoff(
+            work_item=work_item,
+            agent=to_agent,
+            skill_code=to_skills[0],
+            payload=payload_copy,
+            chain_depth=0,
+            visited_agent_ids={from_agent.id},
+        )
+        work_item.refresh_from_db()
+        to_agent.refresh_from_db()
 
     return JsonResponse(
         {
@@ -1061,7 +1212,7 @@ def handoff_work_item(request):
     )
 
 
-@csrf_exempt
+@staff_required
 @require_http_methods(["POST"])
 def resolve_approval(request, approval_id: int):
     data = _parse_json_body(request)
@@ -1071,12 +1222,20 @@ def resolve_approval(request, approval_id: int):
             status=400,
         )
 
-    approved = bool(data["approved"])
+    if not isinstance(data["approved"], bool):
+        return JsonResponse(
+            {"ok": False, "error": "فیلد 'approved' باید مقدار بولی true یا false داشته باشد."},
+            status=400,
+        )
+    approved = data["approved"]
     manager_note = (data.get("manager_note") or "").strip()
 
     with _OFFICE_DB_LOCK:
         with transaction.atomic():
-            approval = get_object_or_404(ApprovalRequest, id=approval_id)
+            approval = get_object_or_404(
+                ApprovalRequest.objects.select_for_update().select_related("work_item", "requested_by"),
+                id=approval_id,
+            )
             if approval.decision != ApprovalRequest.Decision.PENDING:
                 return JsonResponse(
                     {"ok": False, "error": "این درخواست قبلاً تعیین تکلیف شده است."},
@@ -1091,6 +1250,10 @@ def resolve_approval(request, approval_id: int):
                     or target_agent_id
                 )
 
+            resume_preview = approval.preview_data if isinstance(approval.preview_data, dict) else {}
+            resume_skill_code = str(resume_preview.get("skill_code") or "")
+            resume_agent_id = resume_preview.get("from_agent_id") or approval.requested_by_id
+            resume_payload = resume_preview.get("payload") if isinstance(resume_preview.get("payload"), dict) else {}
             work_item = office_engine.resolve_approval(
                 approval=approval,
                 approved=approved,
@@ -1111,6 +1274,24 @@ def resolve_approval(request, approval_id: int):
             )
             approval.refresh_from_db()
 
+    # Explicit manager gates pause before the requested skill. Resume only
+    # after an approval, carrying a one-shot approval marker in the payload.
+    if approved and approval.action_name == "manager_gate" and resume_skill_code and resume_agent_id:
+        resume_agent = Agent.objects.filter(id=resume_agent_id).first()
+        if resume_agent:
+            resume_payload = dict(resume_payload)
+            resume_payload.pop("require_manager_approval", None)
+            resume_payload["_manager_approval_granted"] = True
+            _execute_and_chain_handoff(
+                work_item=work_item,
+                agent=resume_agent,
+                skill_code=resume_skill_code,
+                payload=resume_payload,
+                chain_depth=0,
+                visited_agent_ids=set(),
+            )
+            work_item.refresh_from_db()
+
     return JsonResponse(
         {
             "ok": True,
@@ -1120,11 +1301,19 @@ def resolve_approval(request, approval_id: int):
     )
 
 
-@csrf_exempt
+@staff_required
 @require_http_methods(["POST"])
 def configure_agent_watch(request, agent_id: int):
     data = _parse_json_body(request)
-    interval = int(data.get("interval_seconds", 0) or 0)
+    try:
+        interval = int(data.get("interval_seconds", 0) or 0)
+    except (TypeError, ValueError):
+        return JsonResponse({"ok": False, "error": "interval_seconds باید عدد صحیح باشد."}, status=400)
+    if interval < 0 or interval > 86400 or (0 < interval < 5):
+        return JsonResponse(
+            {"ok": False, "error": "فاصله پایش باید صفر (خاموش) یا بین ۵ تا ۸۶۴۰۰ ثانیه باشد."},
+            status=400,
+        )
     requested_skill_code = (data.get("skill_code") or "").strip()
     work_item_id = data.get("work_item_id")
     focus = (data.get("focus") or "").strip()
@@ -1329,38 +1518,38 @@ def _parse_watch_meta(agent: Agent):
     return base_work, started_ts, focus_val
 
 
-@csrf_exempt
+@staff_required
 @require_http_methods(["POST"])
 def office_tick(request):
     if not _OFFICE_DB_LOCK.acquire(blocking=False):
         return JsonResponse({"ok": True, "triggered": [], "skipped": "busy"})
 
-    triggered = []
+    now = timezone.now()
+    now_ts = int(now.timestamp())
+    run_queue = []
     try:
-        now = timezone.now()
-        now_ts = int(now.timestamp())
-        due_tasks = []
-
         agents = list(
             Agent.objects.prefetch_related("skills")
             .filter(watch_interval_seconds__gt=0)
             .exclude(watch_skill_code="")
         )
         _reconcile_stuck_agents_bulk(agents)
+        due_tasks = []
 
         for agent in agents:
-            if agent.status in {Agent.Status.WORKING, Agent.Status.HANDOFF}:
+            if (
+                agent.status in {Agent.Status.WORKING, Agent.Status.HANDOFF, Agent.Status.WAITING_APPROVAL}
+                or _agent_has_any_work(agent)
+                or _agent_has_pending_approval(agent)
+            ):
                 continue
-
             assigned_skills = list(agent.skills.values_list("code_name", flat=True)[:1])
             if not assigned_skills:
                 continue
-
             only_skill = assigned_skills[0]
             base_work, started_ts, focus_val = _parse_watch_meta(agent)
             if not base_work:
                 continue
-
             last_run_item = (
                 WorkItem.objects.filter(
                     current_agent=agent,
@@ -1375,18 +1564,22 @@ def office_tick(request):
                 reference_time = timezone.datetime.fromtimestamp(started_ts, tz=now.tzinfo)
             else:
                 reference_time = base_work.updated_at
-
-            elapsed = (now - reference_time).total_seconds()
-            if elapsed >= agent.watch_interval_seconds:
+            if (now - reference_time).total_seconds() >= agent.watch_interval_seconds:
                 due_tasks.append((agent.id, only_skill, base_work.id, focus_val))
 
+        # Create run records and reserve each agent while holding the short lock.
         for agent_id, skill_code, base_work_id, focus_val in due_tasks:
             with transaction.atomic():
-                agent = Agent.objects.get(id=agent_id)
+                agent = Agent.objects.select_for_update().filter(id=agent_id).first()
                 base_work = WorkItem.objects.filter(id=base_work_id).first()
-                if not base_work:
+                if not agent or not base_work:
                     continue
-
+                if (
+                    agent.status in {Agent.Status.WORKING, Agent.Status.HANDOFF, Agent.Status.WAITING_APPROVAL}
+                    or _agent_has_any_work(agent)
+                    or _agent_has_pending_approval(agent)
+                ):
+                    continue
                 base_payload = dict(base_work.payload) if isinstance(base_work.payload, dict) else {}
                 resolved_focus = (
                     focus_val
@@ -1404,22 +1597,28 @@ def office_tick(request):
                     "source_work_item_id": base_work.id,
                     "watch_run": True,
                 }
-                title = f"[پایش #{base_work.id}] {base_work.title}"
-
                 run_item = WorkItem.objects.create(
-                    title=title,
+                    title=f"[پایش #{base_work.id}] {base_work.title}"[:200],
                     current_agent=agent,
                     payload=payload,
+                    state=WorkItem.State.IN_PROGRESS,
                 )
                 run_item.append_log(
                     event="AUTO_WATCH_START",
                     message=f"اجرای دوره‌ای تسک #{base_work.id} ('{base_work.title}') توسط {agent.name}.",
                     meta={"agent_id": agent.id, "skill": skill_code, "source_work_item_id": base_work.id},
                 )
-
+                agent.status = Agent.Status.WORKING
+                agent.current_activity = f"پایش خودکار: {base_work.title}"
                 agent.watch_focus = f"WI#{base_work.id}@{now_ts}:{resolved_focus}"[:120]
-                agent.save(update_fields=["watch_focus", "updated_at"])
+                agent.save(update_fields=["status", "current_activity", "watch_focus", "updated_at"])
+                run_queue.append((agent, run_item, skill_code, payload, base_work.id))
+    finally:
+        _OFFICE_DB_LOCK.release()
 
+    triggered = []
+    for agent, run_item, skill_code, payload, base_work_id in run_queue:
+        try:
             handed_off_to = _execute_and_chain_handoff(
                 work_item=run_item,
                 agent=agent,
@@ -1429,7 +1628,6 @@ def office_tick(request):
                 visited_agent_ids=set(),
             )
             run_item.refresh_from_db()
-
             triggered.append(
                 {
                     "agent_id": agent.id,
@@ -1438,67 +1636,99 @@ def office_tick(request):
                     "source_work_item_id": base_work_id,
                     "handed_off_to_agent_id": handed_off_to.id if handed_off_to else None,
                     "success": run_item.state == WorkItem.State.COMPLETED,
+                    "waiting_approval": run_item.state == WorkItem.State.WAITING_APPROVAL,
                     "summary": f"پایش #{base_work_id} اجرا شد",
                 }
             )
-    finally:
-        _OFFICE_DB_LOCK.release()
+        except Exception as exc:
+            run_item.state = WorkItem.State.FAILED
+            run_item.save(update_fields=["state", "updated_at"])
+            office_engine.set_agent_state(agent, Agent.Status.IDLE, "خطا در اجرای پایش")
+            run_item.append_log("AUTO_WATCH_ERROR", str(exc), {"agent_id": agent.id})
+            triggered.append({"agent_id": agent.id, "work_item_id": run_item.id, "success": False, "error": str(exc)})
 
     return JsonResponse({"ok": True, "triggered": triggered})
 
 
-@csrf_exempt
+@staff_required
 @require_POST
 def agent_process_queue(request, agent_id: int):
     if not _OFFICE_DB_LOCK.acquire(blocking=False):
         return JsonResponse({"ok": True, "processed": 0, "skipped": "busy"})
 
-    processed = 0
     try:
-        agent = Agent.objects.prefetch_related("skills").filter(id=agent_id).first()
-        if not agent:
-            return JsonResponse({"ok": False, "error": "کارمند یافت نشد."}, status=404)
-
-        _reconcile_stuck_agent_status(agent)
-
-        if agent.status in {Agent.Status.WORKING, Agent.Status.HANDOFF}:
-            return JsonResponse({"ok": True, "processed": 0, "skipped": "agent_busy"})
-
-        assigned_skills = list(agent.skills.values_list("code_name", flat=True)[:1])
-        skill_code = assigned_skills[0] if assigned_skills else (agent.watch_skill_code or "")
-        if not skill_code:
-            return JsonResponse(
-                {"ok": False, "error": "مهارتی برای این کارمند ثبت نشده است."},
-                status=400,
+        with transaction.atomic():
+            agent = (
+                Agent.objects.select_for_update()
+                .prefetch_related("skills")
+                .filter(id=agent_id)
+                .first()
             )
+            if not agent:
+                return JsonResponse({"ok": False, "error": "کارمند یافت نشد."}, status=404)
+            _reconcile_stuck_agent_status(agent)
+            if (
+                agent.status in {Agent.Status.WORKING, Agent.Status.HANDOFF, Agent.Status.WAITING_APPROVAL}
+                or _agent_has_active_work(agent)
+                or _agent_has_pending_approval(agent)
+            ):
+                return JsonResponse({"ok": True, "processed": 0, "skipped": "agent_busy"})
 
-        closed_states = {
-            getattr(WorkItem.State, "COMPLETED", "completed"),
-            getattr(WorkItem.State, "FAILED", "failed"),
-            getattr(WorkItem.State, "CANCELLED", "cancelled"),
-        }
+            assigned_skills = list(agent.skills.values_list("code_name", flat=True)[:1])
+            skill_code = assigned_skills[0] if assigned_skills else (agent.watch_skill_code or "")
+            if not skill_code:
+                return JsonResponse({"ok": False, "error": "مهارتی برای این کارمند ثبت نشده است."}, status=400)
 
-        pending_items = list(
-            WorkItem.objects.filter(current_agent=agent)
-            .exclude(state__in=closed_states)
-            .order_by("id")[:3]
-        )
-
-        for item in pending_items:
-            if _run_single_work_item_for_agent(item, agent, skill_code):
-                processed += 1
+            pending_items = list(
+                WorkItem.objects.select_for_update()
+                .filter(current_agent=agent, state=WorkItem.State.CREATED)
+                .order_by("id")[:3]
+            )
+            if pending_items:
+                agent.status = Agent.Status.WORKING
+                agent.current_activity = "در حال پردازش صف"
+                agent.save(update_fields=["status", "current_activity", "updated_at"])
     finally:
         _OFFICE_DB_LOCK.release()
+
+    processed = 0
+    for item in pending_items:
+        if _run_single_work_item_for_agent(item, agent, skill_code):
+            processed += 1
+        agent.refresh_from_db()
+        if agent.status == Agent.Status.WAITING_APPROVAL:
+            break
 
     return JsonResponse({"ok": True, "processed": processed, "agent_id": agent_id})
 
 
-@csrf_exempt
+@staff_required
 @require_http_methods(["DELETE", "POST"])
 def fire_agent(request, agent_id: int):
     with _OFFICE_DB_LOCK:
         with transaction.atomic():
-            agent = get_object_or_404(Agent, id=agent_id)
+            agent = get_object_or_404(Agent.objects.select_for_update(), id=agent_id)
+            has_pending_approval = ApprovalRequest.objects.filter(
+                requested_by=agent,
+                decision=ApprovalRequest.Decision.PENDING,
+            ).exists()
+            has_active_work = WorkItem.objects.filter(
+                current_agent=agent,
+                state__in=[
+                    WorkItem.State.CREATED,
+                    WorkItem.State.IN_PROGRESS,
+                    WorkItem.State.APPROVED,
+                    WorkItem.State.WAITING_APPROVAL,
+                ],
+            ).exists()
+            if has_pending_approval or has_active_work or agent.status in {
+                Agent.Status.WORKING, Agent.Status.HANDOFF, Agent.Status.WAITING_APPROVAL
+            }:
+                return JsonResponse(
+                    {"ok": False, "error": "این کارمند کار فعال یا تاییدیه باز دارد؛ ابتدا تسک را تکمیل/رد کنید."},
+                    status=409,
+                )
+
             fired_id = agent.id
             fired_name = agent.name
             freed_desk = agent.desk
@@ -1532,7 +1762,7 @@ def fire_agent(request, agent_id: int):
     )
 
 
-@csrf_exempt
+@staff_required
 @require_http_methods(["DELETE", "POST"])
 def delete_desk(request, desk_id: int):
     with _OFFICE_DB_LOCK:

@@ -56,6 +56,11 @@ def _normalize_crypto_params(params: Dict[str, Any]) -> Dict[str, Any]:
     hints = _parse_topic_hints(params.get("topic"))
 
     raw_symbol = str(params.get("symbol") or "").strip().upper()
+    if raw_symbol:
+        for suffix in ("USDT", "USDC", "USD", "PERP"):
+            if raw_symbol.endswith(suffix) and len(raw_symbol) > len(suffix):
+                raw_symbol = raw_symbol[: -len(suffix)]
+                break
     if not raw_symbol and params.get("pair"):
         pair_val = str(params.get("pair")).strip().upper()
         for suffix in ("USDT", "USDC", "USD"):
@@ -105,10 +110,12 @@ class BtcRelativePerformersRealSkill(BaseSkill):
         period = str(params.get("period") or norm["period_hint"] or "7d").lower()
         if period not in {"24h", "7d", "30d"}:
             period = "7d"
+        top_n = max(1, min(int(params.get("top_n", 5)), 50))
+        universe_size = max(10, min(int(params.get("universe_size", 60)), 250))
         return {
             "period": period,
-            "top_n": int(params.get("top_n", 5)),
-            "universe_size": int(params.get("universe_size", 60)),
+            "top_n": top_n,
+            "universe_size": universe_size,
             "network": norm["network"],
             "symbol": norm["symbol"],
             "risk_profile": norm["risk_profile"],
@@ -165,7 +172,8 @@ class BtcRelativePerformersRealSkill(BaseSkill):
                 {
                     "symbol": sym.upper(),
                     "name": c.get("name"),
-                    "network": network,
+                    "network_filter_requested": network,
+                    "network_filter_applied": False,
                     "risk_profile": risk_profile,
                     "price_usd": curr,
                     "coin_return_pct": round(coin_ret, 2),
@@ -192,10 +200,14 @@ class BtcRelativePerformersRealSkill(BaseSkill):
         focus_note = f" | تمرکز روی {target_symbol}" if target_symbol else ""
         return SkillResult(
             success=True,
-            summary=f"برترین کوین‌ها نسبت به BTC در بازه {period} (شبکه: {network}، ریسک: {risk_profile}){focus_note}: {top_names}",
+            summary=(
+                f"برترین کوین‌ها نسبت به BTC در بازه {period} (ریسک: {risk_profile}){focus_note}: {top_names}. "
+                + (f"فیلتر شبکهٔ «{network}» درخواست شده، اما منبع فعلی آن را اعمال نمی‌کند." if network != "all" else "")
+            ),
             data={
                 "period": period,
-                "network": network,
+                "network_filter_requested": network,
+                "network_filter_applied": False,
                 "risk_profile": risk_profile,
                 "target_symbol": target_symbol,
                 "btc_benchmark_pct": round(btc_return, 2),
@@ -222,8 +234,8 @@ class GemOpportunityScannerSkill(BaseSkill):
         default_ratio = default_ratio_by_risk.get(norm["risk_profile"], 0.12)
 
         return {
-            "min_vol_to_mcap": float(params.get("min_vol_to_mcap", default_ratio)),
-            "limit": int(params.get("limit", 5)),
+            "min_vol_to_mcap": max(0.0, min(float(params.get("min_vol_to_mcap", default_ratio)), 5.0)),
+            "limit": max(1, min(int(params.get("limit", 5)), 30)),
             "network": norm["network"],
             "symbol": norm["symbol"],
             "risk_profile": norm["risk_profile"],
@@ -263,7 +275,8 @@ class GemOpportunityScannerSkill(BaseSkill):
             row_data = {
                 "symbol": sym.upper(),
                 "name": c.get("name"),
-                "network": network,
+                "network_filter_requested": network,
+                "network_filter_applied": False,
                 "risk_profile": risk_profile,
                 "price_usd": c.get("current_price"),
                 "change_24h_pct": round(change_24h, 2),
@@ -287,10 +300,12 @@ class GemOpportunityScannerSkill(BaseSkill):
             success=True,
             summary=(
                 f"{len(selected)} کوین با نسبت حجم/مارکت‌کپ ≥ {min_ratio} "
-                f"(شبکه: {network}، ریسک: {risk_profile}) پیدا شد."
+                f"(ریسک: {risk_profile}) پیدا شد. "
+                + (f"فیلتر شبکهٔ «{network}» درخواست شده، اما منبع فعلی آن را اعمال نمی‌کند." if network != "all" else "")
             ),
             data={
-                "network": network,
+                "network_filter_requested": network,
+                "network_filter_applied": False,
                 "risk_profile": risk_profile,
                 "target_symbol": target_symbol,
                 "min_vol_to_mcap": min_ratio,
@@ -315,27 +330,29 @@ class OnchainMetricsAnalyzerSkill(BaseSkill):
             "network": norm["network"],
             "risk_profile": norm["risk_profile"],
             "crypto_goal": norm["crypto_goal"],
-            "window": str(params.get("window", "24h")),
+            "window": str(params.get("window", "24h")).strip().lower(),
         }
 
     def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> SkillResult:
+        if params["window"] not in {"1h", "4h", "24h", "7d", "30d"}:
+            raise ValueError("window باید یکی از 1h، 4h، 24h، 7d یا 30d باشد.")
         symbol = params["symbol"]
         network = params["network"]
         risk_profile = params["risk_profile"]
         window = params["window"]
 
-        metrics = {
-            "symbol": symbol,
-            "network": network,
-            "risk_profile": risk_profile,
-            "window": window,
-            "exchange_netflow": "outflow",
-            "funding_rate_pct": 0.012,
-            "open_interest_change_pct": 6.4,
-            "whale_activity": "accumulation",
-        }
+        # No on-chain provider is configured in this prototype. Do not emit
+        # invented funding/netflow/whale values as if they were live market data.
         return SkillResult(
-            success=True,
-            summary=f"گزارش آن‌چین {symbol} (شبکه: {network}، ریسک: {risk_profile}) در بازه {window} آماده شد.",
-            data={"onchain": metrics},
+            success=False,
+            summary=f"داده معتبر آن‌چین برای {symbol} در دسترس نیست.",
+            data={
+                "symbol": symbol,
+                "network": network,
+                "risk_profile": risk_profile,
+                "window": window,
+                "source": None,
+                "available": False,
+            },
+            error="ارائه‌دهنده داده آن‌چین هنوز متصل نشده است؛ هیچ مقدار نمونه‌ای به‌عنوان داده واقعی نمایش داده نمی‌شود.",
         )

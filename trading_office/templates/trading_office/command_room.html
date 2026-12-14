@@ -482,6 +482,23 @@
     const cardBody = document.getElementById("card-body");
 
     let state = { desks: [], agents: [], skills: [], work_items: [], pending_approvals: [] };
+
+    function readCookie(name) {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const match = document.cookie.match(new RegExp(`(?:^|; )${escaped}=([^;]*)`));
+      return match ? decodeURIComponent(match[1]) : "";
+    }
+
+    async function officeFetch(url, options = {}) {
+      const method = String(options.method || "GET").toUpperCase();
+      const headers = new Headers(options.headers || {});
+      headers.set("Accept", "application/json");
+      if (!["GET", "HEAD", "OPTIONS", "TRACE"].includes(method)) {
+        const csrfToken = readCookie("csrftoken");
+        if (csrfToken) headers.set("X-CSRFToken", csrfToken);
+      }
+      return fetch(url, { ...options, method, headers, credentials: "same-origin" });
+    }
     let lastStructureHash = "";
     let lastQueueHash = "";
     let isSyncing = false;
@@ -946,7 +963,7 @@
       if (managerEnsured) return;
       const exists = state.desks.some((d) => d.desk_type === "manager");
       if (!exists) {
-        await fetch("/api/office/desks/", {
+        await officeFetch("/api/office/desks/", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1876,7 +1893,7 @@
       watchAnimUntil.set(Number(agentId), performance.now() + 3000);
       let handled = false;
       try {
-        const r = await fetch(`/api/office/agents/${agentId}/process-queue/`, {
+        const r = await officeFetch(`/api/office/agents/${agentId}/process-queue/`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ agent_id: Number(agentId) }),
@@ -1897,7 +1914,7 @@
     };
 
     window.deleteTask = async function (taskId, agentId = null) {
-      const res = await fetch(`/api/office/work-items/${taskId}/delete/`, {
+      const res = await officeFetch(`/api/office/work-items/${taskId}/delete/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
       });
@@ -1947,7 +1964,7 @@
       const label = agent ? `${agent.name}` : `#${agentId}`;
       if (!confirm(`آیا از اخراج «${label}» مطمئن هستید؟`)) return;
 
-      const res = await fetch(`/api/office/agents/${agentId}/fire/`, {
+      const res = await officeFetch(`/api/office/agents/${agentId}/fire/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
       });
@@ -1965,7 +1982,7 @@
     window.deleteDesk = async function (deskId) {
       if (!confirm("آیا از حذف این میز مطمئن هستید؟")) return;
 
-      const res = await fetch(`/api/office/desks/${deskId}/delete/`, {
+      const res = await officeFetch(`/api/office/desks/${deskId}/delete/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
       });
@@ -2078,7 +2095,7 @@
     window.submitNewDesk = async function (x, z) {
       const name = document.getElementById("slot-desk-name").value.trim();
       if (!name) return toast("نام میز را وارد کنید.");
-      const res = await fetch("/api/office/desks/", {
+      const res = await officeFetch("/api/office/desks/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, desk_type: "employee", pos_x: x, pos_y: z }),
@@ -2150,7 +2167,7 @@
       const name = (document.getElementById("desk-agent-name").value || "").trim() || autoIden.name;
       const role_title = (document.getElementById("desk-agent-role").value || "").trim() || autoIden.role_title;
 
-      const res = await fetch("/api/office/agents/", {
+      const res = await officeFetch("/api/office/agents/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, role_title, desk_id: deskId, skills: [selectedSkill] }),
@@ -2349,7 +2366,7 @@
 
       watchAnimUntil.set(Number(agentId), performance.now() + 2500);
 
-      const res = await fetch("/api/office/work-items/", {
+      const res = await officeFetch("/api/office/work-items/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -2363,7 +2380,8 @@
       });
       const data = await res.json();
       if (data.ok) {
-        toast("انجام شد.");
+        const taskState = data.work_item?.state;
+        toast(taskState === "waiting_approval" ? "گزارش برای بررسی و تایید مدیر ارسال شد." : "تسک اجرا شد.");
         await syncState(false);
 
         const chainIds = [Number(agentId)];
@@ -2404,7 +2422,7 @@
         selectedTask?.title ||
         "";
 
-      const res = await fetch(`/api/office/agents/${agentId}/watch/`, {
+      const res = await officeFetch(`/api/office/agents/${agentId}/watch/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -2428,7 +2446,7 @@
       const watchWorkEl = document.getElementById("ag-watch-work-id");
       const selectedWorkId = watchWorkEl && watchWorkEl.value ? Number(watchWorkEl.value) : null;
 
-      const res = await fetch(`/api/office/agents/${agentId}/watch/`, {
+      const res = await officeFetch(`/api/office/agents/${agentId}/watch/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -2479,7 +2497,7 @@
         targetApp?.requested_by_id ||
         null;
 
-      const res = await fetch(`/api/office/approvals/${id}/resolve/`, {
+      const res = await officeFetch(`/api/office/approvals/${id}/resolve/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ approved }),
@@ -2525,7 +2543,7 @@
       if (isSyncing) return;
       isSyncing = true;
       try {
-        const res = await fetch("/api/office/state/");
+        const res = await officeFetch("/api/office/state/");
         const data = await res.json();
         if (!data.ok) return;
         state = data;
@@ -2742,7 +2760,7 @@
       if (isTicking) return;
       isTicking = true;
       try {
-        const tickRes = await fetch("/api/office/tick/", { method: "POST" });
+        const tickRes = await officeFetch("/api/office/tick/", { method: "POST" });
         const tickData = await tickRes.json();
         await syncState(false);
 

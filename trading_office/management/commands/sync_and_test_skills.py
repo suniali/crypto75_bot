@@ -32,7 +32,7 @@ class Command(BaseCommand):
                     "category": skill.category or "general",
                     "description": skill.description or "",
                     "requires_approval": bool(skill.requires_approval),
-                    "is_enabled": True,
+                    # Do not silently re-enable a skill that an administrator disabled.
                 },
             )
             if created:
@@ -74,6 +74,10 @@ class Command(BaseCommand):
                     approval_tag = " [نیاز به تایید مدیر]" if skill.requires_approval else ""
                     self.stdout.write(
                         self.style.SUCCESS(f"✔ {skill_name}{approval_tag}: {result.summary}")
+                    )
+                elif isinstance(result.data, dict) and result.data.get("available") is False:
+                    self.stdout.write(
+                        self.style.WARNING(f"! {skill_name} متصل نیست (بدون داده ساختگی): {result.error or result.summary}")
                     )
                 else:
                     self.stdout.write(
