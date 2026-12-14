@@ -1163,3 +1163,66 @@ def agent_process_queue(request, agent_id: int):
         _OFFICE_DB_LOCK.release()
 
     return JsonResponse({"ok": True, "processed": processed, "agent_id": agent_id})
+
+@csrf_exempt
+@require_http_methods(["DELETE", "POST"])
+def fire_agent(request, agent_id: int):
+    with _OFFICE_DB_LOCK:
+        with transaction.atomic():
+            agent = get_object_or_404(Agent, id=agent_id)
+            fired_id = agent.id
+            fired_name = agent.name
+            freed_desk = agent.desk
+
+            # قطع اتصال از میز و مهارت‌ها و آزادسازی کارهای در حال اجرا
+            agent.desk = None
+            agent.skills.clear()
+            agent.watch_skill_code = ""
+            agent.watch_focus = ""
+            agent.watch_interval_seconds = 0
+            agent.save(
+                update_fields=[
+                    "desk",
+                    "watch_skill_code",
+                    "watch_focus",
+                    "watch_interval_seconds",
+                    "updated_at",
+                ]
+            )
+
+            WorkItem.objects.filter(current_agent=agent).update(current_agent=None)
+            ApprovalRequest.objects.filter(requested_by=agent).update(requested_by=None)
+            agent.delete()
+
+    return JsonResponse(
+        {
+            "ok": True,
+            "fired_id": fired_id,
+            "fired_name": fired_name,
+            "freed_desk_id": freed_desk.id if freed_desk else None,
+        }
+    )
+
+
+@csrf_exempt
+@require_http_methods(["DELETE", "POST"])
+def delete_desk(request, desk_id: int):
+    with _OFFICE_DB_LOCK:
+        with transaction.atomic():
+            desk = get_object_or_404(Desk, id=desk_id)
+            if desk.desk_type == Desk.DeskType.MANAGER:
+                return JsonResponse(
+                    {"ok": False, "error": "میز مدیریت قابل حذف نیست."},
+                    status=400,
+                )
+
+            deleted_id = desk.id
+            # اگر کارمندی روی این میز مستقر است، ابتدا میز را از او جدا می‌کنیم تا حذف تمیز انجام شود
+            assigned_agent = getattr(desk, "agent", None)
+            if assigned_agent:
+                assigned_agent.desk = None
+                assigned_agent.save(update_fields=["desk", "updated_at"])
+
+            desk.delete()
+
+    return JsonResponse({"ok": True, "deleted_id": deleted_id})

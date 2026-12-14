@@ -1707,21 +1707,40 @@
       `;
     }
 
-    window.deleteTask = async function (workItemId, currentAgentId = null) {
-      const res = await fetch(`/api/office/work-items/${workItemId}/delete/`, {
+    window.fireAgent = async function (agentId) {
+      const agent = state.agents.find((a) => Number(a.id) === Number(agentId));
+      const label = agent ? `${agent.name}` : `#${agentId}`;
+      if (!confirm(`آیا از اخراج «${label}» مطمئن هستید؟`)) return;
+
+      const res = await fetch(`/api/office/agents/${agentId}/fire/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
       });
       const data = await res.json();
       if (data.ok) {
-        toast("حذف شد.");
-        await syncState(false);
-        if (currentAgentId) {
-          const updatedAgent = state.agents.find((a) => Number(a.id) === Number(currentAgentId));
-          if (updatedAgent && modalBackdrop.classList.contains("open")) {
-            openAgentCard(updatedAgent, "tasks");
-          }
-        }
+        watchAnimUntil.delete(Number(agentId));
+        closeCard();
+        toast("کارمند اخراج شد.");
+        await syncState(true);
+      } else {
+        toast(data.error || "خطا در اخراج کارمند");
+      }
+    };
+
+    window.deleteDesk = async function (deskId) {
+      if (!confirm("آیا از حذف این میز مطمئن هستید؟")) return;
+
+      const res = await fetch(`/api/office/desks/${deskId}/delete/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      const data = await res.json();
+      if (data.ok) {
+        closeCard();
+        toast("میز حذف شد.");
+        await syncState(true);
+      } else {
+        toast(data.error || "خطا در حذف میز");
       }
     };
 
@@ -1846,6 +1865,7 @@
           </div>
         </div>
         <button class="act-btn btn-cyber-mix" onclick="submitNewAgent(${desk.id})">استقرار</button>
+        <button class="act-btn btn-red" onclick="deleteDesk(${desk.id})">حذف میز</button>
       `;
       openModal();
     }
@@ -1968,6 +1988,10 @@
         <div class="tab-pane ${defaultTab === "tasks" ? "active" : ""}" data-pane="tasks">
           ${renderWorkItemsManagerList(agent.id)}
           ${renderAgentOutputAndLogs(agent.id)}
+        </div>
+
+        <div style="margin-top:10px; padding-top:8px; border-top:1px solid rgba(244,63,94,0.25);">
+          <button class="act-btn btn-red" onclick="fireAgent(${agent.id})">اخراج کارمند</button>
         </div>
       `;
       openModal();

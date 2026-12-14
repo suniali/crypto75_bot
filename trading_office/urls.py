@@ -23,4 +23,14 @@ urlpatterns = [
     path("api/office/tick/", api_views.office_tick, name="office_tick"),
     path("api/office/agents/<int:agent_id>/process-queue/", api_views.agent_process_queue, name="agent_process_queue"),
     path("api/office/work-items/<int:work_item_id>/delete/", api_views.delete_work_item, name="office_delete_work_item"),
+    path(
+        "api/office/agents/<int:agent_id>/fire/",
+        api_views.fire_agent,
+        name="office_fire_agent",
+    ),
+    path(
+        "api/office/desks/<int:desk_id>/delete/",
+        api_views.delete_desk,
+        name="office_delete_desk",
+    ),
 ]
