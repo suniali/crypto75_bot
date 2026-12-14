@@ -280,10 +280,19 @@ def _fetch_latest_market_price(symbol: str, timeframe: str, side: str = "BUY"):
     return high_p, low_p, exit_price
 
 
-def process_virtual_trade_tick(trade_id: int, high_p: Decimal, low_p: Decimal) -> str:
+def process_virtual_trade_tick(
+    trade_id: int,
+    high_p: Decimal,
+    low_p: Decimal,
+    live_price: Decimal | None = None,
+) -> str:
     """
     پایش یک معامله مجازی با خروج تک‌مرحله‌ای روی حد ضرر (SL) یا تارگت نهایی انجین (take_profit):
     """
+    if live_price is not None and live_price > ZERO:
+        high_p = max(high_p, live_price)
+        low_p = min(low_p, live_price)
+
     def _tick_op():
         with transaction.atomic():
             vt = (
@@ -378,16 +387,20 @@ def _monitor_virtual_trade_thread(
     timeframe: str,
     side: str = "BUY",
     poll_seconds: float = 2.0,
-    max_cycles: int = 1800,
+    max_cycles: int | None = None,
 ) -> None:
     close_old_connections()
     sym_lock = _get_symbol_lock(symbol)
+    cycles = 0
     try:
-        for _ in range(max_cycles):
+        while max_cycles is None or cycles < max_cycles:
+            cycles += 1
             prices = _fetch_latest_market_price(symbol, timeframe, side=side)
             if prices is not None:
                 with sym_lock:
-                    state = process_virtual_trade_tick(trade_id, prices[0], prices[1])
+                    state = process_virtual_trade_tick(
+                        trade_id, prices[0], prices[1], live_price=prices[2]
+                    )
                 if state == "DONE":
                     break
             time.sleep(poll_seconds)

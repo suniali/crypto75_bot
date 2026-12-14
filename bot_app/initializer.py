@@ -45,7 +45,7 @@ async def on_startup(app):
         ACTIVE_WORKERS["price_alert_monitor"] = price_alert_task
 
         # ۳. استارت ورکرهای RSI برای نمادهای واچ‌لیست کاربران
-        if ACTIVE_NDS_SIGNAL == True:
+        if ACTIVE_NDS_SIGNAL:
             await MarketCandle.objects.all().adelete()  # پاک کردن داده‌های کندل قبلی در هر بار راه‌اندازی  
 
             watchlist = await get_all_watchlist()

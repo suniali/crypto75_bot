@@ -4,11 +4,19 @@ from datetime import timedelta
 
 from django.db import close_old_connections, transaction
 from django.utils import timezone
+from decouple import config
 
 from bot_app.models import TradeDecisionLog
 from bot_app.services.telegram_service import try_send_signal, try_send_super_scalp_signal
 
 logger = logging.getLogger(__name__)
+
+def _parse_env_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on", "y"}
+
+SEND_TELEGRAM_SIGNALS = config("SEND_TELEGRAM_SIGNALS", default=True, cast=_parse_env_bool)
 
 MAX_ATTEMPTS = 10
 RETRY_WINDOW_MINUTES = 180
@@ -31,6 +39,8 @@ def _compute_backoff_seconds(attempts: int) -> int:
 
 def process_pending_notifications():
     """توسط APScheduler هر 30 ثانیه صدا زده می‌شود."""
+    if not SEND_TELEGRAM_SIGNALS:
+        return
     close_old_connections()
     cutoff = timezone.now() - timedelta(minutes=RETRY_WINDOW_MINUTES)
     pending = (

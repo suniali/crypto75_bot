@@ -6,6 +6,7 @@ import numpy as np
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
+from statistics import NormalDist
 from typing import Protocol,Any
 
 from bot_app.services.mt5_service import _get_broker_spread_price
@@ -940,16 +941,20 @@ class NDSSuperScalpBot:
             hidden_dim=cfg.nn_hidden_dim,
             learning_rate=cfg.nn_learning_rate,
         )
+        peak_from_drawdown = (
+            cfg.account_balance / (1.0 - cfg.current_drawdown_pct)
+            if 0.0 <= cfg.current_drawdown_pct < 1.0
+            else cfg.account_balance
+        )
+        peak_balance = max(peak_from_drawdown, cfg.account_balance + max(cfg.loss_to_recover, 0.0))
         self.dva_engine = DVAARRiskEngine(
             DVAARConfig(
                 account_balance=cfg.account_balance,
+                peak_balance=peak_balance,
                 risk_per_trade_pct=cfg.risk_per_trade_pct,
                 point_value_per_lot=cfg.point_value_per_lot,
-                current_drawdown_pct=cfg.current_drawdown_pct,
                 max_drawdown_pct=cfg.max_drawdown_pct,
-                loss_to_recover=cfg.loss_to_recover,
                 recovery_horizon_trades=cfg.recovery_horizon_trades,
-                tail_risk_atr_mult=cfg.tail_risk_atr_mult,
             )
         )
 
@@ -957,6 +962,7 @@ class NDSSuperScalpBot:
         self,
         *,
         account_balance: float | None = None,
+        peak_balance: float | None = None,
         current_drawdown_pct: float | None = None,
         max_drawdown_pct: float | None = None,
         loss_to_recover: float | None = None,
@@ -981,6 +987,7 @@ class NDSSuperScalpBot:
 
         self.dva_engine.sync_state(
             account_balance=account_balance,
+            peak_balance=peak_balance,
             current_drawdown_pct=current_drawdown_pct,
             max_drawdown_pct=max_drawdown_pct,
             loss_to_recover=loss_to_recover,
@@ -1001,25 +1008,39 @@ class NDSSuperScalpBot:
         loss_to_recover: float | None = None,
         recovery_horizon_trades: int | None = None,
     ) -> float:
-        cur_dd = self.dva_engine.cfg.current_drawdown_pct if current_drawdown_pct is None else current_drawdown_pct
-        max_dd = self.dva_engine.cfg.max_drawdown_pct if max_drawdown_pct is None else max_drawdown_pct
+        cur_dd = (
+            self.dva_engine.current_drawdown_pct
+            if current_drawdown_pct is None
+            else float(current_drawdown_pct)
+        )
+        if max_drawdown_pct is not None:
+            self.dva_engine.cfg.max_drawdown_pct = float(max_drawdown_pct)
+        if recovery_horizon_trades is not None:
+            self.dva_engine.cfg.recovery_horizon_trades = int(recovery_horizon_trades)
+        max_dd = self.dva_engine.cfg.max_drawdown_pct
         if max_dd > 0 and cur_dd >= max_dd:
             return 0.0
 
-        lot = self.dva_engine.calculate_position_size(
+        sigma_yz = None
+        if atr > 0.0 and entry > 0.0 and self.cfg.tail_risk_atr_mult > 0.0:
+            z_score = NormalDist().inv_cdf(1.0 - self.dva_engine.cfg.alpha_tail)
+            denominator = z_score * entry * math.sqrt(self.dva_engine.cfg.horizon_bars)
+            if denominator > 0.0:
+                sigma_yz = (atr * self.cfg.tail_risk_atr_mult) / denominator
+
+        return self.dva_engine.calculate_position_size(
             entry=entry,
             stop_loss=stop_loss,
             take_profit=take_profit,
-            atr=atr,
+            sigma_yz=sigma_yz,
             spread_price=spread_price,
-            current_drawdown_pct=current_drawdown_pct,
-            max_drawdown_pct=max_drawdown_pct,
-            loss_to_recover=loss_to_recover,
-            recovery_horizon_trades=recovery_horizon_trades,
+            current_drawdown_pct=cur_dd,
+            loss_to_recover=(
+                self.dva_engine.loss_to_recover
+                if loss_to_recover is None
+                else float(loss_to_recover)
+            ),
         )
-        if lot <= 0.0 and abs(entry - stop_loss) > 0:
-            return 0.01
-        return lot
 
     def _build_dva_metrics(
         self,
@@ -1048,26 +1069,28 @@ class NDSSuperScalpBot:
                     )
                     target_proximity_scale = max(0.25, 1.0 - gain_ratio)
 
-        risk_amount = self.dva_engine.calculate_risk_amount(
-            vol_scale=vol_scale,
-            target_proximity_scale=target_proximity_scale,
+        risk_amount = (
+            self.dva_engine.calculate_risk_amount()
+            * vol_scale
+            * target_proximity_scale
         )
-        cb_active = 1.0 if (
-            self.cfg.max_drawdown_pct > 0 and self.cfg.current_drawdown_pct >= self.cfg.max_drawdown_pct
-        ) else 0.0
+        risk_cfg = self.dva_engine.cfg
+        current_dd = float(self.dva_engine.current_drawdown_pct)
+        _, _, risk_locked = self.dva_engine.risk_budget()
+        cb_active = 1.0 if risk_locked and risk_cfg.circuit_breaker_mode == "full" else 0.0
 
         return {
-            "dva_account_balance": float(self.cfg.account_balance),
-            "dva_risk_per_trade_pct": float(self.cfg.risk_per_trade_pct),
-            "dva_point_value_per_lot": float(self.cfg.point_value_per_lot),
+            "dva_account_balance": float(risk_cfg.account_balance),
+            "dva_risk_per_trade_pct": float(risk_cfg.risk_per_trade_pct),
+            "dva_point_value_per_lot": float(risk_cfg.point_value_per_lot),
             "dva_spread_price": float(max(spread_price, 0.0)),
             "dva_vol_scale": vol_scale,
             "dva_target_proximity_scale": target_proximity_scale,
             "dva_risk_amount": float(risk_amount),
-            "dva_current_drawdown_pct": float(self.cfg.current_drawdown_pct),
-            "dva_max_drawdown_pct": float(self.cfg.max_drawdown_pct),
-            "dva_loss_to_recover": float(self.cfg.loss_to_recover),
-            "dva_recovery_horizon": float(self.cfg.recovery_horizon_trades),
+            "dva_current_drawdown_pct": current_dd,
+            "dva_max_drawdown_pct": float(risk_cfg.max_drawdown_pct),
+            "dva_loss_to_recover": float(self.dva_engine.loss_to_recover),
+            "dva_recovery_horizon": float(risk_cfg.recovery_horizon_trades),
             "dva_circuit_breaker_active": cb_active,
             "dva_lot_size": float(lot),
         }

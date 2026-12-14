@@ -317,6 +317,41 @@ class DVAARRiskEngine:
         """بعد از برداشت (Payout) صدا بزنید تا افت کاذب ساخته نشود."""
         self.cfg.peak_balance = self.cfg.account_balance
 
+    def sync_state(
+        self,
+        *,
+        account_balance: float | None = None,
+        peak_balance: float | None = None,
+        current_drawdown_pct: float | None = None,
+        max_drawdown_pct: float | None = None,
+        loss_to_recover: float | None = None,
+        recovery_horizon_trades: int | None = None,
+        point_value_per_lot: float | None = None,
+        risk_per_trade_pct: float | None = None,
+    ) -> None:
+        """همگام‌سازی تنظیمات و وضعیت حساب از پروفایل runtime."""
+        if account_balance is not None:
+            self.cfg.account_balance = float(account_balance)
+        if max_drawdown_pct is not None:
+            self.cfg.max_drawdown_pct = float(max_drawdown_pct)
+        if recovery_horizon_trades is not None:
+            self.cfg.recovery_horizon_trades = int(recovery_horizon_trades)
+        if point_value_per_lot is not None:
+            self.cfg.point_value_per_lot = float(point_value_per_lot)
+        if risk_per_trade_pct is not None:
+            self.cfg.risk_per_trade_pct = float(risk_per_trade_pct)
+
+        balance = self.cfg.account_balance
+        if peak_balance is not None:
+            self.cfg.peak_balance = max(float(peak_balance), balance)
+        elif current_drawdown_pct is not None:
+            dd = min(max(float(current_drawdown_pct), 0.0), 0.999999)
+            self.cfg.peak_balance = balance / (1.0 - dd) if balance > 0 else 0.0
+        elif loss_to_recover is not None:
+            self.cfg.peak_balance = max(balance, balance + max(float(loss_to_recover), 0.0))
+        elif self.cfg.peak_balance is None or balance > self.cfg.peak_balance:
+            self.cfg.peak_balance = balance
+
     @property
     def current_drawdown_pct(self) -> float:
         peak = self.cfg.peak_balance or 0.0

@@ -726,6 +726,7 @@ class Command(BaseCommand):
 
         sim_total = total_1m - window
         start_time = time.perf_counter()
+        last_render_time = 0.0
         update_interval = max(sim_total // 100, 10)
 
         for idx in range(window, total_1m):
@@ -734,9 +735,6 @@ class Command(BaseCommand):
 
             # ۱) بررسی برخورد کندل فعلی به SL یا TP معاملات باز (بدون Look-Ahead Bias)
             still_open: list[tuple[int, BacktestTrade]] = []
-            sim_total = total_1m - window
-            start_time = time.perf_counter()
-            last_render_time = 0.0
             for entry_idx, tr in open_positions:
                 if idx <= entry_idx:
                     still_open.append((entry_idx, tr))
@@ -794,7 +792,9 @@ class Command(BaseCommand):
                 continue
 
             ltf_slice = candles_1m[idx - window + 1 : idx + 1]
-            htf_end = bisect_right(ts_30m, c_now.timestamp.timestamp())
+            # فقط کندل‌های 30 دقیقه‌ای که تا زمان کندل جاری کاملاً بسته شده‌اند.
+            htf_cutoff = c_now.timestamp.timestamp() - (30 * 60)
+            htf_end = bisect_right(ts_30m, htf_cutoff)
             htf_slice = candles_30m[max(0, htf_end - 120) : htf_end] if htf_end > 0 else None
 
             sigs: list[ScalpSignal] = bot.analyze_timeframe(

@@ -50,8 +50,30 @@ def _fmt_price(val, default: str = "-") -> str:
         return html.escape(str(val))
 
 
-def build_nds_message(sig: ScalpSignal) -> str:
-    """تولید توضیح مختصر و خوانای ستاپ برای لاگ یا تلگرام بدون تغییر در منطق ربات."""
+def build_nds_message(sig: ScalpSignal | dict) -> str:
+    """تولید توضیح مختصر برای سیگنال NDS؛ پشتیبانی از شیء و دیکشنری outbox."""
+    if isinstance(sig, dict):
+        features = sig.get("features") or {}
+        confirmations = features.get("confirmations") or {}
+        action = str(sig.get("action") or features.get("side") or "BUY").upper()
+        side_fa = "لانگ (خرید)" if action in ("BUY", "LONG", "1", "+1") else "شورت (فروش)"
+        symbol = sig.get("symbol") or features.get("symbol") or "-"
+        timeframe = sig.get("timeframe") or features.get("timeframe") or "M1"
+        entry = features.get("entry_price", features.get("entry", "-"))
+        stop = features.get("stop_loss", features.get("sl", "-"))
+        target = features.get("take_profit", features.get("tp", "-"))
+        flag_txt = "تأیید شده با حجم پایین" if confirmations.get("flag_f") else "در انتظار/بدون تأیید حجمی"
+        sym_txt = "در محدوده تقارن" if confirmations.get("symmetry") else "خارج از محدوده تقارن"
+        nn_txt = "هم‌راستا" if confirmations.get("hybrid_nn_alignment") else "ناهم‌راستا"
+        p_txt = "هم‌راستا" if confirmations.get("hhrr_p_trend") else "غیرهم‌راستا"
+        hook_txt = features.get("hook_type") or "نامشخص"
+        return (
+            f"ستاپ {side_fa} روی {html.escape(str(symbol))} [{html.escape(str(timeframe))}] | "
+            f"ورود: {_fmt_price(entry)}، حد ضرر: {_fmt_price(stop)}، حد سود: {_fmt_price(target)} | "
+            f"هوک: {html.escape(str(hook_txt))}، پرچم F: {flag_txt}، تقارن: {sym_txt}، "
+            f"مدل ترکیبی LS+NN: {nn_txt}، مدل دو هوک P(t): {p_txt}."
+        )
+
     side_fa = "لانگ (خرید)" if sig.direction == Direction.LONG else "شورت (فروش)"
     flag_txt = "تأیید شده با حجم پایین" if sig.confirmations.get("flag_f") else "در انتظار/بدون تأیید حجمی"
     sym_txt = "در محدوده تقارن" if sig.confirmations.get("symmetry") else "خارج از محدوده تقارن"

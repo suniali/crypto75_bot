@@ -1,13 +1,14 @@
 import asyncio
 import logging
 import os
+import threading
 from typing import Optional
 
 import numpy as np
 from decouple import config
 from django.db import close_old_connections
 
-from bot_app.models import MarketCandle, TradeDecisionLog
+from bot_app.models import BotProfile, MarketCandle, TradeDecisionLog
 from bot_app.services.market_data_service import (
     TREND_TFS_FOR,
     norm_tf,
@@ -24,21 +25,66 @@ from nds_bot.scalp_engine import (
 from nds_bot.virtual_trade_service import dispatch_signal_to_virtual_thread
 
 logger = logging.getLogger(__name__)
-SEND_TELEGRAM_SIGNALS=config("SEND_TELEGRAM_SIGNALS",True)
-ACTIVE_VIRTUAL_TRADER=config("ACTIVE_VIRTUAL_TRADER",True)
+
+def _parse_env_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on", "y"}
+
+SEND_TELEGRAM_SIGNALS = config("SEND_TELEGRAM_SIGNALS", default=True, cast=_parse_env_bool)
+ACTIVE_VIRTUAL_TRADER = config("ACTIVE_VIRTUAL_TRADER", default=True, cast=_parse_env_bool)
 
 _LAST_PROCESSED_BAR: dict[str, str] = {}
-_BOT_INSTANCE: Optional[NDSSuperScalpBot] = None
+_BOT_INSTANCES: dict[str, NDSSuperScalpBot] = {}
+_BOT_EXECUTION_LOCKS: dict[str, threading.RLock] = {}
+_BOT_REGISTRY_LOCK = threading.Lock()
 
-def _get_nds_bot(model_path: str) -> NDSSuperScalpBot:
-    global _BOT_INSTANCE
-    if _BOT_INSTANCE is None:
-        cfg = NDSConfig()
-        _BOT_INSTANCE = NDSSuperScalpBot(cfg=cfg, sinks=[])
-        if _BOT_INSTANCE.hybrid_nn.load_state(model_path):
-            logger.info("📂 Loaded NDS Hybrid NN state from %s (steps=%d)", model_path, _BOT_INSTANCE.hybrid_nn.trained_steps)
-    
-    return _BOT_INSTANCE
+def _bot_key(model_path: Optional[str]) -> str:
+    return os.path.abspath(model_path) if model_path else "__default__"
+
+def _get_nds_bot(model_path: Optional[str]) -> NDSSuperScalpBot:
+    key = _bot_key(model_path)
+    with _BOT_REGISTRY_LOCK:
+        bot = _BOT_INSTANCES.get(key)
+        if bot is None:
+            cfg = NDSConfig()
+            bot = NDSSuperScalpBot(cfg=cfg, sinks=[])
+            if model_path and bot.hybrid_nn.load_state(model_path):
+                logger.info(
+                    "📂 Loaded NDS Hybrid NN state from %s (steps=%d)",
+                    model_path,
+                    bot.hybrid_nn.trained_steps,
+                )
+            _BOT_INSTANCES[key] = bot
+            _BOT_EXECUTION_LOCKS[key] = threading.RLock()
+        return bot
+
+def _get_bot_execution_lock(model_path: Optional[str]) -> threading.RLock:
+    key = _bot_key(model_path)
+    _get_nds_bot(model_path)
+    with _BOT_REGISTRY_LOCK:
+        return _BOT_EXECUTION_LOCKS[key]
+
+def _sync_bot_runtime_state(bot: NDSSuperScalpBot) -> None:
+    profile = (
+        BotProfile.objects.filter(is_active=True)
+        .order_by("-updated_at", "-id")
+        .first()
+    )
+    if profile is None:
+        profile = BotProfile.objects.order_by("-updated_at", "-id").first()
+    if profile is None:
+        return
+
+    balance = float(profile.balance or 0.0)
+    peak = float(profile.peak_balance or balance)
+    bot.sync_runtime_state(
+        account_balance=balance,
+        peak_balance=peak,
+        current_drawdown_pct=float(profile.current_drawdown_pct or 0.0),
+        loss_to_recover=max(0.0, peak - balance),
+        point_value_per_lot=float(profile.point_value_per_lot or bot.cfg.point_value_per_lot),
+    )
 
 
 def _load_candles_from_db(symbol: str, tf: str, limit: int) -> list[Candle]:
@@ -106,8 +152,10 @@ def _persist_and_notify_signal(
                 "max_drawdown_pct": sig.math_metrics.get("dva_max_drawdown_pct", 0.10),
                 "loss_to_recover": sig.math_metrics.get("dva_loss_to_recover", 0.0),
                 "recovery_horizon_trades": sig.math_metrics.get("dva_recovery_horizon", 5.0),
+                "point_value_per_lot": sig.math_metrics.get("dva_point_value_per_lot", 1.0),
                 "circuit_breaker_active": bool(sig.math_metrics.get("dva_circuit_breaker_active", 0.0)),
             },
+            "notifications_enabled": SEND_TELEGRAM_SIGNALS,
             "chart_annotations": sig.chart_annotations,
         }
 
@@ -116,9 +164,9 @@ def _persist_and_notify_signal(
             action=action,
             ai_confidence=confidence,
             features_snapshot=snapshot,
-            notification_status="pending",
+            notification_status="pending" if SEND_TELEGRAM_SIGNALS else "skipped",
         )
-        if ACTIVE_VIRTUAL_TRADER ==  True:
+        if ACTIVE_VIRTUAL_TRADER:
             try:
                 vt = dispatch_signal_to_virtual_thread(
                     sig=sig,
@@ -140,9 +188,10 @@ def _persist_and_notify_signal(
                     vt_exc,
                 )
 
-        enqueue_signal_for_notification(log_entry.id)
-        
-        if (SEND_TELEGRAM_SIGNALS == True) and bot.sinks:
+        if SEND_TELEGRAM_SIGNALS:
+            enqueue_signal_for_notification(log_entry.id)
+
+        if SEND_TELEGRAM_SIGNALS and bot.sinks:
             try:
                 asyncio.run(bot.dispatch_signal(sig))
                 logger.info(
@@ -192,21 +241,23 @@ def run_market_ai_analysis_task(
             logger.info("ℹ️ No candles available for %s [%s]", symbol, ltf)
             return
 
-        bar_key = f"{symbol}:{ltf}:{ltf_candle_objs[-1].timestamp.isoformat()}"
-        if _LAST_PROCESSED_BAR.get(f"{symbol}:{ltf}") == bar_key:
-            logger.info("ℹ️ Already processed latest bar for %s [%s]; skipping.", symbol, ltf)
-            return
-        _LAST_PROCESSED_BAR[f"{symbol}:{ltf}"] = bar_key
-
         bot = _get_nds_bot(model_path=model_path)
-        sigs: list[ScalpSignal] = bot.analyze_timeframe(
-            symbol=symbol,
-            timeframe=ltf,
-            ltf_candles=ltf_candle_objs,
-            htf_candles=htf_candle_objs or None,
-        )
-        # ذخیره وضعیت مدل ترکیبی حتی وقتی سیگنالی صادر نشود (چون train_step داخل analyze_timeframe اجرا شده است)
-        bot.hybrid_nn.save_state(model_path)
+        with _get_bot_execution_lock(model_path):
+            bar_key = f"{symbol}:{ltf}:{ltf_candle_objs[-1].timestamp.isoformat()}"
+            if _LAST_PROCESSED_BAR.get(f"{symbol}:{ltf}") == bar_key:
+                logger.info("ℹ️ Already processed latest bar for %s [%s]; skipping.", symbol, ltf)
+                return
+            _LAST_PROCESSED_BAR[f"{symbol}:{ltf}"] = bar_key
+
+            _sync_bot_runtime_state(bot)
+            sigs: list[ScalpSignal] = bot.analyze_timeframe(
+                symbol=symbol,
+                timeframe=ltf,
+                ltf_candles=ltf_candle_objs,
+                htf_candles=htf_candle_objs or None,
+            )
+            # ذخیره وضعیت مدل ترکیبی حتی وقتی سیگنالی صادر نشود (چون train_step داخل analyze_timeframe اجرا شده است)
+            bot.hybrid_nn.save_state(model_path)
         
         if sigs is None:
             return
