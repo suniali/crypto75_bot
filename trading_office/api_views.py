@@ -465,6 +465,61 @@ def _extract_gems_from_context(
 
     return []
 
+def _collect_accumulated_context(
+    work_item: WorkItem,
+    skill_code: str,
+    agent: Agent,
+    skill_result: Any,
+    effective_payload: Dict[str, Any],
+) -> Dict[str, Any]:
+    prev_acc = (
+        effective_payload.get("accumulated_context")
+        if isinstance(effective_payload.get("accumulated_context"), dict)
+        else {}
+    )
+    entries: List[Dict[str, Any]] = list(prev_acc.get("entries") or [])
+    all_gems: List[Any] = list(prev_acc.get("gems") or [])
+    merged_onchain: Dict[str, Any] = dict(prev_acc.get("onchain") or {})
+
+    res_data = getattr(skill_result, "data", None) if skill_result is not None else {}
+    if not isinstance(res_data, dict):
+        res_data = {}
+
+    step_text = _extract_previous_output_text(work_item, skill_result)
+    step_gems = _extract_gems_from_context(work_item, skill_result, effective_payload)
+    step_onchain = res_data.get("onchain") if isinstance(res_data.get("onchain"), dict) else {}
+
+    if step_onchain:
+        merged_onchain.update(step_onchain)
+
+    seen_gem_keys = {
+        json.dumps(g, sort_keys=True, ensure_ascii=False) if isinstance(g, dict) else str(g)
+        for g in all_gems
+    }
+    for g in step_gems:
+        gk = json.dumps(g, sort_keys=True, ensure_ascii=False) if isinstance(g, dict) else str(g)
+        if gk not in seen_gem_keys:
+            seen_gem_keys.add(gk)
+            all_gems.append(g)
+
+    entries.append(
+        {
+            "agent_id": agent.id,
+            "agent_name": agent.name,
+            "skill_code": skill_code,
+            "work_item_id": work_item.id,
+            "summary": getattr(skill_result, "summary", "") if skill_result is not None else "",
+            "text": step_text,
+            "gems_count": len(step_gems),
+            "has_onchain": bool(step_onchain),
+        }
+    )
+
+    return {
+        "entries": entries,
+        "gems": all_gems,
+        "onchain": merged_onchain,
+    }
 
 def _execute_and_chain_handoff(
     work_item: WorkItem,
@@ -546,25 +601,42 @@ def _execute_and_chain_handoff(
                 and target_candidate
                 and target_candidate.id not in visited
             ):
-                extracted_text = _extract_previous_output_text(work_item, res)
-                rich_message = _build_rich_handoff_message(effective_payload, extracted_text)
-                gems_list = _extract_gems_from_context(work_item, res, effective_payload)
+                accumulated_ctx = _collect_accumulated_context(
+                    work_item=work_item,
+                    skill_code=skill_code,
+                    agent=agent,
+                    skill_result=res,
+                    effective_payload=effective_payload,
+                )
+
+                combined_texts: List[str] = []
+                for ent in accumulated_ctx["entries"]:
+                    t = str(ent.get("text") or "").strip()
+                    if t and t not in combined_texts:
+                        combined_texts.append(t)
+
+                aggregated_text = _clean_text_for_channel("\n\n".join(combined_texts))
+                rich_message = _build_rich_handoff_message(effective_payload, aggregated_text)
+                gems_list = accumulated_ctx["gems"]
 
                 child_payload = dict(effective_payload)
                 child_payload.pop("handoff_to_agent_id", None)
                 child_payload["source_work_item_id"] = work_item.id
-                child_payload["previous_output"] = extracted_text
+                child_payload["accumulated_context"] = accumulated_ctx
+                child_payload["previous_output"] = aggregated_text
                 child_payload["message_preview"] = rich_message
 
                 if gems_list:
                     child_payload["gems"] = gems_list
+                if accumulated_ctx["onchain"]:
+                    child_payload["onchain"] = accumulated_ctx["onchain"]
 
                 second_target_id = _extract_next_handoff_target_id(effective_payload)
                 if second_target_id and second_target_id != target_candidate.id:
                     child_payload["handoff_to_agent_id"] = second_target_id
                     child_payload.pop("next_handoff_to_agent_id", None)
 
-                final_msg = rich_message or extracted_text
+                final_msg = rich_message or aggregated_text
                 if final_msg:
                     child_payload["message"] = final_msg
                     for txt_key in ("text", "content", "summary", "caption"):

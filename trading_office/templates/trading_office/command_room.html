@@ -511,7 +511,9 @@
       agents: new Map(),
     };
 
-    let routingSequence = null;
+    let routeStepQueue = [];
+    let activeRouteLeg = null;
+    let routePauseUntil = 0;
     let seenHandoffKeys = new Set();
     let initialHandoffSyncDone = false;
     let watchAnimUntil = new Map();
@@ -529,6 +531,84 @@
     ];
     const MANAGER_POS = { x: 8.2, z: 7.4 };
     const AI_AGENT_POS = { x: 8.2, z: -1.8 };
+
+    // مسیر محلی/آفلاین برای تصویر هوش مصنوعی (در صورت وجود فایل محلی بارگذاری می‌شود؛ در غیر این صورت بافت آفلاین Canvas ساخته می‌شود)
+    const OFFLINE_AI_IMAGE_SRC = "./ai_robot_server_room.png";
+
+    function createOfflineAiServerTexture() {
+      const texCanvas = document.createElement("canvas");
+      texCanvas.width = 512;
+      texCanvas.height = 512;
+      const ctx = texCanvas.getContext("2d");
+
+      const grad = ctx.createLinearGradient(0, 0, 512, 512);
+      grad.addColorStop(0, "#071330");
+      grad.addColorStop(0.5, "#141038");
+      grad.addColorStop(1, "#050b1e");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 512);
+
+      // رک‌های اتاق سرور در پس‌زمینه بافت
+      const rackXs = [48, 122, 330, 404];
+      rackXs.forEach((rx) => {
+        ctx.fillStyle = "rgba(10, 25, 58, 0.9)";
+        ctx.strokeStyle = "rgba(0, 245, 255, 0.35)";
+        ctx.lineWidth = 2;
+        ctx.fillRect(rx, 80, 60, 340);
+        ctx.strokeRect(rx, 80, 60, 340);
+
+        for (let y = 102; y < 395; y += 26) {
+          ctx.fillStyle = y % 52 === 0 ? "#00f5ff" : "#e879f9";
+          ctx.fillRect(rx + 10, y, 12, 5);
+          ctx.fillStyle = "#38bdf8";
+          ctx.fillRect(rx + 28, y, 20, 4);
+        }
+      });
+
+      // مدارهای دیجیتال مرکزی
+      ctx.strokeStyle = "rgba(0, 245, 255, 0.45)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(256, 256, 132, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(232, 121, 249, 0.45)";
+      ctx.beginPath();
+      ctx.arc(256, 256, 154, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // سر و پیکره ربات هوش مصنوعی در مرکز بافت
+      ctx.fillStyle = "#0e2954";
+      ctx.strokeStyle = "#00f5ff";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(196, 176, 120, 124, 24);
+      ctx.fill();
+      ctx.stroke();
+
+      // ویزور و چشم‌های ربات
+      ctx.fillStyle = "#041024";
+      ctx.fillRect(212, 204, 88, 34);
+      ctx.fillStyle = "#00f5ff";
+      ctx.beginPath();
+      ctx.arc(234, 221, 8, 0, Math.PI * 2);
+      ctx.arc(278, 221, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // نشان هسته AI روی سینه ربات
+      ctx.fillStyle = "#e879f9";
+      ctx.beginPath();
+      ctx.moveTo(256, 254);
+      ctx.lineTo(276, 272);
+      ctx.lineTo(256, 290);
+      ctx.lineTo(236, 272);
+      ctx.closePath();
+      ctx.fill();
+
+      const texture = new THREE.CanvasTexture(texCanvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      return texture;
+    }
 
     function isSlotTaken(candidate, usedCoordsList) {
       return usedCoordsList.some((u) => Math.hypot(u.x - candidate.x, u.z - candidate.z) < 1.8);
@@ -739,99 +819,100 @@
       group.position.set(AI_AGENT_POS.x, 0, AI_AGENT_POS.z);
 
       const pedestalMat = new THREE.MeshStandardMaterial({
-        color: 0x0b1936,
-        metalness: 0.9,
-        roughness: 0.2,
+        color: 0x091736,
+        metalness: 0.92,
+        roughness: 0.18,
       });
       const cyanMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff });
       const violetMat = new THREE.MeshBasicMaterial({ color: 0xe879f9 });
 
-      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.28, 0.16, 36), pedestalMat);
+      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.32, 0.16, 6), pedestalMat);
       pedestal.position.y = 0.08;
       group.add(pedestal);
 
       const baseGlow = new THREE.Mesh(
-        new THREE.RingGeometry(1.06, 1.3, 36),
-        new THREE.MeshBasicMaterial({ color: 0x00f5ff, side: THREE.DoubleSide })
+        new THREE.RingGeometry(1.08, 1.34, 6),
+        new THREE.MeshBasicMaterial({ color: 0xe879f9, side: THREE.DoubleSide })
       );
       baseGlow.rotation.x = -Math.PI / 2;
       baseGlow.position.y = 0.025;
       group.add(baseGlow);
 
       const holoGroup = new THREE.Group();
-      holoGroup.position.set(0, 1.12, 0);
+      holoGroup.position.set(0, 1.15, 0);
       group.add(holoGroup);
 
-      const brainGroup = new THREE.Group();
-      holoGroup.add(brainGroup);
+      const coreAssembly = new THREE.Group();
+      holoGroup.add(coreAssembly);
 
-      const leftHemisphereMat = new THREE.MeshStandardMaterial({
-        color: 0x0891b2,
+      const offlineAiTexture = createOfflineAiServerTexture();
+      const coreCrystalMat = new THREE.MeshStandardMaterial({
+        map: offlineAiTexture,
+        color: 0x38bdf8,
         emissive: 0x00f5ff,
-        emissiveIntensity: 0.65,
-        roughness: 0.18,
-        metalness: 0.72,
+        emissiveIntensity: 0.45,
+        roughness: 0.15,
+        metalness: 0.8,
       });
-      const rightHemisphereMat = new THREE.MeshStandardMaterial({
-        color: 0x9333ea,
+      const outerCageMat = new THREE.MeshStandardMaterial({
+        color: 0xc084fc,
         emissive: 0xe879f9,
-        emissiveIntensity: 0.65,
-        roughness: 0.18,
-        metalness: 0.72,
+        emissiveIntensity: 0.55,
+        wireframe: true,
+        roughness: 0.2,
+        metalness: 0.7,
       });
 
-      const leftLobe = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 16), leftHemisphereMat);
-      leftLobe.scale.set(0.85, 0.92, 1.25);
-      leftLobe.position.set(-0.17, 0.03, 0);
-      brainGroup.add(leftLobe);
+      const innerGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 1), coreCrystalMat);
+      coreAssembly.add(innerGem);
 
-      const rightLobe = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 16), rightHemisphereMat);
-      rightLobe.scale.set(0.85, 0.92, 1.25);
-      rightLobe.position.set(0.17, 0.03, 0);
-      brainGroup.add(rightLobe);
+      const outerCage = new THREE.Mesh(new THREE.IcosahedronGeometry(0.58, 1), outerCageMat);
+      coreAssembly.add(outerCage);
 
-      const foldOffsets = [
-        [-0.22, 0.14, 0.12, 0x00f5ff],
-        [-0.24, -0.05, 0.05, 0x38bdf8],
-        [-0.18, 0.06, -0.22, 0x00f5ff],
-        [0.22, 0.14, 0.12, 0xe879f9],
-        [0.24, -0.05, 0.05, 0xc084fc],
-        [0.18, 0.06, -0.22, 0xe879f9],
-        [0.0, 0.22, 0.04, 0xffffff],
-      ];
-      foldOffsets.forEach(([fx, fy, fz, hex]) => {
-        const ridge = new THREE.Mesh(
-          new THREE.TorusGeometry(0.14, 0.022, 8, 20),
-          new THREE.MeshBasicMaterial({ color: hex })
-        );
-        ridge.position.set(fx, fy, fz);
-        ridge.rotation.set(fy * 2.5, fx * 2.5, 0.4);
-        brainGroup.add(ridge);
-      });
+      // تلاش بی‌صدا برای بارگذاری فایل محلی آفلاین بدون خطای شبکه در صورت نبود فایل
+      const loader = new THREE.TextureLoader();
+      loader.load(
+        OFFLINE_AI_IMAGE_SRC,
+        (loadedTex) => {
+          loadedTex.colorSpace = THREE.SRGBColorSpace;
+          coreCrystalMat.map = loadedTex;
+          coreCrystalMat.color.setHex(0xffffff);
+          coreCrystalMat.needsUpdate = true;
+        },
+        undefined,
+        () => {}
+      );
+
+      const leftNode = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.14, 0),
+        new THREE.MeshBasicMaterial({ color: 0x00f5ff })
+      );
+      leftNode.position.set(-0.68, 0.04, 0);
+      coreAssembly.add(leftNode);
+
+      const rightNode = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.14, 0),
+        new THREE.MeshBasicMaterial({ color: 0xe879f9 })
+      );
+      rightNode.position.set(0.68, 0.04, 0);
+      coreAssembly.add(rightNode);
 
       const synapseGroup = new THREE.Group();
-      const synapseCoords = [
-        [-0.45, 0.24, 0.25],
-        [0.45, 0.24, 0.25],
-        [-0.42, -0.2, -0.24],
-        [0.42, -0.2, -0.24],
-        [0.0, 0.44, 0.16],
-        [0.0, -0.34, 0.0],
-      ];
-      synapseCoords.forEach(([sx, sy, sz], idx) => {
-        const node = new THREE.Mesh(
-          new THREE.SphereGeometry(0.055, 10, 10),
-          new THREE.MeshBasicMaterial({ color: idx % 2 === 0 ? 0x00f5ff : 0xf472b6 })
+      const orbitAngles = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3];
+      orbitAngles.forEach((ang, idx) => {
+        const satellite = new THREE.Mesh(
+          new THREE.BoxGeometry(0.12, 0.12, 0.12),
+          new THREE.MeshBasicMaterial({ color: idx % 2 === 0 ? 0x00f5ff : 0xfacc15 })
         );
-        node.position.set(sx, sy, sz);
-        synapseGroup.add(node);
+        satellite.position.set(Math.cos(ang) * 0.82, Math.sin(ang * 2) * 0.22, Math.sin(ang) * 0.82);
+        synapseGroup.add(satellite);
       });
       holoGroup.add(synapseGroup);
 
-      const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.032, 12, 48), cyanMat);
+      const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.032, 12, 6), cyanMat);
       holoGroup.add(outerRing);
 
-      const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.028, 12, 48), violetMat);
+      const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.026, 12, 48), violetMat);
       innerRing.rotation.x = Math.PI / 3;
       holoGroup.add(innerRing);
 
@@ -843,9 +924,9 @@
       aiAgentBot = holoGroup;
       aiOuterRing = outerRing;
       aiInnerRing = innerRing;
-      aiCoreOrb = brainGroup;
-      aiBrainLeft = leftLobe;
-      aiBrainRight = rightLobe;
+      aiCoreOrb = coreAssembly;
+      aiBrainLeft = leftNode;
+      aiBrainRight = rightNode;
       aiSynapseNodes = synapseGroup;
     }
     buildAiAgentBot();
@@ -1188,15 +1269,26 @@
       };
     }
 
-    function clearRoutingVisuals() {
-      if (!routingSequence) return;
-      if (routingSequence.line1) scene.remove(routingSequence.line1);
-      if (routingSequence.line2) scene.remove(routingSequence.line2);
-      if (routingSequence.packet) scene.remove(routingSequence.packet);
-      routingSequence = null;
+    function disposeActiveLeg() {
+      if (!activeRouteLeg) return;
+      if (activeRouteLeg.line) {
+        scene.remove(activeRouteLeg.line);
+        activeRouteLeg.line.geometry?.dispose();
+        activeRouteLeg.line.material?.dispose();
+      }
+      if (activeRouteLeg.packet) {
+        scene.remove(activeRouteLeg.packet);
+      }
+      activeRouteLeg = null;
     }
 
-    function buildCurveBetween(pStart, pEnd, lift = 2.4) {
+    function clearRoutingVisuals() {
+      routeStepQueue = [];
+      routePauseUntil = 0;
+      disposeActiveLeg();
+    }
+
+    function buildCurveBetween(pStart, pEnd, lift = 2.2) {
       const mid = new THREE.Vector3().addVectors(pStart, pEnd).multiplyScalar(0.5);
       mid.y += lift;
       return new THREE.QuadraticBezierCurve3(pStart, mid, pEnd);
@@ -1230,66 +1322,114 @@
       gyroRing2.rotation.x = Math.PI / 2.5;
       packet.add(gyroRing2);
 
-      const sparkOffsets = [
-        [0.44, 0.12, 0],
-        [-0.44, -0.12, 0],
-        [0, 0.44, 0.12],
-      ];
-      sparkOffsets.forEach(([sx, sy, sz], i) => {
-        const spark = new THREE.Mesh(
-          new THREE.SphereGeometry(0.055, 8, 8),
-          new THREE.MeshBasicMaterial({ color: i === 2 ? 0xfacc15 : 0xe879f9 })
-        );
-        spark.position.set(sx, sy, sz);
-        packet.add(spark);
-      });
-
       return packet;
     }
 
-    function triggerTwoLegRouting(startPos, midPos, endPos, leg2Color = 0xe879f9, packetColor = 0x00f5ff) {
-      clearRoutingVisuals();
-
-      const start = startPos.clone().setY(1.12);
-      const mid = midPos.clone().setY(1.25);
-      const end = endPos.clone().setY(1.15);
-
-      const curve1 = buildCurveBetween(start, mid, 2.2);
-      const curve2 = buildCurveBetween(mid, end, 2.2);
-
-      const line1 = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(curve1.getPoints(40)),
-        new THREE.LineBasicMaterial({ color: 0x00f5ff })
-      );
-      const line2 = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(curve2.getPoints(40)),
-        new THREE.LineBasicMaterial({ color: leg2Color })
-      );
-
-      const packet = createRequestPacketMesh(packetColor);
-      packet.position.copy(start);
-
-      scene.add(line1);
-      scene.add(line2);
-      scene.add(packet);
-
-      routingSequence = { curve1, curve2, line1, line2, packet, phase: 1, t: 0 };
+    function enqueueSingleLeg(startPos, endPos, colorHex = 0x00f5ff, duration = 0.95) {
+      routeStepQueue.push({
+        start: startPos.clone().setY(1.15),
+        end: endPos.clone().setY(1.18),
+        colorHex,
+        duration,
+      });
     }
 
-    function routeAgentToAgent(fromId, toId) {
-      const src = agentMeshes.get(Number(fromId));
-      const dst = agentMeshes.get(Number(toId));
-      if (!src || !dst || Number(fromId) === Number(toId)) return;
+    function startNextQueuedLeg() {
+      disposeActiveLeg();
+      if (!routeStepQueue.length) return;
+
+      const nextSpec = routeStepQueue.shift();
+      const curve = buildCurveBetween(nextSpec.start, nextSpec.end, 2.2);
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(curve.getPoints(48)),
+        new THREE.LineBasicMaterial({ color: nextSpec.colorHex })
+      );
+      const packet = createRequestPacketMesh(nextSpec.colorHex);
+      packet.position.copy(nextSpec.start);
+
+      scene.add(line);
+      scene.add(packet);
+
+      activeRouteLeg = {
+        curve,
+        line,
+        packet,
+        progress: 0,
+        duration: nextSpec.duration || 0.95,
+      };
+    }
+
+    function easeInOutCubic(t) {
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    }
+
+    function extractChainAgentIdsFromWorkItem(workItem, fallbackFromId, fallbackToId) {
+      const chain = [];
+      const pushUnique = (idVal) => {
+        const num = Number(idVal);
+        if (Number.isFinite(num) && num > 0 && chain[chain.length - 1] !== num) {
+          chain.push(num);
+        }
+      };
+
+      pushUnique(fallbackFromId);
+
+      const logs = Array.isArray(workItem?.output_log) ? workItem.output_log : [];
+      logs.forEach((entry) => {
+        if (entry?.event === "HANDOFF" && entry?.meta) {
+          pushUnique(entry.meta.from_agent_id);
+          pushUnique(entry.meta.to_agent_id);
+        }
+      });
+
+      const payload = workItem?.payload && typeof workItem.payload === "object" ? workItem.payload : {};
+      pushUnique(payload.handoff_to_agent_id);
+      pushUnique(payload.next_handoff_to_agent_id);
+      pushUnique(fallbackToId);
+
+      return chain;
+    }
+
+    function enqueueChainedRoute(agentIds) {
+      const validIds = (agentIds || [])
+        .map((id) => Number(id))
+        .filter((id, idx, arr) => agentMeshes.has(id) && (idx === 0 || arr[idx - 1] !== id));
+
+      if (validIds.length < 2) return;
+
       const corePt = new THREE.Vector3(AI_AGENT_POS.x, 0, AI_AGENT_POS.z);
-      triggerTwoLegRouting(src.basePos, corePt, dst.basePos, 0xe879f9, 0x00f5ff);
+
+      for (let i = 0; i < validIds.length - 1; i++) {
+        const src = agentMeshes.get(validIds[i]);
+        const dst = agentMeshes.get(validIds[i + 1]);
+        if (!src || !dst) continue;
+
+        watchAnimUntil.set(validIds[i], performance.now() + 4500);
+        watchAnimUntil.set(validIds[i + 1], performance.now() + 5500);
+
+        enqueueSingleLeg(src.basePos, corePt, 0x00f5ff, 0.95);
+        enqueueSingleLeg(corePt, dst.basePos, i % 2 === 0 ? 0xe879f9 : 0x38bdf8, 1.0);
+      }
+
+      if (!activeRouteLeg) {
+        startNextQueuedLeg();
+      }
+    }
+    
+    function playChainedRoute(agentIds) {
+      clearRoutingVisuals();
+      enqueueChainedRoute(agentIds);
     }
 
     function routeManagerToAiThenAgent(toAgentId) {
       const dst = agentMeshes.get(Number(toAgentId));
       if (!dst) return;
+      clearRoutingVisuals();
       const mgrPos = new THREE.Vector3(MANAGER_POS.x, 0, MANAGER_POS.z + 1.25);
       const corePt = new THREE.Vector3(AI_AGENT_POS.x, 0, AI_AGENT_POS.z);
-      triggerTwoLegRouting(mgrPos, corePt, dst.basePos, 0x00f5ff, 0xfacc15);
+      enqueueSingleLeg(mgrPos, corePt, 0xfacc15, 0.85);
+      enqueueSingleLeg(corePt, dst.basePos, 0x00f5ff, 0.9);
+      startNextQueuedLeg();
     }
 
     function formatAgentLabelSub(agent) {
@@ -1867,7 +2007,7 @@
         </div>
       `;
     }
-    
+
     function openSlotCard(x, z) {
       cardTitle.textContent = "میز جدید";
       cardBody.innerHTML = `
@@ -2170,10 +2310,17 @@
       if (data.ok) {
         toast("انجام شد.");
         await syncState(false);
-        const targetHandoff = data.handed_off_to_agent_id || (handoff_to_agent_id ? Number(handoff_to_agent_id) : null);
-        if (targetHandoff) {
-          routeAgentToAgent(agentId, targetHandoff);
+
+        const chainIds = [Number(agentId)];
+        if (handoff_to_agent_id) chainIds.push(Number(handoff_to_agent_id));
+        if (next_handoff_to_agent_id) chainIds.push(Number(next_handoff_to_agent_id));
+        if (data.handed_off_to_agent_id && !chainIds.includes(Number(data.handed_off_to_agent_id))) {
+          chainIds.push(Number(data.handed_off_to_agent_id));
         }
+        if (chainIds.length >= 2) {
+          playChainedRoute(chainIds);
+        }
+
         const updatedAgent = state.agents.find((a) => Number(a.id) === Number(agentId));
         if (updatedAgent && modalBackdrop.classList.contains("open")) {
           openAgentCard(updatedAgent, "tasks");
@@ -2337,7 +2484,7 @@
           }
         }
 
-        let newHandoffPair = null;
+        const collectedChains = [];
         let newDecisionTargetId = null;
 
         (data.work_items || []).forEach((w) => {
@@ -2347,7 +2494,14 @@
               if (!seenHandoffKeys.has(key)) {
                 seenHandoffKeys.add(key);
                 if (initialHandoffSyncDone) {
-                  newHandoffPair = [entry.meta.from_agent_id, entry.meta.to_agent_id];
+                  const chain = extractChainAgentIdsFromWorkItem(
+                    w,
+                    entry.meta.from_agent_id,
+                    entry.meta.to_agent_id
+                  );
+                  if (chain.length >= 2) {
+                    collectedChains.push(chain);
+                  }
                 }
               }
             } else if (entry.event === "MANAGER_DECISION") {
@@ -2363,8 +2517,18 @@
         });
 
         initialHandoffSyncDone = true;
-        if (newHandoffPair) {
-          routeAgentToAgent(newHandoffPair[0], newHandoffPair[1]);
+        if (collectedChains.length > 0) {
+          const mergedChain = [];
+          collectedChains.forEach((ch) => {
+            ch.forEach((idVal) => {
+              if (mergedChain[mergedChain.length - 1] !== idVal) {
+                mergedChain.push(idVal);
+              }
+            });
+          });
+          if (mergedChain.length >= 2) {
+            enqueueChainedRoute(mergedChain);
+          }
         } else if (newDecisionTargetId) {
           routeManagerToAiThenAgent(newDecisionTargetId);
         }
@@ -2372,7 +2536,7 @@
         isSyncing = false;
       }
     };
-
+    
     const clock = new THREE.Clock();
     function animate() {
       requestAnimationFrame(animate);
@@ -2382,16 +2546,20 @@
       if (ambientParticles) ambientParticles.rotation.y = elapsed * 0.03;
 
       if (aiAgentBot) {
-        const boost = routingSequence ? 2.4 : 1.0;
-        aiAgentBot.position.y = 1.12 + Math.sin(elapsed * 2.2) * 0.06;
+        const isRoutingNow = Boolean(activeRouteLeg) || routeStepQueue.length > 0;
+        const boost = isRoutingNow ? 2.5 : 1.0;
+        aiAgentBot.position.y = 1.15 + Math.sin(elapsed * 2.2) * 0.06;
         if (aiCoreOrb) {
           aiCoreOrb.rotation.y = elapsed * 0.9 * boost;
           const pulse = 1 + Math.sin(elapsed * 3.8 * boost) * 0.06;
           aiCoreOrb.scale.set(pulse, pulse, pulse);
         }
         if (aiBrainLeft && aiBrainRight) {
-          aiBrainLeft.position.x = -0.17 - Math.abs(Math.sin(elapsed * 3.2 * boost)) * 0.02;
-          aiBrainRight.position.x = 0.17 + Math.abs(Math.sin(elapsed * 3.2 * boost)) * 0.02;
+          const swing = Math.sin(elapsed * 3.2 * boost) * 0.05;
+          aiBrainLeft.position.x = -0.68 - swing;
+          aiBrainRight.position.x = 0.68 + swing;
+          aiBrainLeft.rotation.y += dt * 2.2 * boost;
+          aiBrainRight.rotation.y -= dt * 2.2 * boost;
         }
         if (aiSynapseNodes) {
           aiSynapseNodes.rotation.y = -elapsed * 1.3 * boost;
@@ -2446,24 +2614,22 @@
         }
       }
 
-      if (routingSequence) {
-        routingSequence.t += dt * 1.15;
-        routingSequence.packet.rotation.y += dt * 7.5;
-        routingSequence.packet.rotation.x += dt * 3.8;
-        if (routingSequence.phase === 1) {
-          const p = Math.min(routingSequence.t, 1);
-          routingSequence.packet.position.copy(routingSequence.curve1.getPoint(p));
-          if (routingSequence.t >= 1) {
-            routingSequence.phase = 2;
-            routingSequence.t = 0;
-          }
-        } else {
-          const p = Math.min(routingSequence.t, 1);
-          routingSequence.packet.position.copy(routingSequence.curve2.getPoint(p));
-          if (routingSequence.t >= 1) {
-            clearRoutingVisuals();
+      if (activeRouteLeg) {
+        activeRouteLeg.progress += dt / activeRouteLeg.duration;
+        const rawT = Math.min(activeRouteLeg.progress, 1);
+        const easedT = easeInOutCubic(rawT);
+        activeRouteLeg.packet.position.copy(activeRouteLeg.curve.getPoint(easedT));
+        activeRouteLeg.packet.rotation.y += dt * 7.5;
+        activeRouteLeg.packet.rotation.x += dt * 3.8;
+
+        if (activeRouteLeg.progress >= 1) {
+          disposeActiveLeg();
+          if (routeStepQueue.length > 0) {
+            routePauseUntil = elapsed + 0.18;
           }
         }
+      } else if (routeStepQueue.length > 0 && elapsed >= routePauseUntil) {
+        startNextQueuedLeg();
       }
 
       renderer.render(scene, camera);
@@ -2491,7 +2657,7 @@
           tickData.triggered.forEach((t) => {
             watchAnimUntil.set(Number(t.agent_id), performance.now() + 4500);
             if (t.handed_off_to_agent_id) {
-              routeAgentToAgent(t.agent_id, t.handed_off_to_agent_id);
+              playChainedRoute([Number(t.agent_id), Number(t.handed_off_to_agent_id)]);
             }
           });
         }

@@ -64,6 +64,7 @@ class OfficeEngine:
                 "chat_id": target_chat,
                 "text": safe_text,
                 "disable_web_page_preview": "true",
+                "parse_mode": "HTML"
             }
         ).encode("utf-8")
         req = urllib.request.Request(url, data=payload, method="POST")
@@ -89,32 +90,123 @@ class OfficeEngine:
             raw = resp.read().decode("utf-8")
             return json.loads(raw) if raw else {"ok": True}
 
+    def _format_netflow_label(self, val: Any) -> str:
+        s = str(val or "").strip().lower()
+        mapping = {
+            "outflow": "خروج سرمایه از صرافی (مثبت / انباشت)",
+            "inflow": "ورود سرمایه به صرافی (احتیاط / عرضه)",
+            "neutral": "متعادل / خنثی",
+        }
+        return mapping.get(s, str(val or "نامشخص"))
+
+    def _format_whale_label(self, val: Any) -> str:
+        s = str(val or "").strip().lower()
+        mapping = {
+            "accumulation": "انباشت فعال نهنگ‌ها 🐋",
+            "distribution": "توزیع / فروش نهنگ‌ها ⚠️",
+            "neutral": "نرمال",
+        }
+        return mapping.get(s, str(val or "نامشخص"))
+
     def _format_gem_preview_line(self, row: Any) -> str:
         if isinstance(row, str):
-            return f"• {row.strip()}" if row.strip() else ""
+            return f"  • {row.strip()}" if row.strip() else ""
         if not isinstance(row, dict):
             return ""
+
         symbol = str(row.get("symbol") or row.get("ticker") or row.get("coin") or "").strip()
         name = str(row.get("name") or row.get("title") or "").strip()
-        header = (
+        title = (
             f"{name} ({symbol})"
             if (symbol and name and symbol.lower() != name.lower())
-            else (symbol or name or "کوین")
+            else (symbol or name or "دارایی")
         )
-        extras: List[str] = []
-        for k, lbl in (
-            ("network", "شبکه"),
-            ("vol_to_mcap_ratio", "حجم/مارکت‌کپ"),
-            ("vol_to_mcap", "حجم/مارکت‌کپ"),
-            ("price_usd", "قیمت"),
-            ("price", "قیمت"),
-            ("change_24h_pct", "تغییر ۲۴h (%)"),
-            ("score", "امتیاز"),
-        ):
-            v = row.get(k)
-            if v is not None and str(v).strip() != "":
-                extras.append(f"{lbl}: {v}")
-        return f"• {header}" + (f" — {' | '.join(extras)}" if extras else "")
+
+        price_raw = row.get("price_usd") if row.get("price_usd") is not None else row.get("price")
+        price_str = ""
+        if price_raw is not None and str(price_raw).strip() != "":
+            try:
+                p = float(price_raw)
+                price_str = f"${p:,.6f}".rstrip("0").rstrip(".") if p < 1 else f"${p:,.4f}".rstrip("0").rstrip(".")
+            except (TypeError, ValueError):
+                price_str = str(price_raw)
+
+        chg_raw = row.get("change_24h_pct")
+        chg_str = ""
+        if chg_raw is not None and str(chg_raw).strip() != "":
+            try:
+                c = float(chg_raw)
+                sign = "+" if c > 0 else ""
+                chg_str = f"{sign}{c:.2f}%"
+            except (TypeError, ValueError):
+                chg_str = str(chg_raw)
+
+        ratio_raw = (
+            row.get("vol_to_mcap_ratio")
+            if row.get("vol_to_mcap_ratio") is not None
+            else row.get("vol_to_mcap")
+        )
+        ratio_str = ""
+        if ratio_raw is not None and str(ratio_raw).strip() != "":
+            try:
+                ratio_str = f"{float(ratio_raw):.3f}"
+            except (TypeError, ValueError):
+                ratio_str = str(ratio_raw)
+
+        meta_items: List[str] = []
+        if price_str:
+            meta_items.append(f"قیمت: {price_str}")
+        if chg_str:
+            meta_items.append(f"۲۴h: {chg_str}")
+        if ratio_str:
+            meta_items.append(f"نسبت حجم/مارکت‌کپ: {ratio_str}")
+
+        detail_line = f"    └ {' | '.join(meta_items)}" if meta_items else ""
+        return f"🔹 <b>{title}</b>" + (f"\n{detail_line}" if detail_line else "")
+
+    def _extract_onchain_data(
+        self,
+        res_data: Dict[str, Any],
+        merged_params: Dict[str, Any],
+        payload_data: Dict[str, Any],
+        acc_entries: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        for src in (res_data, merged_params, payload_data):
+            if not isinstance(src, dict):
+                continue
+            for key in ("onchain", "onchain_metrics", "metrics", "onchain_data"):
+                val = src.get(key)
+                if isinstance(val, dict) and val:
+                    return dict(val)
+
+        # اگر در دیکشنری تو در تو نبود، کلیدهای مستقیم آن‌چین را بررسی کن
+        direct_keys = (
+            "window",
+            "timeframe",
+            "exchange_netflow",
+            "netflow",
+            "funding_rate_pct",
+            "funding_rate",
+            "open_interest_change_pct",
+            "oi_change_pct",
+            "whale_activity",
+            "whales",
+        )
+        for src in (res_data, merged_params, payload_data):
+            if isinstance(src, dict):
+                picked = {k: src[k] for k in direct_keys if src.get(k) not in (None, "")}
+                if picked:
+                    return picked
+
+        # بررسی خروجی‌های ثبت‌شده در acc_entries (مثلاً ایجنت آن‌چین)
+        for ent in reversed(acc_entries):
+            if not isinstance(ent, dict):
+                continue
+            for k in ("onchain", "onchain_metrics", "metrics", "data"):
+                if isinstance(ent.get(k), dict) and ent[k]:
+                    return dict(ent[k])
+
+        return {}
 
     def _build_rich_report_preview(
         self,
@@ -125,105 +217,136 @@ class OfficeEngine:
         res_data = result.data if isinstance(result.data, dict) else {}
         payload_data = work_item.payload if isinstance(work_item.payload, dict) else {}
 
-        # جمع‌آوری gems از خروجی فعلی، پارامترها یا payload تسک
+        acc_ctx = (
+            merged_params.get("accumulated_context")
+            if isinstance(merged_params.get("accumulated_context"), dict)
+            else (
+                payload_data.get("accumulated_context")
+                if isinstance(payload_data.get("accumulated_context"), dict)
+                else {}
+            )
+        )
+        acc_entries = acc_ctx.get("entries") if isinstance(acc_ctx.get("entries"), list) else []
+
         gems = None
-        for src in (res_data, merged_params, payload_data):
-            if isinstance(src.get("gems"), list) and src["gems"]:
+        for src in (res_data, merged_params, payload_data, acc_ctx):
+            if isinstance(src, dict) and isinstance(src.get("gems"), list) and src["gems"]:
                 gems = src["gems"]
                 break
 
-        # جمع‌آوری داده‌های آن‌چین
-        onchain = None
-        for src in (res_data, merged_params, payload_data):
-            if isinstance(src.get("onchain"), dict) and src["onchain"]:
-                onchain = src["onchain"]
-                break
+        onchain = self._extract_onchain_data(res_data, merged_params, payload_data, acc_entries)
 
-        # اگر اسکریپت خودش پیام کامل ساخته و حاوی gems یا onchain است، همان را نگه دار
-        for key in ("message_preview", "message", "text", "content", "post", "caption"):
-            val = res_data.get(key)
-            if isinstance(val, str) and val.strip():
-                has_detail = (
-                    "•" in val
-                    or "outflow" in val.lower()
-                    or "inflow" in val.lower()
-                    or "funding" in val.lower()
-                    or "netflow" in val.lower()
-                )
-                if has_detail or (not gems and not onchain):
-                    return self._sanitize_telegram_text(val)
+        blocks: List[str] = ["⚡️ <b>گزارش هوشمند اتاق فرمان</b>"]
 
-        sections: List[str] = []
+        network = res_data.get("network") or merged_params.get("network") or payload_data.get("network")
+        risk = (
+            res_data.get("risk_profile")
+            or merged_params.get("risk_profile")
+            or payload_data.get("risk_profile")
+        )
+        net_label = "همه شبکه‌ها" if str(network).lower() == "all" else str(network or "—")
+        risk_label = {
+            "balanced": "متعادل",
+            "conservative": "محافظه‌کارانه",
+            "aggressive": "تهاجمی",
+        }.get(str(risk or "").lower(), str(risk or "—"))
+
+        if gems or onchain or acc_entries:
+            blocks.append(f"🌐 شبکه: <code>{net_label}</code>  |  ⚖️ ریسک: <code>{risk_label}</code>")
 
         if gems:
-            meta_bits: List[str] = []
-            for k, lbl in (
-                ("network", "شبکه"),
-                ("risk_profile", "ریسک"),
-                ("min_vol_to_mcap", "حداقل نسبت"),
-            ):
-                v = res_data.get(k) or merged_params.get(k) or payload_data.get(k)
-                if v is not None and str(v).strip() != "":
-                    meta_bits.append(f"{lbl}: {v}")
-            header = f"📊 نتایج اسکن ({' | '.join(meta_bits)}):" if meta_bits else "📊 نتایج اسکن:"
-            gem_lines = [header]
-            for r in gems[:10]:
-                line = self._format_gem_preview_line(r)
-                if line:
-                    gem_lines.append(line)
-            sections.append("\n".join(gem_lines))
+            gem_block = ["\n💎 <b>فرصت‌های برتر اسکن‌شده:</b>"]
+            for row in gems[:8]:
+                formatted = self._format_gem_preview_line(row)
+                if formatted:
+                    gem_block.append(formatted)
+            blocks.append("\n".join(gem_block))
 
         if onchain:
-            oc_lines = ["⛓ وضعیت آن‌چین:"]
-            field_map = (
-                ("window", "بازه"),
-                ("exchange_netflow", "خالص جریان صرافی"),
-                ("funding_rate_pct", "فاندینگ ریت (%)"),
-                ("open_interest_change_pct", "تغییر Open Interest (%)"),
-                ("whale_activity", "فعالیت نهنگ‌ها"),
+            oc_block = ["\n⛓ <b>تحلیل وضعیت آن‌چین:</b>"]
+
+            win = onchain.get("window") or onchain.get("timeframe")
+            if win not in (None, ""):
+                oc_block.append(f"  • بازه زمانی: <code>{win}</code>")
+
+            netflow = onchain.get("exchange_netflow") if onchain.get("exchange_netflow") is not None else onchain.get("netflow")
+            if netflow not in (None, ""):
+                oc_block.append(f"  • جریان صرافی: {self._format_netflow_label(netflow)}")
+
+            funding = onchain.get("funding_rate_pct") if onchain.get("funding_rate_pct") is not None else onchain.get("funding_rate")
+            if funding not in (None, ""):
+                oc_block.append(f"  • فاندینگ ریت: <code>{funding}%</code>")
+
+            oi_chg = (
+                onchain.get("open_interest_change_pct")
+                if onchain.get("open_interest_change_pct") is not None
+                else onchain.get("oi_change_pct")
             )
-            for k, lbl in field_map:
-                if k in onchain and onchain[k] is not None and str(onchain[k]).strip() != "":
-                    oc_lines.append(f"• {lbl}: {onchain[k]}")
-            if len(oc_lines) > 1:
-                sections.append("\n".join(oc_lines))
+            if oi_chg not in (None, ""):
+                oc_block.append(f"  • تغییر Open Interest: <code>{oi_chg}%</code>")
 
-        if sections:
-            return self._sanitize_telegram_text("\n\n".join(sections))
+            whales = onchain.get("whale_activity") if onchain.get("whale_activity") is not None else onchain.get("whales")
+            if whales not in (None, ""):
+                oc_block.append(f"  • فعالیت نهنگ‌ها: {self._format_whale_label(whales)}")
 
-        # سایر لیست‌های آیتم در خروجی
-        for list_key in ("items", "news", "articles", "results", "headlines", "coins", "opportunities"):
-            lst = res_data.get(list_key)
-            if isinstance(lst, list) and lst:
-                lines = []
-                for row in lst[:8]:
-                    if isinstance(row, dict):
-                        t = (
-                            row.get("title")
-                            or row.get("headline")
-                            or row.get("symbol")
-                            or row.get("name")
-                            or ""
-                        )
-                        if t:
-                            lines.append(f"• {str(t).strip()}")
-                    elif isinstance(row, str) and row.strip():
-                        lines.append(f"• {row.strip()}")
-                if lines:
-                    return self._sanitize_telegram_text("\n".join(lines))
+            # هر فیلد اضافی دیگری که ایجنت آن‌چین برگردانده باشد
+            known_keys = {
+                "window", "timeframe",
+                "exchange_netflow", "netflow",
+                "funding_rate_pct", "funding_rate",
+                "open_interest_change_pct", "oi_change_pct",
+                "whale_activity", "whales",
+            }
+            for k, v in onchain.items():
+                if k not in known_keys and v not in (None, "", {}, []):
+                    oc_block.append(f"  • {k}: <code>{v}</code>")
+
+            summary_notes: List[str] = []
+            if str(netflow or "").lower() == "outflow":
+                summary_notes.append("خروج کوین از صرافی‌ها فشار فروش فوری را کاهش می‌دهد")
+            elif str(netflow or "").lower() == "inflow":
+                summary_notes.append("ورود کوین به صرافی‌ها می‌تواند فشار عرضه ایجاد کند")
+
+            if str(whales or "").lower() == "accumulation":
+                summary_notes.append("نهنگ‌ها در فاز انباشت هستند")
+            elif str(whales or "").lower() == "distribution":
+                summary_notes.append("نهنگ‌ها در فاز توزیع هستند")
+
+            if summary_notes:
+                oc_block.append(f"\n💡 <b>برداشت سریع:</b> {' و '.join(summary_notes)}.")
+
+            if len(oc_block) > 1:
+                blocks.append("\n".join(oc_block))
+
+        if acc_entries:
+            agg_block = ["\n🧩 <b>جمع‌بندی مرحله‌به‌مرحله ایجنت‌ها:</b>"]
+            seen_texts = set()
+            for ent in acc_entries:
+                if not isinstance(ent, dict):
+                    continue
+                ag_label = str(ent.get("agent_name") or ent.get("skill_code") or "ایجنت").strip()
+                txt = str(ent.get("text") or "").strip()
+                if txt and txt not in seen_texts:
+                    seen_texts.add(txt)
+                    agg_block.append(f"• <b>{ag_label}:</b>\n{txt}")
+            if len(agg_block) > 1:
+                blocks.append("\n".join(agg_block))
+
+        if len(blocks) > 1:
+            return self._sanitize_telegram_text("\n".join(blocks))
 
         for fallback_val in (
+            res_data.get("message_preview"),
             result.summary,
             merged_params.get("message_preview"),
             merged_params.get("message"),
-            merged_params.get("previous_output"),
             work_item.title,
         ):
             if isinstance(fallback_val, str) and fallback_val.strip():
                 return self._sanitize_telegram_text(fallback_val)
 
         return self._sanitize_telegram_text("بروزرسانی جدید از اتاق فرمان")
-
+    
     def execute_skill(
         self,
         work_item: WorkItem,
