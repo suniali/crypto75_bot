@@ -256,6 +256,20 @@
       font-size: 11.5px;
     }
 
+    .locked-skill-box {
+      width: 100%;
+      background: rgba(0, 245, 255, 0.09);
+      border: 1px solid rgba(0, 245, 255, 0.42);
+      color: #00f5ff;
+      border-radius: 9px;
+      padding: 7px 10px;
+      font-size: 11.5px;
+      font-weight: bold;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
     .auto-preview {
       font-size: 10.5px;
       color: #a5f3fc;
@@ -447,6 +461,9 @@
     let aiOuterRing = null;
     let aiInnerRing = null;
     let aiCoreOrb = null;
+    let aiBrainLeft = null;
+    let aiBrainRight = null;
+    let aiSynapseNodes = null;
     let ambientParticles = null;
     let slotMeshes = [];
 
@@ -519,6 +536,20 @@
       const fallback = { x: colLeftX, z: rowZ[0] + (usedCoordsList.length * 1.4) };
       usedCoordsList.push(fallback);
       return fallback;
+    }
+
+    function isAgentActuallyBusy(agent) {
+      const hasInProgressItem = (state.work_items || []).some(
+        (w) => Number(w.current_agent_id) === Number(agent.id) && w.state === "in_progress"
+      );
+      const isPulse = (watchAnimUntil.get(Number(agent.id)) || 0) > performance.now();
+      return hasInProgressItem || isPulse;
+    }
+
+    function getSkillTitleByCode(code) {
+      if (!code) return "تعیین نشده";
+      const found = (state.skills || []).find((s) => s.code_name === code);
+      return found ? found.title : code;
     }
 
     const scene = new THREE.Scene();
@@ -667,6 +698,7 @@
 
     scene.add(roomGroup);
 
+    // ساخت مغز مدرن و زیبا برای هسته هوش مصنوعی
     function buildAiAgentBot() {
       const group = new THREE.Group();
       group.position.set(AI_AGENT_POS.x, 0, AI_AGENT_POS.z);
@@ -677,14 +709,14 @@
         roughness: 0.2,
       });
       const cyanMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff });
-      const violetMat = new THREE.MeshBasicMaterial({ color: 0xc084fc });
+      const violetMat = new THREE.MeshBasicMaterial({ color: 0xe879f9 });
 
-      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.25, 0.16, 36), pedestalMat);
+      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.28, 0.16, 36), pedestalMat);
       pedestal.position.y = 0.08;
       group.add(pedestal);
 
       const baseGlow = new THREE.Mesh(
-        new THREE.RingGeometry(1.05, 1.28, 36),
+        new THREE.RingGeometry(1.06, 1.3, 36),
         new THREE.MeshBasicMaterial({ color: 0x00f5ff, side: THREE.DoubleSide })
       );
       baseGlow.rotation.x = -Math.PI / 2;
@@ -692,25 +724,79 @@
       group.add(baseGlow);
 
       const holoGroup = new THREE.Group();
-      holoGroup.position.set(0, 1.05, 0);
+      holoGroup.position.set(0, 1.12, 0);
       group.add(holoGroup);
 
-      const coreOrb = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.42, 1),
-        new THREE.MeshStandardMaterial({
-          color: 0x06b6d4,
-          emissive: 0x00f5ff,
-          emissiveIntensity: 0.75,
-          roughness: 0.15,
-          metalness: 0.7,
-        })
-      );
-      holoGroup.add(coreOrb);
+      const brainGroup = new THREE.Group();
+      holoGroup.add(brainGroup);
 
-      const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.82, 0.032, 12, 48), cyanMat);
+      const leftHemisphereMat = new THREE.MeshStandardMaterial({
+        color: 0x0891b2,
+        emissive: 0x00f5ff,
+        emissiveIntensity: 0.65,
+        roughness: 0.18,
+        metalness: 0.72,
+      });
+      const rightHemisphereMat = new THREE.MeshStandardMaterial({
+        color: 0x9333ea,
+        emissive: 0xe879f9,
+        emissiveIntensity: 0.65,
+        roughness: 0.18,
+        metalness: 0.72,
+      });
+
+      const leftLobe = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 16), leftHemisphereMat);
+      leftLobe.scale.set(0.85, 0.92, 1.25);
+      leftLobe.position.set(-0.17, 0.03, 0);
+      brainGroup.add(leftLobe);
+
+      const rightLobe = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 16), rightHemisphereMat);
+      rightLobe.scale.set(0.85, 0.92, 1.25);
+      rightLobe.position.set(0.17, 0.03, 0);
+      brainGroup.add(rightLobe);
+
+      const foldOffsets = [
+        [-0.22, 0.14, 0.12, 0x00f5ff],
+        [-0.24, -0.05, 0.05, 0x38bdf8],
+        [-0.18, 0.06, -0.22, 0x00f5ff],
+        [0.22, 0.14, 0.12, 0xe879f9],
+        [0.24, -0.05, 0.05, 0xc084fc],
+        [0.18, 0.06, -0.22, 0xe879f9],
+        [0.0, 0.22, 0.04, 0xffffff],
+      ];
+      foldOffsets.forEach(([fx, fy, fz, hex]) => {
+        const ridge = new THREE.Mesh(
+          new THREE.TorusGeometry(0.14, 0.022, 8, 20),
+          new THREE.MeshBasicMaterial({ color: hex })
+        );
+        ridge.position.set(fx, fy, fz);
+        ridge.rotation.set(fy * 2.5, fx * 2.5, 0.4);
+        brainGroup.add(ridge);
+      });
+
+      const synapseGroup = new THREE.Group();
+      const synapseCoords = [
+        [-0.45, 0.24, 0.25],
+        [0.45, 0.24, 0.25],
+        [-0.42, -0.2, -0.24],
+        [0.42, -0.2, -0.24],
+        [0.0, 0.44, 0.16],
+        [0.0, -0.34, 0.0],
+      ];
+      synapseCoords.forEach(([sx, sy, sz], idx) => {
+        const node = new THREE.Mesh(
+          new THREE.SphereGeometry(0.055, 10, 10),
+          new THREE.MeshBasicMaterial({ color: idx % 2 === 0 ? 0x00f5ff : 0xf472b6 })
+        );
+        node.position.set(sx, sy, sz);
+        synapseGroup.add(node);
+      });
+      holoGroup.add(synapseGroup);
+
+      const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.032, 12, 48), cyanMat);
       holoGroup.add(outerRing);
 
-      const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.028, 12, 48), violetMat);
+      const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.028, 12, 48), violetMat);
       innerRing.rotation.x = Math.PI / 3;
       holoGroup.add(innerRing);
 
@@ -722,7 +808,10 @@
       aiAgentBot = holoGroup;
       aiOuterRing = outerRing;
       aiInnerRing = innerRing;
-      aiCoreOrb = coreOrb;
+      aiCoreOrb = brainGroup;
+      aiBrainLeft = leftLobe;
+      aiBrainRight = rightLobe;
+      aiSynapseNodes = synapseGroup;
     }
     buildAiAgentBot();
 
@@ -1078,37 +1167,72 @@
       return new THREE.QuadraticBezierCurve3(pStart, mid, pEnd);
     }
 
-    function triggerAgentCoreRouting(fromPos, toPos, toManager = false) {
+    // ساخت انیمیشن زیبا و چندلایه برای ارسال درخواست/ارجاع
+    function createRequestPacketMesh(accentHex = 0x00f5ff) {
+      const packet = new THREE.Group();
+
+      const prism = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.22, 0),
+        new THREE.MeshStandardMaterial({
+          color: accentHex,
+          emissive: accentHex,
+          emissiveIntensity: 0.9,
+          roughness: 0.15,
+          metalness: 0.8,
+        })
+      );
+      packet.add(prism);
+
+      const gyroRing1 = new THREE.Mesh(
+        new THREE.TorusGeometry(0.36, 0.028, 10, 28),
+        new THREE.MeshBasicMaterial({ color: 0x00f5ff })
+      );
+      packet.add(gyroRing1);
+
+      const gyroRing2 = new THREE.Mesh(
+        new THREE.TorusGeometry(0.46, 0.022, 10, 28),
+        new THREE.MeshBasicMaterial({ color: 0xf472b6 })
+      );
+      gyroRing2.rotation.x = Math.PI / 2.5;
+      packet.add(gyroRing2);
+
+      const sparkOffsets = [
+        [0.44, 0.12, 0],
+        [-0.44, -0.12, 0],
+        [0, 0.44, 0.12],
+      ];
+      sparkOffsets.forEach(([sx, sy, sz], i) => {
+        const spark = new THREE.Mesh(
+          new THREE.SphereGeometry(0.055, 8, 8),
+          new THREE.MeshBasicMaterial({ color: i === 2 ? 0xfacc15 : 0xe879f9 })
+        );
+        spark.position.set(sx, sy, sz);
+        packet.add(spark);
+      });
+
+      return packet;
+    }
+
+    function triggerTwoLegRouting(startPos, midPos, endPos, leg2Color = 0xe879f9, packetColor = 0x00f5ff) {
       clearRoutingVisuals();
 
-      const start = fromPos.clone().setY(1.1);
-      const corePt = new THREE.Vector3(AI_AGENT_POS.x, 1.25, AI_AGENT_POS.z);
-      const end = toPos.clone().setY(1.15);
+      const start = startPos.clone().setY(1.12);
+      const mid = midPos.clone().setY(1.25);
+      const end = endPos.clone().setY(1.15);
 
-      const curve1 = buildCurveBetween(start, corePt, 2.2);
-      const curve2 = buildCurveBetween(corePt, end, 2.2);
+      const curve1 = buildCurveBetween(start, mid, 2.2);
+      const curve2 = buildCurveBetween(mid, end, 2.2);
 
       const line1 = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(curve1.getPoints(36)),
+        new THREE.BufferGeometry().setFromPoints(curve1.getPoints(40)),
         new THREE.LineBasicMaterial({ color: 0x00f5ff })
       );
       const line2 = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(curve2.getPoints(36)),
-        new THREE.LineBasicMaterial({ color: toManager ? 0xfacc15 : 0xe879f9 })
+        new THREE.BufferGeometry().setFromPoints(curve2.getPoints(40)),
+        new THREE.LineBasicMaterial({ color: leg2Color })
       );
 
-      const packet = new THREE.Group();
-      const orb = new THREE.Mesh(
-        new THREE.SphereGeometry(0.18, 16, 16),
-        new THREE.MeshBasicMaterial({ color: 0x00f5ff })
-      );
-      const halo = new THREE.Mesh(
-        new THREE.TorusGeometry(0.28, 0.025, 8, 24),
-        new THREE.MeshBasicMaterial({ color: 0xe879f9 })
-      );
-      halo.rotation.x = Math.PI / 2;
-      packet.add(orb);
-      packet.add(halo);
+      const packet = createRequestPacketMesh(packetColor);
       packet.position.copy(start);
 
       scene.add(line1);
@@ -1122,29 +1246,34 @@
       const src = agentMeshes.get(Number(fromId));
       const dst = agentMeshes.get(Number(toId));
       if (!src || !dst || Number(fromId) === Number(toId)) return;
-      triggerAgentCoreRouting(src.basePos, dst.basePos, false);
+      const corePt = new THREE.Vector3(AI_AGENT_POS.x, 0, AI_AGENT_POS.z);
+      triggerTwoLegRouting(src.basePos, corePt, dst.basePos, 0xe879f9, 0x00f5ff);
     }
 
     function routeAgentToManager(fromId) {
       const src = agentMeshes.get(Number(fromId));
       if (!src) return;
-      const mgrPos = new THREE.Vector3(MANAGER_POS.x, 0, MANAGER_POS.z + 1.2);
-      triggerAgentCoreRouting(src.basePos, mgrPos, true);
+      const corePt = new THREE.Vector3(AI_AGENT_POS.x, 0, AI_AGENT_POS.z);
+      const mgrPos = new THREE.Vector3(MANAGER_POS.x, 0, MANAGER_POS.z + 1.25);
+      triggerTwoLegRouting(src.basePos, corePt, mgrPos, 0xfacc15, 0x38bdf8);
     }
 
-    function routeManagerToAgent(toId) {
-      const dst = agentMeshes.get(Number(toId));
+    // پس از تایید/رد مدیر: ابتدا به سمت هوش مصنوعی و سپس از هوش مصنوعی به سمت کارمند
+    function routeManagerToAiThenAgent(toAgentId) {
+      const dst = agentMeshes.get(Number(toAgentId));
       if (!dst) return;
-      const mgrPos = new THREE.Vector3(MANAGER_POS.x, 0, MANAGER_POS.z + 1.2);
-      triggerAgentCoreRouting(mgrPos, dst.basePos, false);
+      const mgrPos = new THREE.Vector3(MANAGER_POS.x, 0, MANAGER_POS.z + 1.25);
+      const corePt = new THREE.Vector3(AI_AGENT_POS.x, 0, AI_AGENT_POS.z);
+      triggerTwoLegRouting(mgrPos, corePt, dst.basePos, 0x00f5ff, 0xfacc15);
     }
 
     function formatAgentLabelSub(agent) {
       const q = Number(agent.queued_work_count || 0);
-      if (agent.status === "working") return `فعال${q ? ` • ${q}` : ""}`;
+      const actuallyWorking = isAgentActuallyBusy(agent);
+      if (actuallyWorking) return `فعال${q ? ` • ${q}` : ""}`;
       if (agent.status === "waiting_approval") return "منتظر تایید";
       if (Number(agent.watch_interval_seconds) > 0) return `پایش ${agent.watch_interval_seconds}s`;
-      return agent.status_label || "آماده";
+      return "آماده";
     }
 
     function rebuildLabelDOM() {
@@ -1161,13 +1290,13 @@
 
       const cTag = document.createElement("div");
       cTag.className = "world-tag core-tag";
-      cTag.innerHTML = `<div class="title">هسته AI</div><div class="sub">واسط ارجاع</div>`;
+      cTag.innerHTML = `<div class="title">هسته AI</div><div class="sub">مغز پردازشگر</div>`;
       labelsLayer.appendChild(cTag);
       labelNodes.core = cTag;
 
       const mTag = document.createElement("div");
       mTag.className = "world-tag manager-tag";
-      mTag.innerHTML = `<div class="title">مدیریت</div><div class="sub">تایید نهایی</div>`;
+      mTag.innerHTML = `<div class="title">مدیریت</div><div class="sub">تایید حساس</div>`;
       mTag.onclick = (e) => {
         e.stopPropagation();
         openManagerCard();
@@ -1329,7 +1458,7 @@
       }
 
       if (labelNodes.core) {
-        const scr = projectToScreen(AI_AGENT_POS.x, 1.95, AI_AGENT_POS.z);
+        const scr = projectToScreen(AI_AGENT_POS.x, 1.98, AI_AGENT_POS.z);
         labelNodes.core.style.display = scr.visible ? "block" : "none";
         if (scr.visible) {
           labelNodes.core.style.transform = `translate3d(${scr.x}px, ${scr.y}px, 0) translate(-50%, -100%)`;
@@ -1547,14 +1676,12 @@
       return handled;
     };
 
+    // هر کارمند فقط به تسک‌هایی دسترسی دارد که هم‌اکنون به او سپرده شده‌اند
     function renderWorkItemsManagerList(agentId) {
       const agent = state.agents.find((a) => Number(a.id) === Number(agentId));
       const queueCount = Number(agent?.queued_work_count || 0);
       const items = (state.work_items || []).filter(
-        (w) =>
-          !agentId ||
-          Number(w.current_agent_id) === Number(agentId) ||
-          (w.output_log || []).some((e) => Number(e?.meta?.agent_id) === Number(agentId))
+        (w) => agentId && Number(w.current_agent_id) === Number(agentId)
       );
 
       const runQueueBtn = agentId
@@ -1562,7 +1689,7 @@
         : "";
 
       if (!items.length) {
-        return `${runQueueBtn}<div style="color:#94a3b8; font-size:10.5px; margin-bottom:6px;">تسکی ثبت نشده است.</div>`;
+        return `${runQueueBtn}<div style="color:#94a3b8; font-size:10.5px; margin-bottom:6px;">تسک تخصصی فعالی ثبت نشده است.</div>`;
       }
       return `
         ${runQueueBtn}
@@ -1599,13 +1726,12 @@
     };
 
     function renderAgentOutputAndLogs(agentId) {
-      const relatedItems = (state.work_items || []).filter((w) => {
-        if (Number(w.current_agent_id) === Number(agentId)) return true;
-        return (w.output_log || []).some((entry) => Number(entry?.meta?.agent_id) === Number(agentId));
-      });
+      const relatedItems = (state.work_items || []).filter(
+        (w) => Number(w.current_agent_id) === Number(agentId)
+      );
 
       if (!relatedItems.length) {
-        return `<div class="output-panel" style="color:#94a3b8;">خروجی یا لاگی ثبت نشده است.</div>`;
+        return `<div class="output-panel" style="color:#94a3b8;">خروجی یا لاگی برای تسک‌های این کارمند ثبت نشده است.</div>`;
       }
 
       const itemWithDetails =
@@ -1685,6 +1811,12 @@
     };
 
     function openDeskCard(desk) {
+      const existingAgent = state.agents.find((a) => Number(a.desk_id) === Number(desk.id));
+      if (existingAgent) {
+        openAgentCard(existingAgent, "work");
+        return;
+      }
+
       const firstSkillCode = state.skills[0]?.code_name || "";
       selectedSkill = firstSkillCode;
       const initialIden = generateAgentIdentity(selectedSkill);
@@ -1700,7 +1832,7 @@
           <input id="desk-agent-role" value="${escapeHtml(initialIden.role_title)}" oninput="this.dataset.manual='1'" />
         </div>
         <div class="field">
-          <label>مهارت</label>
+          <label>تخصص انحصاری کارمند (فقط ۱ مورد)</label>
           <div class="skill-cards-grid">
             ${state.skills.map((s) => {
               const isSel = s.code_name === selectedSkill;
@@ -1740,32 +1872,42 @@
     function openAgentCard(agent, defaultTab = "work") {
       cardTitle.textContent = `${agent.name} • ${agent.role_title}`;
       const assignedCode = (agent.skills && agent.skills[0]) || "";
-      const assignedSkillObj = state.skills.find((s) => s.code_name === assignedCode);
-      const assignedTitle = assignedSkillObj ? assignedSkillObj.title : (assignedCode || "—");
+      const assignedTitle = getSkillTitleByCode(assignedCode);
+      const liveStatusText = formatAgentLabelSub(agent);
 
       const otherAgents = state.agents
         .filter((a) => Number(a.id) !== Number(agent.id))
-        .map((a) => `<option value="${a.id}">${escapeHtml(a.name)}</option>`)
+        .map((a) => {
+          const skCode = (a.skills && a.skills[0]) || "";
+          const skTitle = getSkillTitleByCode(skCode);
+          return `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(skTitle)})</option>`;
+        })
         .join("");
 
-      const allCandidateTasks = (state.work_items || []).filter(
-        (w) => !String(w.title || "").startsWith("[پایش #")
+      const agentCandidateTasks = (state.work_items || []).filter(
+        (w) =>
+          Number(w.current_agent_id) === Number(agent.id) &&
+          !String(w.title || "").startsWith("[پایش #")
       );
-      const watchTaskOpts = allCandidateTasks.length
-        ? allCandidateTasks.map((w) => `<option value="${w.id}">#${w.id} - ${escapeHtml(w.title)}</option>`).join("")
-        : `<option value="">بدون تسک</option>`;
+      const watchTaskOpts = agentCandidateTasks.length
+        ? agentCandidateTasks.map((w) => `<option value="${w.id}">#${w.id} - ${escapeHtml(w.title)}</option>`).join("")
+        : `<option value="">بدون تسک تخصصی</option>`;
 
-      const savedWatchHandoffId = allCandidateTasks[0]?.payload?.handoff_to_agent_id || "";
+      const savedWatchHandoffId = agentCandidateTasks[0]?.payload?.handoff_to_agent_id || "";
       const watchAutoHandoffOpts =
         `<option value="">بدون ارجاع</option>` +
         state.agents
           .filter((a) => Number(a.id) !== Number(agent.id))
-          .map((a) => `<option value="${a.id}" ${Number(savedWatchHandoffId) === Number(a.id) ? "selected" : ""}>${escapeHtml(a.name)}</option>`)
+          .map((a) => {
+            const skCode = (a.skills && a.skills[0]) || "";
+            const skTitle = getSkillTitleByCode(skCode);
+            return `<option value="${a.id}" ${Number(savedWatchHandoffId) === Number(a.id) ? "selected" : ""}>${escapeHtml(a.name)} (${escapeHtml(skTitle)})</option>`;
+          })
           .join("");
 
       cardBody.innerHTML = `
         <div class="auto-preview">
-          <b>${escapeHtml(agent.status_label)}</b> • ${escapeHtml(assignedTitle)} • صف: <b>${Number(agent.queued_work_count || 0)}</b>
+          وضعیت: <b>${escapeHtml(liveStatusText)}</b> • صف: <b>${Number(agent.queued_work_count || 0)}</b>
         </div>
 
         <div class="modal-tabs">
@@ -1778,23 +1920,37 @@
 
         <div class="tab-pane ${defaultTab === "work" ? "active" : ""}" data-pane="work">
           <div class="field">
+            <label>مهارت انحصاری این کارمند (غیرقابل تغییر)</label>
+            <div class="locked-skill-box">
+              <span>${escapeHtml(assignedTitle)}</span>
+              <span style="font-size:10px; opacity:0.8;">انحصاری</span>
+            </div>
+          </div>
+          <div class="field">
             <label>عنوان</label>
-            <input id="ag-work-title" placeholder="عنوان وظیفه" />
+            <input id="ag-work-title" placeholder="عنوان وظیفه مرتبط با ${escapeHtml(assignedTitle)}" />
           </div>
           <div class="field">
             <label>موضوع</label>
             <input id="ag-work-focus" placeholder="موضوع / نماد" />
           </div>
           <div class="field">
-            <label>ارجاع به (از طریق هسته AI)</label>
+            <label>ارجاع خروجی به متخصص بعدی (از طریق هسته AI)</label>
             <select id="ag-run-handoff-to"><option value="">بدون ارجاع</option>${otherAgents}</select>
           </div>
-          <button class="act-btn btn-cyber-mix" onclick="runAgentSkill(${agent.id})">اجرا</button>
+          <button class="act-btn btn-cyber-mix" onclick="runAgentSkill(${agent.id})">اجرا با مهارت ${escapeHtml(assignedTitle)}</button>
         </div>
 
         <div class="tab-pane ${defaultTab === "watch" ? "active" : ""}" data-pane="watch">
           <div class="field">
-            <label>تسک</label>
+            <label>مهارت پایش</label>
+            <div class="locked-skill-box">
+              <span>${escapeHtml(assignedTitle)}</span>
+              <span style="font-size:10px; opacity:0.8;">انحصاری</span>
+            </div>
+          </div>
+          <div class="field">
+            <label>تسک تخصصی</label>
             <select id="ag-watch-work-id">${watchTaskOpts}</select>
           </div>
           <div class="field">
@@ -1802,7 +1958,7 @@
             <input id="ag-watch-interval" type="number" min="5" value="${Number(agent.watch_interval_seconds) > 0 ? Number(agent.watch_interval_seconds) : 15}" />
           </div>
           <div class="field">
-            <label>ارجاع خودکار</label>
+            <label>ارجاع خودکار به متخصص بعدی</label>
             <select id="ag-watch-handoff-to">${watchAutoHandoffOpts}</select>
           </div>
           <button class="act-btn btn-cyber-mix" onclick="saveAgentWatch(${agent.id})">شروع پایش</button>
@@ -1818,11 +1974,13 @@
     }
 
     window.runAgentSkill = async function (agentId) {
-      const title = document.getElementById("ag-work-title").value.trim() || "وظیفه";
+      const agent = state.agents.find((a) => Number(a.id) === Number(agentId));
+      const lockedSkillCode = (agent?.skills && agent.skills[0]) || document.getElementById("ag-skill").value;
+      if (!lockedSkillCode) return toast("مهارت تنظیم نشده است.");
+
+      const title = document.getElementById("ag-work-title").value.trim() || getSkillTitleByCode(lockedSkillCode);
       const focus = document.getElementById("ag-work-focus").value.trim();
-      const skill_code = document.getElementById("ag-skill").value;
       const handoff_to_agent_id = document.getElementById("ag-run-handoff-to")?.value || null;
-      if (!skill_code) return toast("مهارت تنظیم نشده است.");
 
       const payload = focus ? { topic: focus, symbol: focus, pair: focus } : {};
       if (handoff_to_agent_id) payload.handoff_to_agent_id = Number(handoff_to_agent_id);
@@ -1835,7 +1993,7 @@
         body: JSON.stringify({
           title,
           agent_id: agentId,
-          skill_code,
+          skill_code: lockedSkillCode,
           payload,
           params: payload,
           handoff_to_agent_id: handoff_to_agent_id ? Number(handoff_to_agent_id) : null,
@@ -1859,13 +2017,14 @@
     };
 
     window.saveAgentWatch = async function (agentId) {
-      const skill_code = document.getElementById("ag-skill").value;
+      const agent = state.agents.find((a) => Number(a.id) === Number(agentId));
+      const lockedSkillCode = (agent?.skills && agent.skills[0]) || document.getElementById("ag-skill").value;
       const work_item_id = document.getElementById("ag-watch-work-id").value;
       const interval_seconds = Number(document.getElementById("ag-watch-interval").value || 0);
       const handoff_raw = document.getElementById("ag-watch-handoff-to")?.value || "";
       const handoff_to_agent_id = handoff_raw ? Number(handoff_raw) : null;
 
-      if (!work_item_id) return toast("تسک انتخاب کنید.");
+      if (!work_item_id) return toast("تسک تخصصی انتخاب کنید.");
       if (interval_seconds <= 0) return toast("بازه نامعتبر است.");
 
       const selectedTask = (state.work_items || []).find((w) => Number(w.id) === Number(work_item_id));
@@ -1874,7 +2033,13 @@
       const res = await fetch(`/api/office/agents/${agentId}/watch/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ skill_code, work_item_id: Number(work_item_id), focus, interval_seconds, handoff_to_agent_id }),
+        body: JSON.stringify({
+          skill_code: lockedSkillCode,
+          work_item_id: Number(work_item_id),
+          focus,
+          interval_seconds,
+          handoff_to_agent_id,
+        }),
       });
       const data = await res.json();
       if (data.ok) {
@@ -1901,39 +2066,13 @@
     };
 
     function openManagerCard() {
-      cardTitle.textContent = "مدیریت";
-      const agentOptions = state.agents
-        .map((a) => {
-          const sk = (a.skills && a.skills[0]) || "";
-          return `<option value="${a.id}" data-skill="${escapeHtml(sk)}">${escapeHtml(a.name)}</option>`;
-        })
-        .join("");
-
-      const delegateSection = state.agents.length
-        ? `
-          <div class="auto-preview">
-            <div style="font-weight:bold; color:#00f5ff; margin-bottom:5px;">ارجاع از طریق هسته AI</div>
-            <div class="field">
-              <label>مقصد</label>
-              <select id="mgr-target-agent">${agentOptions}</select>
-            </div>
-            <div class="field">
-              <label>عنوان</label>
-              <input id="mgr-task-title" placeholder="عنوان کار" />
-            </div>
-            <button class="act-btn btn-cyber-mix" onclick="managerDelegateThroughAi()">ارجاع کار</button>
-          </div>
-        `
-        : "";
-
+      cardTitle.textContent = "تاییدیه مدیر";
       if (!state.pending_approvals.length) {
-        cardBody.innerHTML = `${delegateSection}<div style="font-size:11px; color:#94a3b8;">درخواستی در انتظار تایید نیست.</div>`;
+        cardBody.innerHTML = `<div style="font-size:11px; color:#94a3b8;">درخواستی در انتظار تایید نیست.</div>`;
       } else {
-        cardBody.innerHTML =
-          delegateSection +
-          state.pending_approvals
-            .map(
-              (app) => `
+        cardBody.innerHTML = state.pending_approvals
+          .map(
+            (app) => `
           <div class="approval-box">
             <div><b>${escapeHtml(app.action_name)}</b></div>
             <div style="margin:4px 0 6px;">${escapeHtml(app.summary)}</div>
@@ -1943,40 +2082,21 @@
             </div>
           </div>
         `
-            )
-            .join("");
+          )
+          .join("");
       }
       openModal();
     }
 
-    window.managerDelegateThroughAi = async function () {
-      const sel = document.getElementById("mgr-target-agent");
-      const agentId = Number(sel?.value || 0);
-      const opt = sel?.options[sel.selectedIndex];
-      const skillCode = opt?.dataset?.skill || "";
-      const title = (document.getElementById("mgr-task-title")?.value || "").trim() || "ارجاع مدیریت";
-
-      if (!agentId) return toast("مقصد را انتخاب کنید.");
-      if (!skillCode) return toast("مهارت تنظیم نشده است.");
-
-      const payload = { topic: title, symbol: title, routed_via: "ai_agent_bridge", from_role: "manager" };
-      const res = await fetch("/api/office/work-items/", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, agent_id: agentId, skill_code: skillCode, payload, params: payload }),
-      });
-      const data = await res.json();
-      if (data.ok) {
-        closeCard();
-        toast("ارجاع انجام شد.");
-        await syncState(false);
-        routeManagerToAgent(agentId);
-      } else {
-        toast(data.error || "خطا");
-      }
-    };
-
+    // پس از تایید یا رد، پنجره بسته نمی‌شود تا درخواست‌های بعدی نیز بررسی شوند
     window.decideApproval = async function (id, approved) {
+      const targetApp = state.pending_approvals.find((a) => Number(a.id) === Number(id));
+      const fallbackAgentId =
+        targetApp?.preview_data?.to_agent_id ||
+        targetApp?.preview_data?.from_agent_id ||
+        targetApp?.requested_by_id ||
+        null;
+
       const res = await fetch(`/api/office/approvals/${id}/resolve/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1984,9 +2104,19 @@
       });
       const data = await res.json();
       if (data.ok) {
-        closeCard();
-        toast(approved ? "تایید شد." : "رد شد.");
+        toast(approved ? "تایید شد و به هسته AI ارسال گردید." : "رد شد و به هسته AI ارسال گردید.");
         await syncState(false);
+        const destAgentId =
+          data.approval?.preview_data?.to_agent_id ||
+          data.approval?.requested_by_id ||
+          data.work_item?.current_agent_id ||
+          fallbackAgentId;
+        if (destAgentId) {
+          routeManagerToAiThenAgent(destAgentId);
+        }
+        if (modalBackdrop.classList.contains("open")) {
+          openManagerCard();
+        }
       }
     };
 
@@ -2000,7 +2130,7 @@
 
     function computeStructureHash(data) {
       const dSig = (data.desks || []).map((d) => `${d.id}:${d.desk_type}:${d.pos_x},${d.pos_y}`).join("|");
-      const aSig = (data.agents || []).map((a) => `${a.id}:${a.desk_id}:${a.name}`).join("|");
+      const aSig = (data.agents || []).map((a) => `${a.id}:${a.desk_id}:${a.name}:${(a.skills||[])[0]||""}`).join("|");
       return `${dSig}__${aSig}`;
     }
 
@@ -2037,7 +2167,7 @@
         }
 
         let newHandoffPair = null;
-        let newApprovalAgentId = null;
+        let newDecisionTargetId = null;
 
         (data.work_items || []).forEach((w) => {
           (w.output_log || []).forEach((entry, idx) => {
@@ -2049,12 +2179,12 @@
                   newHandoffPair = [entry.meta.from_agent_id, entry.meta.to_agent_id];
                 }
               }
-            } else if (entry.event === "APPROVAL_REQUESTED" && entry.meta?.approval_id) {
-              const key = `app-${w.id}-${entry.meta.approval_id}`;
+            } else if (entry.event === "MANAGER_DECISION") {
+              const key = `dec-${w.id}-${idx}-${entry.meta?.approval_id || ""}`;
               if (!seenHandoffKeys.has(key)) {
                 seenHandoffKeys.add(key);
-                if (initialHandoffSyncDone && w.current_agent_id) {
-                  newApprovalAgentId = w.current_agent_id;
+                if (initialHandoffSyncDone) {
+                  newDecisionTargetId = entry.meta?.to_agent_id || w.current_agent_id || null;
                 }
               }
             }
@@ -2064,8 +2194,8 @@
         initialHandoffSyncDone = true;
         if (newHandoffPair) {
           routeAgentToAgent(newHandoffPair[0], newHandoffPair[1]);
-        } else if (newApprovalAgentId) {
-          routeAgentToManager(newApprovalAgentId);
+        } else if (newDecisionTargetId) {
+          routeManagerToAiThenAgent(newDecisionTargetId);
         }
       } finally {
         isSyncing = false;
@@ -2077,13 +2207,25 @@
       requestAnimationFrame(animate);
       const dt = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.getElapsedTime();
-      const nowPerf = performance.now();
 
       if (ambientParticles) ambientParticles.rotation.y = elapsed * 0.03;
 
       if (aiAgentBot) {
         const boost = routingSequence ? 2.4 : 1.0;
-        aiAgentBot.position.y = 1.05 + Math.sin(elapsed * 2.2) * 0.06;
+        aiAgentBot.position.y = 1.12 + Math.sin(elapsed * 2.2) * 0.06;
+        if (aiCoreOrb) {
+          aiCoreOrb.rotation.y = elapsed * 0.9 * boost;
+          const pulse = 1 + Math.sin(elapsed * 3.8 * boost) * 0.06;
+          aiCoreOrb.scale.set(pulse, pulse, pulse);
+        }
+        if (aiBrainLeft && aiBrainRight) {
+          aiBrainLeft.position.x = -0.17 - Math.abs(Math.sin(elapsed * 3.2 * boost)) * 0.02;
+          aiBrainRight.position.x = 0.17 + Math.abs(Math.sin(elapsed * 3.2 * boost)) * 0.02;
+        }
+        if (aiSynapseNodes) {
+          aiSynapseNodes.rotation.y = -elapsed * 1.3 * boost;
+          aiSynapseNodes.rotation.x = Math.sin(elapsed * 1.7) * 0.25;
+        }
         if (aiOuterRing) {
           aiOuterRing.rotation.x = elapsed * 0.9 * boost;
           aiOuterRing.rotation.y = elapsed * 1.2 * boost;
@@ -2091,11 +2233,6 @@
         if (aiInnerRing) {
           aiInnerRing.rotation.y = -elapsed * 1.6 * boost;
           aiInnerRing.rotation.z = elapsed * 0.8 * boost;
-        }
-        if (aiCoreOrb) {
-          aiCoreOrb.rotation.y = elapsed * 1.4 * boost;
-          const s = 1 + Math.sin(elapsed * 3.5 * boost) * 0.08;
-          aiCoreOrb.scale.set(s, s, s);
         }
       }
 
@@ -2112,8 +2249,7 @@
         entry.group.position.z = entry.basePos.z;
         entry.group.position.y = 0;
 
-        const isWatchPulse = (watchAnimUntil.get(ag.id) || 0) > nowPerf;
-        const isActiveWork = ag.status === "working" || isWatchPulse;
+        const isActiveWork = isAgentActuallyBusy(ag);
 
         if (isActiveWork) {
           entry.haloMat.color.setHex(0x00f5ff);
@@ -2124,6 +2260,8 @@
         } else if (ag.status === "waiting_approval") {
           entry.haloMat.color.setHex(0xfacc15);
           entry.haloRing.scale.set(1, 1, 1);
+          if (entry.arms[0]) entry.arms[0].rotation.x = 0;
+          if (entry.arms[1]) entry.arms[1].rotation.x = 0;
         } else if (Number(ag.watch_interval_seconds) > 0) {
           entry.haloMat.color.setHex(0xc084fc);
           entry.haloRing.scale.set(1, 1, 1);
@@ -2139,10 +2277,11 @@
 
       if (routingSequence) {
         routingSequence.t += dt * 1.15;
+        routingSequence.packet.rotation.y += dt * 7.5;
+        routingSequence.packet.rotation.x += dt * 3.8;
         if (routingSequence.phase === 1) {
           const p = Math.min(routingSequence.t, 1);
           routingSequence.packet.position.copy(routingSequence.curve1.getPoint(p));
-          routingSequence.packet.rotation.y += dt * 7;
           if (routingSequence.t >= 1) {
             routingSequence.phase = 2;
             routingSequence.t = 0;
@@ -2150,7 +2289,6 @@
         } else {
           const p = Math.min(routingSequence.t, 1);
           routingSequence.packet.position.copy(routingSequence.curve2.getPoint(p));
-          routingSequence.packet.rotation.y += dt * 7;
           if (routingSequence.t >= 1) {
             clearRoutingVisuals();
           }
