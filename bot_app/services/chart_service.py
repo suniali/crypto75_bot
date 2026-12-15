@@ -626,15 +626,15 @@ def build_signal_chart_png(signal_data: dict[str, Any]) -> bytes | None:
     if tp is not None:
         ax.axhline(tp, color="#22c55e", linestyle="--", linewidth=1.5, label=f"TP (Z): {tp}")
 
-    lvl_864 = _to_float(mm.get("level_864") if mm.get("level_864") is not None else f.get("level_864"))
+    lvl_86 = _to_float(mm.get("level_86") if mm.get("level_86") is not None else f.get("level_86"))
     flag_info = ann.get("flag") or {}
     waist = _to_float(
         flag_info.get("waist")
         if flag_info.get("waist") is not None
         else (mm.get("flag_waist") if mm.get("flag_waist") is not None else f.get("waist_price"))
     )
-    if lvl_864 is not None:
-        ax.axhline(lvl_864, color="#f59e0b", linestyle=":", linewidth=1.0, alpha=0.8, label=f"86.4% Level: {lvl_864}")
+    if lvl_86 is not None:
+        ax.axhline(lvl_86, color="#f59e0b", linestyle=":", linewidth=1.0, alpha=0.8, label=f"86% Hook Level: {lvl_86}")
     if waist is not None and waist > 0:
         ax.axhline(waist, color="#a855f7", linestyle=":", linewidth=1.0, alpha=0.8, label=f"Flag Waist: {waist}")
 
@@ -812,10 +812,10 @@ def build_signal_chart_png(signal_data: dict[str, Any]) -> bytes | None:
 
     chk_map = {
         "Flag": bool(conf.get("flag_f")),
-        "Seq123": bool(conf.get("sequencing_123") or conf.get("sequencing")),
-        "86.4%": bool(conf.get("hook_864") or conf.get("fib_864")),
-        "Sym": bool(conf.get("symmetry")),
-        "HHRR": bool(conf.get("hhrr_hook_context") or conf.get("hhrr_p_trend") or conf.get("hhrr")),
+        "N/S sequence": bool(conf.get("sequencing_123") or conf.get("sequencing")),
+        "Hook 86%": bool(conf.get("hook_86_approximate")),
+        "Sym (diagnostic)": bool(conf.get("symmetry")),
+        "HTF aligned": bool(conf.get("htf_aligned")),
     }
     chk_txt = " | ".join(f"{k}:{'OK' if v else 'NO'}" for k, v in chk_map.items())
 

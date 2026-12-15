@@ -11,7 +11,7 @@ from telegram.request import HTTPXRequest
 
 from bot_app.utils.keyboard_helper import MAIN_KEYBOARD
 
-from nds_bot.scalp_engine import ScalpSignal,Direction
+from nds_bot.nds_engine import ScalpSignal,Direction
 from bot_app.services.chart_service import build_signal_chart_png
 
 from bot_app.models import TelegramUser
@@ -64,28 +64,28 @@ def build_nds_message(sig: ScalpSignal | dict) -> str:
         target = features.get("take_profit", features.get("tp", "-"))
         flag_txt = "تأیید شده با حجم پایین" if confirmations.get("flag_f") else "در انتظار/بدون تأیید حجمی"
         sym_txt = "در محدوده تقارن" if confirmations.get("symmetry") else "خارج از محدوده تقارن"
-        nn_txt = "هم‌راستا" if confirmations.get("hybrid_nn_alignment") else "ناهم‌راستا"
-        p_txt = "هم‌راستا" if confirmations.get("hhrr_p_trend") else "غیرهم‌راستا"
+        rf_txt = "هم‌راستا" if confirmations.get("random_forest_alignment") else "اطلاعاتی/ناهم‌راستا"
+        htf_txt = "هم‌جهت" if confirmations.get("htf_aligned") else "نامشخص/ناهم‌جهت"
         hook_txt = features.get("hook_type") or "نامشخص"
         return (
             f"ستاپ {side_fa} روی {html.escape(str(symbol))} [{html.escape(str(timeframe))}] | "
             f"ورود: {_fmt_price(entry)}، حد ضرر: {_fmt_price(stop)}، حد سود: {_fmt_price(target)} | "
             f"هوک: {html.escape(str(hook_txt))}، پرچم F: {flag_txt}، تقارن: {sym_txt}، "
-            f"مدل ترکیبی LS+NN: {nn_txt}، مدل دو هوک P(t): {p_txt}."
+            f"مدل کمکی RF: {rf_txt}، بایاس HTF: {htf_txt}."
         )
 
     side_fa = "لانگ (خرید)" if sig.direction == Direction.LONG else "شورت (فروش)"
     flag_txt = "تأیید شده با حجم پایین" if sig.confirmations.get("flag_f") else "در انتظار/بدون تأیید حجمی"
     sym_txt = "در محدوده تقارن" if sig.confirmations.get("symmetry") else "خارج از محدوده تقارن"
-    nn_txt = "هم‌راستا" if sig.confirmations.get("hybrid_nn_alignment") else "ناهم‌راستا"
-    p_txt = "هم‌راستا" if sig.confirmations.get("hhrr_p_trend") else "غیرهم‌راستا"
+    rf_txt = "هم‌راستا" if sig.confirmations.get("random_forest_alignment") else "اطلاعاتی/ناهم‌راستا"
+    htf_txt = "هم‌جهت" if sig.confirmations.get("htf_aligned") else "نامشخص/ناهم‌جهت"
     hook_txt = sig.hook_type.value if sig.hook_type else "نامشخص"
 
     return (
         f"ستاپ {side_fa} روی {sig.symbol} [{sig.timeframe}] | "
         f"ورود: {sig.entry_price:.5f}، حد ضرر: {sig.stop_loss:.5f}، حد سود: {sig.take_profit_z:.5f} | "
         f"هوک: {hook_txt}، پرچم F: {flag_txt}، تقارن: {sym_txt}، "
-        f"مدل ترکیبی LS+NN: {nn_txt}، مدل دو هوک P(t): {p_txt}."
+        f"مدل کمکی RF: {rf_txt}، بایاس HTF: {htf_txt}."
     )
 
 # ==========================================
@@ -178,9 +178,9 @@ def build_super_scalp_message(signal_data: dict) -> str:
     rr = _fmt_price(f.get("rr"))
 
     waist_val = mm.get("flag_waist") if mm.get("flag_waist") is not None else f.get("waist_price")
-    lvl_864_val = mm.get("level_864") if mm.get("level_864") is not None else f.get("level_864")
+    lvl_86_val = mm.get("level_86") if mm.get("level_86") is not None else f.get("level_86")
     waist = _fmt_price(waist_val)
-    lvl_864 = _fmt_price(lvl_864_val)
+    lvl_86 = _fmt_price(lvl_86_val)
 
     m30_aligned = bool(conf.get("m30_trend") or conf.get("m30_aligned") or f.get("m30_aligned", False))
     m30_txt = f"هم‌جهت با {htf}" if m30_aligned else f"مستقل از {htf}"
@@ -191,31 +191,18 @@ def build_super_scalp_message(signal_data: dict) -> str:
         if chk.get("sequencing") is not None
         else (conf.get("sequencing_123") if conf.get("sequencing_123") is not None else conf.get("sequencing"))
     )
-    fib_ok = (
-        chk.get("fib_864")
-        if chk.get("fib_864") is not None
-        else (conf.get("hook_864") if conf.get("hook_864") is not None else conf.get("fib_864"))
-    )
+    hook_ok = chk.get("hook_86") if chk.get("hook_86") is not None else conf.get("hook_86_approximate")
     sym_ok = chk.get("symmetry") if chk.get("symmetry") is not None else conf.get("symmetry")
-    hhrr_ok = (
-        chk.get("hhrr")
-        if chk.get("hhrr") is not None
-        else (
-            conf.get("hhrr_hook_context")
-            if conf.get("hhrr_hook_context") is not None
-            else (conf.get("hhrr_p_trend") if conf.get("hhrr_p_trend") is not None else conf.get("hhrr"))
-        )
-    )
-
-    items = [flag_ok, seq_ok, fib_ok, sym_ok, hhrr_ok]
+    htf_ok = conf.get("htf_aligned")
+    items = [flag_ok, seq_ok, hook_ok, sym_ok, htf_ok]
     score = sum(1 for v in items if v is True)
     checklist_line = (
         f"چک‌لیست ({score}/5): "
         f"Flag {_fmt_bool_badge(flag_ok)} · "
-        f"Seq {_fmt_bool_badge(seq_ok)} · "
-        f"86.4% {_fmt_bool_badge(fib_ok)} · "
+        f"N/S {_fmt_bool_badge(seq_ok)} · "
+        f"Hook 86% {_fmt_bool_badge(hook_ok)} · "
         f"Sym {_fmt_bool_badge(sym_ok)} · "
-        f"HHRR {_fmt_bool_badge(hhrr_ok)}"
+        f"HTF {_fmt_bool_badge(htf_ok)}"
     )
 
     # atr_val = mm.get("atr") if mm.get("atr") is not None else f.get("atr")
@@ -277,7 +264,7 @@ def build_super_scalp_message(signal_data: dict) -> str:
         f"<b>{symbol}</b> • {side_label} • <code>{timeframe}</code> ({m30_txt})",
         "────────────────────",
         f"ورود: <code>{entry}</code>  |  حد ضرر: <code>{sl}</code>  |  حد سود: <code>{tp}</code>",
-        f"نسبت سود به ضرر (R:R): <code>{rr}</code>  |  کمر فلگ: <code>{waist}</code>  |  تراز 86.4%: <code>{lvl_864}</code>",
+        f"نسبت سود به ضرر (R:R): <code>{rr}</code>  |  کمر فلگ: <code>{waist}</code>  |  سطح هوک 86%: <code>{lvl_86}</code>",
         "────────────────────",
         checklist_line,
         f"چرخه: <code>{cycle_pol}</code>  |  هوک: <code>{hook_type}</code>",

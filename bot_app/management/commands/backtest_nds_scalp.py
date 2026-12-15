@@ -2,7 +2,8 @@
 Django Management Command: Fast NDS Super-Scalp Backtester with Interactive Lightweight Charts (Heikin Ashi 1Min & 30Min)
 ----------------------------------------------------------------------------------------------------------------------
 Usage:
-    python manage.py backtest_nds_scalp --symbol XAUUSD --bars 5000 --train-nn
+    python manage.py backtest_nds_scalp --symbol YM_l --bars 50000 --step 1 --rf-retrain-interval 10 --save-rf-model # faster speed
+    python manage.py backtest_nds_scalp --symbol YM_l --bars 50000 --step 1 --rf-retrain-interval 1 --save-rf-model  # normal speed
 
 Save path:
     bot_app/management/commands/backtest_nds_scalp.py
@@ -27,7 +28,7 @@ try:
 except ImportError:
     mt5 = None
 
-from nds_bot.scalp_engine import (
+from nds_bot.nds_engine import (
     Candle,
     Direction,
     NDSSuperScalpBot,
@@ -67,13 +68,12 @@ def build_setup_explanation_fa(sig: ScalpSignal) -> str:
     side_fa = "لانگ (خرید)" if sig.direction == Direction.LONG else "شورت (فروش)"
     flag_txt = "تأیید شده (حجم پایین)" if sig.confirmations.get("flag_f") else "بدون تأیید حجمی"
     sym_txt = "در محدوده تقارن" if sig.confirmations.get("symmetry") else "خارج از تقارن"
-    nn_txt = "هم‌راستا" if sig.confirmations.get("hybrid_nn_alignment") else "ناهم‌راستا"
-    p_txt = "هم‌راستا" if sig.confirmations.get("hhrr_p_trend") else "غیرهم‌راستا"
+    rf_txt = "هم‌راستا" if sig.confirmations.get("random_forest_alignment") else "اطلاعاتی/ناهم‌راستا"
     seq_txt = "هم‌راستا" if sig.confirmations.get("n1_n6_s1_s6_seq") else "خنثی/غیرهم‌راستا"
     hook_txt = sig.hook_type.value if sig.hook_type else "نامشخص"
     return (
         f"ستاپ {side_fa} | هوک: {hook_txt} | سکانس 1-2-3: تأیید | پرچم F: {flag_txt} | "
-        f"تقارن: {sym_txt} | مدل دو هوک P(t): {p_txt} | دنباله N1-N6/S1-S6: {seq_txt} | LS+NN: {nn_txt}"
+        f"تقارن (تشخیصی): {sym_txt} | توالی HTF N/S: {seq_txt} | مدل کمکی RF: {rf_txt}"
     )
 
 
@@ -600,10 +600,11 @@ class Command(BaseCommand):
         parser.add_argument("--bars", type=int, default=5000, help="تعداد کندل 1 دقیقه‌ای دریافتی از متاتریدر")
         parser.add_argument("--window", type=int, default=220, help="طول پنجره کندل‌های 1 دقیقه ارسالی به bot.analyze_timeframe")
         parser.add_argument("--step", type=int, default=1, help="گام حرکت روی کندل‌ها (1 = شبیه‌سازی کامل کندل‌به‌کندل)")
+        parser.add_argument("--rf-retrain-interval", type=int, default=10, help="آموزش مجدد Random Forest هر چند تحلیل؛ 1 یعنی هر کندل")
         parser.add_argument("--cooldown", type=int, default=3, help="حداقل فاصله کندلی بین دو سیگنال متوالی")
         parser.add_argument("--allow-overlapping", action="store_true", help="اجازه باز شدن معامله جدید قبل از بسته شدن معامله قبلی")
-        parser.add_argument("--train-nn", action="store_true", help="ذخیره وزن‌های آموزش‌دیده شبکه عصبی (.npz) در انتهای بکتست")
-        parser.add_argument("--model-path", type=str, default="models/nds_hybrid_nn_XAUUSD_l_state.npz", help="مسیر فایل وزن‌های شبکه عصبی")
+        parser.add_argument("--save-rf-model", "--train-nn", dest="train_rf", action="store_true", help="ذخیره مدل کمکی Random Forest در انتهای بک‌تست")
+        parser.add_argument("--model-path", type=str, default="models/nds_rf_XAUUSD_l_state.joblib", help="مسیر فایل مسیر مدل Random Forest")
         parser.add_argument("--output", type=str, default="backtest_reports/nds_scalp_report.html", help="مسیر فایل خروجی HTML")
         parser.add_argument("--no-browser", action="store_true", help="عدم باز کردن خودکار مرورگر پس از پایان بکتست")
 
@@ -683,7 +684,7 @@ class Command(BaseCommand):
         line = (
             f"Backtest  [{bar}] {pct:6.2f}%  "
             f"({current}/{total})  Signals: {signals_count}  "
-            f"{speed:,.0f} bar/s  ETA: {eta:4.1f}s"
+            f"{speed:,.2f} bar/s  ETA: {eta:4.1f}s"
         )
         # پاک کردن کامل خط فعلی در ترمینال‌های ANSI و بازگشت به ابتدای خط
         sys.stdout.write(f"\x1b[2K\r{line}")
@@ -697,7 +698,7 @@ class Command(BaseCommand):
         step: int = max(options["step"], 1)
         cooldown: int = max(options["cooldown"], 1)
         allow_overlapping: bool = options["allow_overlapping"]
-        train_nn: bool = options["train_nn"]
+        train_rf: bool = options["train_rf"]
         model_path: str = options["model_path"]
         output_path: str = options["output"]
         no_browser: bool = options["no_browser"]
@@ -713,10 +714,14 @@ class Command(BaseCommand):
         if total_1m <= window + 5:
             raise CommandError(f"تعداد کندل دریافتی ({total_1m}) باید بیشتر از window ({window}) باشد.")
 
-        bot = NDSSuperScalpBot(cfg=NDSConfig(scalp_timeframe="1Min"), sinks=[])
+        rf_retrain_interval = max(1, int(options["rf_retrain_interval"]))
+        bot = NDSSuperScalpBot(
+            cfg=NDSConfig(scalp_timeframe="1Min", rf_retrain_interval=rf_retrain_interval), sinks=[]
+        )
+        self.stdout.write(f"🧠 Random Forest: آموزش مجدد هر {rf_retrain_interval} تحلیل؛ گام بک‌تست={step} کندل.")
         if os.path.exists(model_path):
-            if bot.hybrid_nn.load_state(model_path):
-                self.stdout.write(f"🧠 وزن‌های قبلی شبکه عصبی از {model_path} بارگذاری شد.")
+            if bot.rf_model.load_state(model_path):
+                self.stdout.write(f"🧠 مدل Random Forest قبلی از {model_path} بارگذاری شد.")
 
         ts_30m = [c.timestamp.timestamp() for c in candles_30m]
 
@@ -832,9 +837,9 @@ class Command(BaseCommand):
         sys.stdout.write("")
         elapsed_total = time.perf_counter() - start_time
 
-        if train_nn:
-            bot.hybrid_nn.save_state(model_path)
-            self.stdout.write(self.style.SUCCESS(f"🧠 وزن‌های آموزش‌دیده شبکه عصبی در {model_path} ذخیره شد."))
+        if train_rf:
+            bot.rf_model.save_state(model_path)
+            self.stdout.write(self.style.SUCCESS(f"مدل کمکی Random Forest در {model_path} ذخیره شد."))
 
         metrics = compute_backtest_metrics(trades)
 

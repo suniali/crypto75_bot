@@ -15,7 +15,7 @@ from bot_app.services.market_data_service import (
     prepare_and_update_candles,
 )
 from bot_app.services.notification_service import enqueue_signal_for_notification
-from nds_bot.scalp_engine import (
+from nds_bot.nds_engine import (
     Candle,
     Direction,
     NDSConfig,
@@ -49,11 +49,11 @@ def _get_nds_bot(model_path: Optional[str]) -> NDSSuperScalpBot:
         if bot is None:
             cfg = NDSConfig()
             bot = NDSSuperScalpBot(cfg=cfg, sinks=[])
-            if model_path and bot.hybrid_nn.load_state(model_path):
+            if model_path and bot.rf_model.load_state(model_path):
                 logger.info(
-                    "📂 Loaded NDS Hybrid NN state from %s (steps=%d)",
+                    "📂 Loaded NDS auxiliary Random Forest state from %s (steps=%d)",
                     model_path,
-                    bot.hybrid_nn.trained_steps,
+                    bot.rf_model.trained_steps,
                 )
             _BOT_INSTANCES[key] = bot
             _BOT_EXECUTION_LOCKS[key] = threading.RLock()
@@ -142,7 +142,7 @@ def _persist_and_notify_signal(
             "hook_type": sig.hook_type.value if sig.hook_type else None,
             "confirmations": sig.confirmations,
             "math_metrics": sig.math_metrics,
-            "nn_trained_steps": bot.hybrid_nn.trained_steps,
+            "rf_trained_steps": bot.rf_model.trained_steps,
             "ltf_candles_used": ltf_count,
             "htf_candles_used": htf_count,
             "analysis_log": sig.notes,
@@ -195,7 +195,7 @@ def _persist_and_notify_signal(
             try:
                 asyncio.run(bot.dispatch_signal(sig))
                 logger.info(
-                    "✅ Live NDS Super-Scalp + Hybrid NN signal (#%s) created & queued for %s [%s] %s",
+                    "✅ Live NDS Super-Scalp signal (#%s) created & queued for %s [%s] %s",
                     log_entry.id,
                     symbol,
                     ltf,
@@ -213,7 +213,7 @@ def run_market_ai_analysis_task(
     ltf_candles: Optional[int] = None,
     htf_candles: Optional[int] = None,
 ):
-    model_path = f"models/nds_hybrid_nn_{symbol}_state.npz"
+    model_path = f"models/nds_rf_{symbol}_state.joblib"
 
     close_old_connections()
     ltf = norm_tf(time_frame)
@@ -257,7 +257,7 @@ def run_market_ai_analysis_task(
                 htf_candles=htf_candle_objs or None,
             )
             # ذخیره وضعیت مدل ترکیبی حتی وقتی سیگنالی صادر نشود (چون train_step داخل analyze_timeframe اجرا شده است)
-            bot.hybrid_nn.save_state(model_path)
+            bot.rf_model.save_state(model_path)
         
         if sigs is None:
             return

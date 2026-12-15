@@ -15,7 +15,7 @@ from bot_app.services.mt5_service import (
     calculate_position_floating_pnl,
     get_symbol_pricing_specs,
 )
-from nds_bot.scalp_engine import Direction, ScalpSignal
+from nds_bot.nds_engine import Direction, ScalpSignal
 
 logger = logging.getLogger(__name__)
 
