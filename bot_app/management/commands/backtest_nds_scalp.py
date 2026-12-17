@@ -2,20 +2,20 @@
 Django Management Command: Fast NDS Super-Scalp Backtester with Interactive Lightweight Charts (Heikin Ashi 1Min & 30Min)
 ----------------------------------------------------------------------------------------------------------------------
 Usage:
-    python manage.py backtest_nds_scalp --symbol YM_l --bars 50000 --step 1 --rf-retrain-interval 10 --save-rf-model # faster speed
-    python manage.py backtest_nds_scalp --symbol YM_l --bars 50000 --step 1 --rf-retrain-interval 1 --save-rf-model  # normal speed
+    python manage.py backtest_nds_scalp --symbol XAUUSD --bars 5000
 
 Save path:
     bot_app/management/commands/backtest_nds_scalp.py
 """
 import json
 import math
+from collections import Counter
 import os
 import sys
 import time
 import webbrowser
 from bisect import bisect_right
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -55,10 +55,17 @@ class BacktestTrade:
     math_metrics: dict[str, float]
     notes: list[str]
     setup_explanation_fa: str
+    chart_annotations: dict[str, Any] = field(default_factory=dict)
+    # MTF Day-Trading uses two one-third scale-outs at confirmed Y1/Y2.
+    # The targets are copied from the exact signal annotations; they are not inferred here.
+    partial_targets: list[dict[str, Any]] = field(default_factory=list)
+    partial_exits: list[dict[str, Any]] = field(default_factory=list)
+    remaining_fraction: float = 1.0
+    realized_gross_points: float = 0.0
     exit_time: Optional[int] = None
     exit_time_str: str = ""
     exit_price: Optional[float] = None
-    status: str = "OPEN"  # TP_HIT | SL_HIT | OPEN
+    status: str = "OPEN"  # TP_HIT | SL_HIT | PARTIALS_COMPLETE | OPEN
     pnl_points: float = 0.0
     pnl_r: float = 0.0
     duration_bars: int = 0
@@ -66,15 +73,112 @@ class BacktestTrade:
 
 def build_setup_explanation_fa(sig: ScalpSignal) -> str:
     side_fa = "لانگ (خرید)" if sig.direction == Direction.LONG else "شورت (فروش)"
-    flag_txt = "تأیید شده (حجم پایین)" if sig.confirmations.get("flag_f") else "بدون تأیید حجمی"
-    sym_txt = "در محدوده تقارن" if sig.confirmations.get("symmetry") else "خارج از تقارن"
-    rf_txt = "هم‌راستا" if sig.confirmations.get("random_forest_alignment") else "اطلاعاتی/ناهم‌راستا"
-    seq_txt = "هم‌راستا" if sig.confirmations.get("n1_n6_s1_s6_seq") else "خنثی/غیرهم‌راستا"
-    hook_txt = sig.hook_type.value if sig.hook_type else "نامشخص"
+    mode = str(sig.chart_annotations.get("setup_mode", "mtf_123flag"))
+    m30 = "هم‌جهت با M30" if sig.confirmations.get("m30_three_node_direction") else "بدون الزام/تأیید M30"
+    symmetry = "تقارن در حد تلورانس ثبت شد" if sig.confirmations.get("symmetry_overall") else "تقارن صرفاً تشخیصی است"
+    hook = ("Hook باز و 86.4% محلی اجباری/تأییدشده"
+            if mode == "super_scalp" else "86.4% هوک M1 تشخیصی؛ کریدور M30 اعمال شد")
     return (
-        f"ستاپ {side_fa} | هوک: {hook_txt} | سکانس 1-2-3: تأیید | پرچم F: {flag_txt} | "
-        f"تقارن (تشخیصی): {sym_txt} | توالی HTF N/S: {seq_txt} | مدل کمکی RF: {rf_txt}"
+        f"ستاپ {side_fa} | پروفایل: {mode} | چهار نود 1-2-3-F و Flag: تأیید | "
+        f"{hook} | {m30} | {symmetry}"
     )
+
+
+def process_open_trade_bar(trade: BacktestTrade, candle: Candle, bar_index: int, entry_index: int) -> bool:
+    """Advance one open position using closed-bar OHLC; return True when fully closed.
+
+    Conservative intrabar policy: if the same candle touches SL and any profit level,
+    SL is assumed first. Otherwise partial targets are filled nearest-to-entry first,
+    then the final TP closes the remaining fraction. Targets are copied from the NDS
+    signal's annotations and are never recomputed by the backtester.
+    """
+    if bar_index <= entry_index or trade.status != "OPEN":
+        return False
+
+    is_long = trade.direction == "LONG"
+    side = 1.0 if is_long else -1.0
+    spread = max(float(trade.math_metrics.get("spread_price", 0.0) or 0.0), 0.0)
+    risk_distance = abs(float(trade.entry_price) - float(trade.stop_loss)) + spread
+    risk_distance = max(risk_distance, 1e-12)
+    now_ts = int(candle.timestamp.timestamp())
+    now_str = candle.timestamp.strftime("%Y-%m-%d %H:%M")
+
+    hit_sl = candle.low <= trade.stop_loss if is_long else candle.high >= trade.stop_loss
+    if hit_sl:
+        trade.realized_gross_points += trade.remaining_fraction * side * (trade.stop_loss - trade.entry_price)
+        trade.remaining_fraction = 0.0
+        trade.pnl_points = round(trade.realized_gross_points - spread, 6)
+        trade.pnl_r = round(trade.pnl_points / risk_distance, 4)
+        trade.status = "SL_HIT"
+        trade.exit_time = now_ts
+        trade.exit_time_str = now_str
+        trade.exit_price = float(trade.stop_loss)
+        trade.duration_bars = bar_index - entry_index
+        return True
+
+    # Process lower/upper scale-out levels in the order price would normally visit them.
+    targets = sorted(
+        trade.partial_targets,
+        key=lambda item: float(item.get("price", 0.0)),
+        reverse=not is_long,
+    )
+    for target in targets:
+        if bool(target.get("filled", False)) or trade.remaining_fraction <= 1e-9:
+            continue
+        try:
+            price = float(target["price"])
+            requested_fraction = max(float(target.get("fraction", 0.0)), 0.0)
+        except (KeyError, TypeError, ValueError):
+            continue
+        on_profit_side = price > trade.entry_price if is_long else price < trade.entry_price
+        was_touched = candle.high >= price if is_long else candle.low <= price
+        if not (on_profit_side and was_touched and requested_fraction > 0.0):
+            continue
+        fraction = min(requested_fraction, trade.remaining_fraction)
+        gross_points = fraction * side * (price - trade.entry_price)
+        trade.realized_gross_points += gross_points
+        trade.remaining_fraction = max(0.0, trade.remaining_fraction - fraction)
+        target["filled"] = True
+        trade.partial_exits.append({
+            "time": now_ts,
+            "time_str": now_str,
+            "price": price,
+            "fraction": fraction,
+            "pnl_points": round(gross_points, 6),
+            "pnl_r": round(gross_points / risk_distance, 4),
+            "label": str(target.get("label", "Partial exit")),
+        })
+
+    hit_tp = candle.high >= trade.take_profit if is_long else candle.low <= trade.take_profit
+    if hit_tp:
+        trade.realized_gross_points += trade.remaining_fraction * side * (trade.take_profit - trade.entry_price)
+        trade.remaining_fraction = 0.0
+        trade.pnl_points = round(trade.realized_gross_points - spread, 6)
+        trade.pnl_r = round(trade.pnl_points / risk_distance, 4)
+        trade.status = "TP_HIT"
+        trade.exit_time = now_ts
+        trade.exit_time_str = now_str
+        trade.exit_price = float(trade.take_profit)
+        trade.duration_bars = bar_index - entry_index
+        return True
+
+    if trade.remaining_fraction <= 1e-9:
+        # All of the size was closed by partial targets; preserve the last partial fill
+        # as the terminal exit rather than leaving a zero-size position open.
+        last_fill = trade.partial_exits[-1] if trade.partial_exits else None
+        trade.pnl_points = round(trade.realized_gross_points - spread, 6)
+        trade.pnl_r = round(trade.pnl_points / risk_distance, 4)
+        trade.status = "PARTIALS_COMPLETE"
+        trade.exit_time = now_ts
+        trade.exit_time_str = now_str
+        trade.exit_price = float(last_fill["price"]) if last_fill else float(candle.close)
+        trade.duration_bars = bar_index - entry_index
+        return True
+
+    # Open-position mark-to-realized PnL includes completed scale-outs only.
+    trade.pnl_points = round(trade.realized_gross_points - spread, 6)
+    trade.pnl_r = round(trade.pnl_points / risk_distance, 4)
+    return False
 
 
 def compute_heikin_ashi_series(candles: list[Candle]) -> list[dict[str, Any]]:
@@ -109,54 +213,45 @@ def compute_heikin_ashi_series(candles: list[Candle]) -> list[dict[str, Any]]:
 
 
 def compute_backtest_metrics(trades: list[BacktestTrade], initial_balance: float = 10000.0) -> dict[str, Any]:
-    closed = [t for t in trades if t.status in ("TP_HIT", "SL_HIT")]
-    wins = [t for t in closed if t.status == "TP_HIT"]
-    losses = [t for t in closed if t.status == "SL_HIT"]
+    closed_statuses = {"TP_HIT", "SL_HIT", "PARTIALS_COMPLETE"}
+    closed = [t for t in trades if t.status in closed_statuses]
+    wins = [t for t in closed if t.pnl_r > 0]
+    losses = [t for t in closed if t.pnl_r < 0]
     open_trades = [t for t in trades if t.status == "OPEN"]
 
     total_closed = len(closed)
     win_rate = (len(wins) / total_closed * 100.0) if total_closed > 0 else 0.0
-
-    gross_profit_r = sum(max(t.pnl_r, 0.0) for t in wins)
-    gross_loss_r = abs(sum(min(t.pnl_r, 0.0) for t in losses))
+    gross_profit_r = sum(max(t.pnl_r, 0.0) for t in closed)
+    gross_loss_r = abs(sum(min(t.pnl_r, 0.0) for t in closed))
     profit_factor = (gross_profit_r / gross_loss_r) if gross_loss_r > 0 else (float("inf") if gross_profit_r > 0 else 0.0)
-
     net_r = sum(t.pnl_r for t in closed)
     expectancy_r = (net_r / total_closed) if total_closed > 0 else 0.0
     avg_win_r = (gross_profit_r / len(wins)) if wins else 0.0
     avg_loss_r = (gross_loss_r / len(losses)) if losses else 0.0
 
-    # محاسبه Max Drawdown بر اساس 1% ریسک ثابت در هر معامله (1R = 1% بالانس اولیه)
     risk_unit = initial_balance * 0.01
     equity = initial_balance
     peak = initial_balance
     max_dd_pct = 0.0
     max_dd_usd = 0.0
-
-    max_consec_wins = 0
-    max_consec_losses = 0
-    cur_w = 0
-    cur_l = 0
-
-    for t in closed:
-        equity += t.pnl_r * risk_unit
-        if equity > peak:
-            peak = equity
+    max_consec_wins = max_consec_losses = cur_w = cur_l = 0
+    for trade in closed:
+        equity += trade.pnl_r * risk_unit
+        peak = max(peak, equity)
         dd_usd = peak - equity
         dd_pct = (dd_usd / peak * 100.0) if peak > 0 else 0.0
-        if dd_usd > max_dd_usd:
-            max_dd_usd = dd_usd
-        if dd_pct > max_dd_pct:
-            max_dd_pct = dd_pct
-
-        if t.status == "TP_HIT":
+        max_dd_usd = max(max_dd_usd, dd_usd)
+        max_dd_pct = max(max_dd_pct, dd_pct)
+        if trade.pnl_r > 0:
             cur_w += 1
             cur_l = 0
             max_consec_wins = max(max_consec_wins, cur_w)
-        else:
+        elif trade.pnl_r < 0:
             cur_l += 1
             cur_w = 0
             max_consec_losses = max(max_consec_losses, cur_l)
+        else:
+            cur_w = cur_l = 0
 
     return {
         "total_signals": len(trades),
@@ -164,6 +259,10 @@ def compute_backtest_metrics(trades: list[BacktestTrade], initial_balance: float
         "open_trades": len(open_trades),
         "wins": len(wins),
         "losses": len(losses),
+        "tp_exits": sum(t.status == "TP_HIT" for t in closed),
+        "sl_exits": sum(t.status == "SL_HIT" for t in closed),
+        "partials_complete": sum(t.status == "PARTIALS_COMPLETE" for t in closed),
+        "partial_exit_fills": sum(len(t.partial_exits) for t in trades),
         "win_rate_pct": round(win_rate, 2),
         "profit_factor": round(profit_factor, 2) if math.isfinite(profit_factor) else 999.0,
         "net_r": round(net_r, 2),
@@ -360,8 +459,11 @@ function renderMetrics() {{
   const items = [
     ["کل سیگنال‌ها", metrics.total_signals ?? 0, "#38bdf8"],
     ["بسته‌شده", metrics.closed_trades ?? 0, "#e2e8f0"],
-    ["تارگت (TP)", metrics.wins ?? 0, "#34d399"],
-    ["استاپ (SL)", metrics.losses ?? 0, "#fb7185"],
+    ["خروج نهایی با TP", metrics.tp_exits ?? 0, "#34d399"],
+    ["خروج نهایی با SL", metrics.sl_exits ?? 0, "#fb7185"],
+    ["معاملات مثبت خالص", metrics.wins ?? 0, "#34d399"],
+    ["معاملات منفی خالص", metrics.losses ?? 0, "#fb7185"],
+    ["خروج‌های جزئی", metrics.partial_exit_fills ?? 0, "#22c55e"],
     ["وین‌ریت (Win Rate)", (metrics.win_rate_pct ?? 0) + "%", "#34d399"],
     ["پرافیت فکتور", metrics.profit_factor ?? 0, "#fbbf24"],
     ["برآیند خالص (R)", (metrics.net_r ?? 0) + "R", (metrics.net_r ?? 0) >= 0 ? "#34d399" : "#fb7185"],
@@ -452,8 +554,22 @@ function addTradePriceLines(series, store, t) {{
   }}));
 }}
 
+function isoToUnix(value) {{
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}}
+
+function markerFromAnnotation(a, label, color, position) {{
+  if (!a || !a.timestamp) return null;
+  const time = isoToUnix(a.timestamp);
+  if (time === null) return null;
+  return {{ time, position: position || "aboveBar", color: color || "#38bdf8", shape: "circle", text: label }};
+}}
+
 function buildTradeMarkers(t) {{
   const isLong = t.direction === "LONG";
+  const a = t.chart_annotations || {{}};
   const markers = [
     {{
       time: t.entry_time,
@@ -463,14 +579,37 @@ function buildTradeMarkers(t) {{
       text: `#${{t.trade_id}} ${{t.direction}} @ ${{t.entry_price.toFixed(5)}}`,
     }}
   ];
-  if (t.exit_time && (t.status === "TP_HIT" || t.status === "SL_HIT")) {{
-    const isWin = t.status === "TP_HIT";
+  const m1Nodes = [
+    [a.hook_start, "H0 — open Hook", "#94a3b8", isLong ? "belowBar" : "aboveBar"],
+    [a.hook_end, "T — Hook base", "#94a3b8", isLong ? "aboveBar" : "belowBar"],
+    [a.x_1 || a.node_1, "X1 — rally 1", "#38bdf8", isLong ? "belowBar" : "aboveBar"],
+    [a.y_1 || a.pullback_1, "Y1 — correction 1", "#c084fc", isLong ? "aboveBar" : "belowBar"],
+    [a.x_2 || a.node_2, "X2 — rally 2", "#38bdf8", isLong ? "belowBar" : "aboveBar"],
+    [a.y_2 || a.pullback_2, "Y2 — correction 2", "#c084fc", isLong ? "aboveBar" : "belowBar"],
+    [a.x_3 || a.node_3, "X3 — rally 3", "#38bdf8", isLong ? "belowBar" : "aboveBar"],
+    [a.y_3 || a.z, "Y3 / Z — correction 3", "#10b981", isLong ? "aboveBar" : "belowBar"],
+    [a.flag, "F — Flag", "#f59e0b", isLong ? "belowBar" : "aboveBar"],
+  ];
+  for (const [node, label, color, position] of m1Nodes) {{
+    const m = markerFromAnnotation(node, label, color, position);
+    if (m) markers.push(m);
+  }}
+  for (const partial of (t.partial_exits || [])) {{
+    markers.push({{
+      time: partial.time, position: isLong ? "aboveBar" : "belowBar",
+      color: "#22c55e", shape: "circle",
+      text: `PARTIAL ${{Math.round(partial.fraction * 100)}}% @ ${{Number(partial.price).toFixed(2)}}`,
+    }});
+  }}
+  if (t.exit_time && ["TP_HIT", "SL_HIT", "PARTIALS_COMPLETE"].includes(t.status)) {{
+    const netPositive = Number(t.pnl_r) >= 0;
+    const exitLabel = t.status === "TP_HIT" ? "TP" : (t.status === "SL_HIT" ? "SL" : "PARTIALS");
     markers.push({{
       time: t.exit_time,
-      position: isWin ? "aboveBar" : "belowBar",
-      color: isWin ? "#10b981" : "#f43f5e",
+      position: netPositive ? "aboveBar" : "belowBar",
+      color: netPositive ? "#10b981" : "#f43f5e",
       shape: "circle",
-      text: isWin ? `✅ TP (+${{t.pnl_r}}R)` : `❌ SL (${{t.pnl_r}}R)`,
+      text: `${{exitLabel}} / NET ${{t.pnl_r >= 0 ? "+" : ""}}${{t.pnl_r}}R`,
     }});
   }}
   return markers;
@@ -478,6 +617,51 @@ function buildTradeMarkers(t) {{
 
 function floorTo30Min(ts) {{
   return Math.floor(ts / 1800) * 1800;
+}}
+
+
+function buildM30Markers(t) {{
+  const a = (t.chart_annotations || {{}}).m30 || {{}};
+  const markers = [];
+  const labels = t.direction === "SHORT"
+    ? [[a.T, "T", "#94a3b8", "belowBar"], [a.N1, "N1", "#f43f5e", "aboveBar"],
+       [a.S1, "S1", "#64748b", "belowBar"], [a.N2, "N2", "#f43f5e", "aboveBar"],
+       [a.S2, "S2", "#64748b", "belowBar"], [a.N3, "N3 / HTF", "#f59e0b", "aboveBar"]]
+    : [[a.T, "T", "#94a3b8", "aboveBar"], [a.S1, "S1", "#10b981", "belowBar"],
+       [a.N1, "N1", "#64748b", "aboveBar"], [a.S2, "S2", "#10b981", "belowBar"],
+       [a.N2, "N2", "#64748b", "aboveBar"], [a.N3, "S3 / HTF", "#f59e0b", "belowBar"]];
+  for (const [node, label, color, position] of labels) {{
+    const m = markerFromAnnotation(node, label, color, position);
+    if (m) {{ m.time = floorTo30Min(m.time); markers.push(m); }}
+  }}
+  markers.push({{
+    time: floorTo30Min(t.entry_time), position: t.direction === "LONG" ? "belowBar" : "aboveBar",
+    color: "#38bdf8", shape: t.direction === "LONG" ? "arrowUp" : "arrowDown",
+    text: `#${{t.trade_id}} M1 Entry`
+  }});
+  return markers.sort((x, y) => x.time - y.time);
+}}
+
+function addAnnotationPriceLines(t) {{
+  const a = t.chart_annotations || {{}};
+  if (a.hook_864 && a.hook_864.price !== null && Number.isFinite(Number(a.hook_864.price))) {{
+    activePriceLines1m.push(c1.candleSeries.createPriceLine({{
+      price: Number(a.hook_864.price), color: "#eab308", lineWidth: 1,
+      lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible: true, title: "M1 Hook 86.4%"
+    }}));
+  }}
+  for (const p of (a.partial_targets || [])) {{
+    activePriceLines1m.push(c1.candleSeries.createPriceLine({{
+      price: Number(p.price), color: "#22c55e", lineWidth: 1,
+      lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible: true, title: p.label || "Partial TP"
+    }}));
+  }}
+  if (a.m30 && a.m30.projected_864) {{
+    activePriceLines30m.push(c30.candleSeries.createPriceLine({{
+      price: Number(a.m30.projected_864.price), color: "#eab308", lineWidth: 1,
+      lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible: true, title: "M30 86.4% final objective"
+    }}));
+  }}
 }}
 
 function renderTrade(idx) {{
@@ -496,23 +680,29 @@ function renderTrade(idx) {{
 
   counter.innerText = `سیگنال ${{currentIndex + 1}} از ${{trades.length}} (#${{t.trade_id}})`;
 
-  if (t.status === "TP_HIT") {{
-    badge.className = "badge badge-win";
-    badge.innerText = `✅ تارگت شد (+${{t.pnl_r}}R)`;
-  }} else if (t.status === "SL_HIT") {{
-    badge.className = "badge badge-loss";
-    badge.innerText = `❌ استاپ شد (${{t.pnl_r}}R)`;
+  if (t.status === "TP_HIT" || t.status === "SL_HIT" || t.status === "PARTIALS_COMPLETE") {{
+    const positive = Number(t.pnl_r) >= 0;
+    badge.className = positive ? "badge badge-win" : "badge badge-loss";
+    const exitName = t.status === "TP_HIT" ? "TP" : (t.status === "SL_HIT" ? "SL" : "Partial close");
+    badge.innerText = `${{exitName}} | نتیجه خالص: ${{t.pnl_r >= 0 ? "+" : ""}}${{t.pnl_r}}R`;
   }} else {{
     badge.className = "badge badge-open";
     badge.innerText = "⏳ باز مانده تا انتهای دیتا";
   }}
 
+  const hhrAssessed = Number((t.math_metrics || {{}}).hook_hook_rally_assessed || 0) > 0;
+  const confRows = Object.entries(t.confirmations || {{}}).map(([k, v]) => {{
+    const unknownHhr = k === "hook_hook_rally" && !hhrAssessed;
+    const label = unknownHhr ? "نامشخص؛ منبع قاعدهٔ عددی نداده" : (v ? "تأیید" : "تشخیصی/غایب");
+    const color = unknownHhr ? "#94a3b8" : (v ? "#34d399" : "#fbbf24");
+    return `<tr><td style="padding:3px 8px;">${{k}}</td><td style="padding:3px 8px;color:${{color}}">${{label}}</td></tr>`;
+  }}).join("");
   const confKeys = Object.entries(t.confirmations || {{}})
-    .filter(([_, v]) => Boolean(v))
-    .map(([k, _]) => k)
-    .join(" | ");
-
+    .filter(([_, v]) => Boolean(v)).map(([k, _]) => k).join(" | ");
   const notesHtml = (t.notes || []).map(n => `<li>${{n}}</li>`).join("");
+  const partialHtml = (t.partial_exits || []).map(p =>
+    `<li>${{p.time_str}} | ${{p.label || "خروج جزئی"}} | ${{Number(p.fraction * 100).toFixed(0)}}% @ ${{Number(p.price).toFixed(5)}} | ${{p.pnl_r >= 0 ? "+" : ""}}${{p.pnl_r}}R</li>`
+  ).join("");
 
   box.innerHTML = `
     <div style="display:flex; flex-wrap:wrap; gap:14px; font-family:monospace; font-size:13px; margin-bottom:6px;">
@@ -525,27 +715,22 @@ function renderTrade(idx) {{
       <span><b>زمان خروج:</b> ${{t.exit_time_str || "-"}} (${{t.duration_bars}} کندل)</span>
     </div>
     <div style="color:#38bdf8; font-weight:bold; margin-bottom:4px;">📌 ${{t.setup_explanation_fa}}</div>
-    <div style="color:#94a3b8; font-family:monospace; font-size:11px;">تأییدیه‌های فعال: ${{confKeys || "-"}}</div>
+    <div style="color:#94a3b8; font-family:monospace; font-size:11px; margin:6px 0;">تأییدیه‌های فعال: ${{confKeys || "-"}}</div>
+    <details style="margin:6px 0;"><summary style="cursor:pointer;color:#4ade80;">سوابق خروج جزئی (${{(t.partial_exits || []).length}})</summary><ul class="notes-list">${{partialHtml || "<li>خروج جزئی ثبت نشده است.</li>"}}</ul></details>
+    <details style="margin:6px 0;"><summary style="cursor:pointer;color:#38bdf8;">وضعیت تمام شروط و تأییدیه‌ها</summary>
+      <table style="width:100%;font-size:11px;border-collapse:collapse;direction:ltr;">${{confRows}}</table>
+    </details>
     <ul class="notes-list">${{notesHtml}}</ul>
   `;
 
   clearPriceLines();
   addTradePriceLines(c1.candleSeries, activePriceLines1m, t);
   addTradePriceLines(c30.candleSeries, activePriceLines30m, t);
+  addAnnotationPriceLines(t);
 
-  const markers1m = buildTradeMarkers(t);
+  const markers1m = buildTradeMarkers(t).sort((a, b) => a.time - b.time);
   c1.candleSeries.setMarkers(markers1m);
-
-  const markers30m = [
-    {{
-      time: floorTo30Min(t.entry_time),
-      position: t.direction === "LONG" ? "belowBar" : "aboveBar",
-      color: "#38bdf8",
-      shape: t.direction === "LONG" ? "arrowUp" : "arrowDown",
-      text: `#${{t.trade_id}} ${{t.direction}}`,
-    }}
-  ];
-  c30.candleSeries.setMarkers(markers30m);
+  c30.candleSeries.setMarkers(buildM30Markers(t));
 
   // زوم هوشمند روی محدوده معامله در 1 دقیقه و 30 دقیقه
   const endTs = t.exit_time || (t.entry_time + 1800);
@@ -597,14 +782,14 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--symbol", type=str, default="XAUUSD", help="نماد معاملاتی در متاتریدر (مثلاً XAUUSD یا EURUSD)")
+        parser.add_argument("--setup-mode", type=str, default="mtf_123flag", choices=["mtf_123flag", "super_scalp", "legacy_n_s"], help="پروفایل ستاپ: M30 third-leg + M1 123Flag، Super-Scalp مستقل یا مسیر قدیمی N/S")
         parser.add_argument("--bars", type=int, default=5000, help="تعداد کندل 1 دقیقه‌ای دریافتی از متاتریدر")
-        parser.add_argument("--window", type=int, default=220, help="طول پنجره کندل‌های 1 دقیقه ارسالی به bot.analyze_timeframe")
-        parser.add_argument("--step", type=int, default=1, help="گام حرکت روی کندل‌ها (1 = شبیه‌سازی کامل کندل‌به‌کندل)")
-        parser.add_argument("--rf-retrain-interval", type=int, default=10, help="آموزش مجدد Random Forest هر چند تحلیل؛ 1 یعنی هر کندل")
+        parser.add_argument("--step", type=int, default=1, help="برای همسانی زنده فقط مقدار 1 مجاز است")
         parser.add_argument("--cooldown", type=int, default=3, help="حداقل فاصله کندلی بین دو سیگنال متوالی")
         parser.add_argument("--allow-overlapping", action="store_true", help="اجازه باز شدن معامله جدید قبل از بسته شدن معامله قبلی")
-        parser.add_argument("--save-rf-model", "--train-nn", dest="train_rf", action="store_true", help="ذخیره مدل کمکی Random Forest در انتهای بک‌تست")
-        parser.add_argument("--model-path", type=str, default="models/nds_rf_XAUUSD_l_state.joblib", help="مسیر فایل مسیر مدل Random Forest")
+        parser.add_argument("--train-nn", action="store_true", help="سازگاری عقب‌رو: ذخیره مدل RF در انتهای بک‌تست")
+        parser.add_argument("--model-path", type=str, default=None, help="مسیر پایهٔ مدل RF (پیش‌فرض: مسیر اختصاصی backtest برای نماد)")
+        parser.add_argument("--runtime-state", type=str, default=None, help="مسیر ذخیرهٔ state افزایشی بک‌تست (جدا از state زنده)")
         parser.add_argument("--output", type=str, default="backtest_reports/nds_scalp_report.html", help="مسیر فایل خروجی HTML")
         parser.add_argument("--no-browser", action="store_true", help="عدم باز کردن خودکار مرورگر پس از پایان بکتست")
 
@@ -622,20 +807,21 @@ class Command(BaseCommand):
             if not info.visible:
                 mt5.symbol_select(symbol, True)
 
-            rates_1m = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_M1, 0, bars_1m)
+            # MT5 position 0 is the still-forming candle; decisions use closed bars only.
+            rates_1m = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_M1, 1, bars_1m)
             if rates_1m is None or len(rates_1m) == 0:
                 raise CommandError(f"دیتای 1 دقیقه‌ای برای {symbol} از متاتریدر دریافت نشد.")
 
-            # تعداد کندل 30 دقیقه‌ای متناسب با بازه 1 دقیقه + حاشیه تاریخچه قبلی
-            bars_30m = max(int(bars_1m / 30) + 250, 300)
-            rates_30m = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_M30, 0, bars_30m)
+            # Fetch the complete M30 coverage corresponding to the requested M1 range.
+            bars_30m = max(2, int(math.ceil(bars_1m / 30.0)) + 2)
+            rates_30m = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_M30, 1, bars_30m)
             if rates_30m is None or len(rates_30m) == 0:
                 raise CommandError(f"دیتای 30 دقیقه‌ای برای {symbol} از متاتریدر دریافت نشد.")
         finally:
             mt5.shutdown()
 
         def to_candle_list(rates) -> list[Candle]:
-            df = pd.DataFrame(rates)
+            df = pd.DataFrame(rates).sort_values("time").drop_duplicates(subset=["time"], keep="last").reset_index(drop=True)
             vol_col = "tick_volume" if "tick_volume" in df.columns else ("real_volume" if "real_volume" in df.columns else None)
             vols = df[vol_col].astype(float).tolist() if vol_col else [1.0] * len(df)
             raw_times = df["time"].astype(int).tolist()
@@ -684,7 +870,7 @@ class Command(BaseCommand):
         line = (
             f"Backtest  [{bar}] {pct:6.2f}%  "
             f"({current}/{total})  Signals: {signals_count}  "
-            f"{speed:,.2f} bar/s  ETA: {eta:4.1f}s"
+            f"{speed:,.0f} bar/s  ETA: {eta:4.1f}s"
         )
         # پاک کردن کامل خط فعلی در ترمینال‌های ANSI و بازگشت به ابتدای خط
         sys.stdout.write(f"\x1b[2K\r{line}")
@@ -694,15 +880,19 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         symbol: str = options["symbol"]
         bars_1m: int = options["bars"]
-        window: int = max(options["window"], 60)
-        step: int = max(options["step"], 1)
+        requested_step = int(options["step"])
+        if requested_step != 1:
+            raise CommandError("برای همسانی اجرای زنده و بک‌تست، --step فقط باید 1 باشد.")
         cooldown: int = max(options["cooldown"], 1)
         allow_overlapping: bool = options["allow_overlapping"]
-        train_rf: bool = options["train_rf"]
-        model_path: str = options["model_path"]
+        train_nn: bool = options["train_nn"]
+        model_path: str = options["model_path"] or f"backtest_states/nds_rf_{symbol}_state"
+        runtime_state_path: str = options["runtime_state"] or f"backtest_states/nds_runtime_{symbol}_state.json"
         output_path: str = options["output"]
         no_browser: bool = options["no_browser"]
+        setup_mode: str = options["setup_mode"]
         analyzed_calls = 0
+        rejection_counts: dict[str, Counter[str]] = {"LONG": Counter(), "SHORT": Counter()}
 
         self.stdout.write(self.style.NOTICE(f"📥 دریافت {bars_1m} کندل 1 دقیقه و کندل‌های 30 دقیقه برای {symbol} از متاتریدر..."))
         candles_1m, candles_30m = self._fetch_mt5_candles(symbol, bars_1m)
@@ -711,72 +901,41 @@ class Command(BaseCommand):
             self.style.SUCCESS(f"✅ دیتای دریافت‌شده: {total_1m} کندل 1Min و {len(candles_30m)} کندل 30Min.")
         )
 
-        if total_1m <= window + 5:
-            raise CommandError(f"تعداد کندل دریافتی ({total_1m}) باید بیشتر از window ({window}) باشد.")
+        if total_1m < 1:
+            raise CommandError("هیچ کندل بسته‌شده‌ای برای بک‌تست دریافت نشد.")
 
-        rf_retrain_interval = max(1, int(options["rf_retrain_interval"]))
-        bot = NDSSuperScalpBot(
-            cfg=NDSConfig(scalp_timeframe="1Min", rf_retrain_interval=rf_retrain_interval), sinks=[]
-        )
-        self.stdout.write(f"🧠 Random Forest: آموزش مجدد هر {rf_retrain_interval} تحلیل؛ گام بک‌تست={step} کندل.")
-        if os.path.exists(model_path):
+        bot = NDSSuperScalpBot(cfg=NDSConfig(scalp_timeframe="1Min", setup_mode=setup_mode), sinks=[])
+        if os.path.exists(model_path) or os.path.exists(f"{model_path}.joblib"):
             if bot.rf_model.load_state(model_path):
-                self.stdout.write(f"🧠 مدل Random Forest قبلی از {model_path} بارگذاری شد.")
+                self.stdout.write(f"🧠 مدل قبلی Random Forest از {model_path} بارگذاری شد.")
 
         ts_30m = [c.timestamp.timestamp() for c in candles_30m]
+        htf_cursor = 0
 
         trades: list[BacktestTrade] = []
         open_positions: list[tuple[int, BacktestTrade]] = []  # (entry_bar_idx, trade)
         last_signal_bar = -cooldown - 1
 
-        sim_total = total_1m - window
+        sim_total = total_1m
         start_time = time.perf_counter()
         last_render_time = 0.0
         update_interval = max(sim_total // 100, 10)
 
-        for idx in range(window, total_1m):
+        for idx in range(total_1m):
             c_now = candles_1m[idx]
             now_ts = int(c_now.timestamp.timestamp())
 
             # ۱) بررسی برخورد کندل فعلی به SL یا TP معاملات باز (بدون Look-Ahead Bias)
             still_open: list[tuple[int, BacktestTrade]] = []
             for entry_idx, tr in open_positions:
-                if idx <= entry_idx:
-                    still_open.append((entry_idx, tr))
-                    continue
-
-                is_long = tr.direction == "LONG"
-                risk_dist = abs(tr.entry_price - tr.stop_loss)
-                if risk_dist <= 0:
-                    risk_dist = 1e-6
-
-                hit_sl = (c_now.low <= tr.stop_loss) if is_long else (c_now.high >= tr.stop_loss)
-                hit_tp = (c_now.high >= tr.take_profit) if is_long else (c_now.low <= tr.take_profit)
-
-                # در صورت برخورد هم‌زمان در یک کندل، اولویت محافظه‌کارانه با SL است
-                if hit_sl:
-                    tr.status = "SL_HIT"
-                    tr.exit_time = now_ts
-                    tr.exit_time_str = c_now.timestamp.strftime("%Y-%m-%d %H:%M")
-                    tr.exit_price = tr.stop_loss
-                    tr.pnl_points = round((tr.stop_loss - tr.entry_price) if is_long else (tr.entry_price - tr.stop_loss), 6)
-                    tr.pnl_r = -1.0
-                    tr.duration_bars = idx - entry_idx
-                elif hit_tp:
-                    tr.status = "TP_HIT"
-                    tr.exit_time = now_ts
-                    tr.exit_time_str = c_now.timestamp.strftime("%Y-%m-%d %H:%M")
-                    tr.exit_price = tr.take_profit
-                    tr.pnl_points = round((tr.take_profit - tr.entry_price) if is_long else (tr.entry_price - tr.take_profit), 6)
-                    tr.pnl_r = round(abs(tr.take_profit - tr.entry_price) / risk_dist, 2)
-                    tr.duration_bars = idx - entry_idx
-                else:
+                closed_now = process_open_trade_bar(tr, c_now, idx, entry_idx)
+                if not closed_now:
                     still_open.append((entry_idx, tr))
 
             open_positions = still_open
 
-            # ۲) اجرای تحلیل ربات روی پنجره کندل‌های تا لحظه idx (بدون ارسال تلگرام یا ذخیره دیتابیس)
-            processed = idx - window + 1
+            # ۲) تغذیهٔ کندل بسته‌شده از همان API افزایشی که باید در اجرای زنده استفاده شود.
+            processed = idx + 1
             is_last = idx == total_1m - 1
             last_render_time = self._print_progress(
                 current=processed,
@@ -787,29 +946,41 @@ class Command(BaseCommand):
                 force=is_last,
             )
 
-            if (idx - window) % step != 0:
-                continue
-
-            if not allow_overlapping and open_positions:
-                continue
-
-            if (idx - last_signal_bar) < cooldown:
-                continue
-
-            ltf_slice = candles_1m[idx - window + 1 : idx + 1]
-            # فقط کندل‌های 30 دقیقه‌ای که تا زمان کندل جاری کاملاً بسته شده‌اند.
+            # Only newly completed M30 candles are handed to the stream updater.
+            # It merges them into persistent HTF history, just like the live task.
             htf_cutoff = c_now.timestamp.timestamp() - (30 * 60)
             htf_end = bisect_right(ts_30m, htf_cutoff)
-            htf_slice = candles_30m[max(0, htf_end - 120) : htf_end] if htf_end > 0 else None
+            htf_new = candles_30m[htf_cursor:htf_end] if htf_end > htf_cursor else []
+            htf_cursor = max(htf_cursor, htf_end)
 
-            sigs: list[ScalpSignal] = bot.analyze_timeframe(
+            # The current NDS engine's adaptive BIC polynomial selector requires
+            # at least 4 finite observations. Feed every closed candle into the
+            # stream state, but defer analysis until that minimum history exists.
+            # This keeps the engine unchanged and avoids predict() attempting a
+            # polynomial fit on the first one to three bars.
+            evaluate_now = processed >= 4
+
+            # Collect one rejection reason per evaluated bar and direction.
+            # Clear stale reasons so accepted setups are not counted as old rejections.
+            bot.last_rejections.clear()
+            sigs: list[ScalpSignal] | None = bot.update_closed_candle(
                 symbol=symbol,
                 timeframe="1Min",
-                ltf_candles=ltf_slice,
-                htf_candles=htf_slice,
+                candle=c_now,
+                htf_candles=htf_new,
+                evaluate=evaluate_now,
             )
-            analyzed_calls += 1
-            if sigs:
+            if evaluate_now:
+                analyzed_calls += 1
+            for side, reason in bot.last_rejections.items():
+                if side in rejection_counts:
+                    rejection_counts[side][reason] += 1
+
+            # Execution policy is applied after analysis; engine state still advances
+            # on every closed candle, even while an earlier trade remains open.
+            execution_allowed = allow_overlapping or not open_positions
+            execution_allowed = execution_allowed and (idx - last_signal_bar) >= cooldown
+            if sigs and execution_allowed:
               for sig in sigs:
                 if sig is not None:
                     trade_obj = BacktestTrade(
@@ -829,6 +1000,8 @@ class Command(BaseCommand):
                         math_metrics=dict(sig.math_metrics),
                         notes=list(sig.notes),
                         setup_explanation_fa=build_setup_explanation_fa(sig),
+                        chart_annotations=dict(sig.chart_annotations),
+                        partial_targets=[dict(p, filled=False) for p in sig.chart_annotations.get("partial_targets", [])],
                     )
                     trades.append(trade_obj)
                     open_positions.append((idx, trade_obj))
@@ -837,9 +1010,46 @@ class Command(BaseCommand):
         sys.stdout.write("")
         elapsed_total = time.perf_counter() - start_time
 
-        if train_rf:
+        # Structured diagnostics explain why zero-signal backtests did not qualify.
+        ltf_detector = bot._stream_node_detectors.get((symbol, "1MIN"))
+        htf_detector = bot._stream_htf_node_detectors.get((symbol, bot.cfg.trend_timeframe.upper()))
+        self.stdout.write("\n" + "=" * 64)
+        self.stdout.write(f"🔎 عیب‌یابی تشخیص ستاپ و وضعیت آموزش مدل | setup_mode={setup_mode}")
+        self.stdout.write("=" * 64)
+        self.stdout.write(
+            f"• نودهای LTF: HIGH={len(ltf_detector.highs) if ltf_detector else 0}, "
+            f"LOW={len(ltf_detector.lows) if ltf_detector else 0}"
+        )
+        self.stdout.write(
+            f"• نودهای HTF: HIGH={len(htf_detector.highs) if htf_detector else 0}, "
+            f"LOW={len(htf_detector.lows) if htf_detector else 0}"
+        )
+        self.stdout.write(
+            f"• RF: model_fitted={bot.rf_model.model is not None}, "
+            f"trained_steps={bot.rf_model.trained_steps}, "
+            f"validation_samples={bot.rf_model.validation_samples}, "
+            f"features={bot.rf_model.feature_count}, "
+            f"degree={bot.rf_model.poly_degree}, "
+            f"error_norm={bot.rf_model.last_error_norm:.4f}"
+        )
+        for side in ("LONG", "SHORT"):
+            total_rejects = sum(rejection_counts[side].values())
+            self.stdout.write(f"• دلایل رد {side} (مجموع {total_rejects}):")
+            if rejection_counts[side]:
+                for reason, count in rejection_counts[side].most_common(12):
+                    pct = (100.0 * count / total_1m) if total_1m else 0.0
+                    self.stdout.write(f"    - {reason}: {count} بار ({pct:.1f}% کندل‌ها)")
+            else:
+                self.stdout.write("    - بدون رد ثبت‌شده؛ مسیر ستاپ باید جداگانه بررسی شود.")
+        self.stdout.write("=" * 64)
+
+        if train_nn:
             bot.rf_model.save_state(model_path)
-            self.stdout.write(self.style.SUCCESS(f"مدل کمکی Random Forest در {model_path} ذخیره شد."))
+            self.stdout.write(self.style.SUCCESS(f"🧠 مدل Random Forest در {model_path} ذخیره شد."))
+
+        # Save complete stream history, node/signal de-duplication, Kalman and RF state.
+        bot.save_runtime_state(runtime_state_path)
+        self.stdout.write(self.style.SUCCESS(f"💾 state افزایشی موتور در {runtime_state_path} ذخیره شد."))
 
         metrics = compute_backtest_metrics(trades)
 
@@ -848,8 +1058,10 @@ class Command(BaseCommand):
         self.stdout.write("=" * 64)
         self.stdout.write(f"• کل سیگنال‌های صادرشده:     {metrics['total_signals']}")
         self.stdout.write(f"• معاملات بسته‌شده:         {metrics['closed_trades']} (باز مانده: {metrics['open_trades']})")
-        self.stdout.write(f"• تارگت‌شده (TP):           {metrics['wins']}")
-        self.stdout.write(f"• استاپ‌شده (SL):           {metrics['losses']}")
+        self.stdout.write(f"• خروج نهایی با TP:         {metrics['tp_exits']}")
+        self.stdout.write(f"• خروج نهایی با SL:         {metrics['sl_exits']}")
+        self.stdout.write(f"• معاملات مثبت/منفی خالص:   {metrics['wins']} / {metrics['losses']}")
+        self.stdout.write(f"• خروج‌های جزئی ثبت‌شده:    {metrics['partial_exit_fills']}")
         self.stdout.write(f"• وین‌ریت (Win Rate):        {metrics['win_rate_pct']}%")
         self.stdout.write(f"• پرافیت فکتور (PF):        {metrics['profit_factor']}")
         self.stdout.write(f"• برآیند خالص (Net R):      {metrics['net_r']} R")
@@ -858,7 +1070,8 @@ class Command(BaseCommand):
         self.stdout.write(f"• بیشترین دراودان (Max DD):  {metrics['max_drawdown_pct']}% (${metrics['max_drawdown_usd']})")
         self.stdout.write(f"• حداکثر برد/باخت متوالی:    {metrics['max_consec_wins']} / {metrics['max_consec_losses']}")
         self.stdout.write("=" * 64 + "")
-        self.stdout.write(f"• تعداد دفعات اجرای analyze_timeframe: {analyzed_calls}")
+        self.stdout.write(f"• تعداد کندل‌های ارزیابی‌شده: {analyzed_calls}")
+        self.stdout.write(f"• تاریخچهٔ کامل پردازش‌شده: {total_1m} کندل (بدون پنجرهٔ ثابت)")
         self.stdout.write("=" * 64 + "")
 
         self.stdout.write("🎨 در حال ساخت چارت‌های Heikin Ashi (1Min و 30Min) با Lightweight Charts...")

@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import threading
+from datetime import timedelta
 from typing import Optional
 
 import numpy as np
@@ -13,6 +14,7 @@ from bot_app.services.market_data_service import (
     TREND_TFS_FOR,
     norm_tf,
     prepare_and_update_candles,
+    _timeframe_seconds,
 )
 from bot_app.services.notification_service import enqueue_signal_for_notification
 from nds_bot.nds_engine import (
@@ -34,13 +36,22 @@ def _parse_env_bool(value) -> bool:
 SEND_TELEGRAM_SIGNALS = config("SEND_TELEGRAM_SIGNALS", default=True, cast=_parse_env_bool)
 ACTIVE_VIRTUAL_TRADER = config("ACTIVE_VIRTUAL_TRADER", default=True, cast=_parse_env_bool)
 
-_LAST_PROCESSED_BAR: dict[str, str] = {}
 _BOT_INSTANCES: dict[str, NDSSuperScalpBot] = {}
 _BOT_EXECUTION_LOCKS: dict[str, threading.RLock] = {}
 _BOT_REGISTRY_LOCK = threading.Lock()
 
 def _bot_key(model_path: Optional[str]) -> str:
     return os.path.abspath(model_path) if model_path else "__default__"
+
+
+def _runtime_state_path(model_path: Optional[str]) -> str:
+    if not model_path:
+        return "models/nds_runtime_default_state.json"
+    folder, filename = os.path.split(model_path)
+    stem = os.path.splitext(filename)[0]
+    stem = stem.replace("nds_rf_", "nds_runtime_", 1)
+    return os.path.join(folder, f"{stem}_state.json" if not stem.endswith("_state") else f"{stem}.json")
+
 
 def _get_nds_bot(model_path: Optional[str]) -> NDSSuperScalpBot:
     key = _bot_key(model_path)
@@ -49,7 +60,11 @@ def _get_nds_bot(model_path: Optional[str]) -> NDSSuperScalpBot:
         if bot is None:
             cfg = NDSConfig()
             bot = NDSSuperScalpBot(cfg=cfg, sinks=[])
-            if model_path and bot.rf_model.load_state(model_path):
+            runtime_path = _runtime_state_path(model_path)
+            if os.path.exists(runtime_path):
+                bot.load_runtime_state(runtime_path)
+                logger.info("📂 Loaded persistent NDS runtime state from %s", runtime_path)
+            elif model_path and bot.rf_model.load_state(model_path):
                 logger.info(
                     "📂 Loaded NDS auxiliary Random Forest state from %s (steps=%d)",
                     model_path,
@@ -87,15 +102,21 @@ def _sync_bot_runtime_state(bot: NDSSuperScalpBot) -> None:
     )
 
 
-def _load_candles_from_db(symbol: str, tf: str, limit: int) -> list[Candle]:
-    qs = (
-        MarketCandle.objects.filter(symbol=symbol, timeframe=tf)
-        .order_by("-open_time")[:limit]
-    )
-    rows = list(qs)
-    if not rows:
-        return []
-    rows.reverse()
+def _load_candles_from_db(
+    symbol: str,
+    tf: str,
+    limit: Optional[int] = None,
+    after=None,
+) -> list[Candle]:
+    qs = MarketCandle.objects.filter(symbol=symbol, timeframe=tf)
+    if after is not None:
+        qs = qs.filter(open_time__gt=after)
+        rows = list(qs.order_by("open_time"))
+    elif limit is not None:
+        rows = list(qs.order_by("-open_time")[:limit])
+        rows.reverse()
+    else:
+        rows = list(qs.order_by("open_time"))
     return [
         Candle(
             timestamp=r.open_time,
@@ -214,62 +235,104 @@ def run_market_ai_analysis_task(
     htf_candles: Optional[int] = None,
 ):
     model_path = f"models/nds_rf_{symbol}_state.joblib"
+    runtime_path = _runtime_state_path(model_path)
 
     close_old_connections()
     ltf = norm_tf(time_frame)
     trend_tfs = TREND_TFS_FOR.get(ltf, [])
     htf = trend_tfs[0] if trend_tfs else "M30"
 
-    ltf_limit = int(ltf_candles or os.getenv("NDS_LTF_CANDLES", "1500"))
-    htf_limit = int(htf_candles or os.getenv("NDS_HTF_CANDLES", "800"))
+    # Bootstrap count is only used when the database/runtime state is empty.
+    # There is no rolling history cap after initialization: every later closed bar
+    # is appended to the persistent stream state.
+    ltf_bootstrap = int(ltf_candles or os.getenv("NDS_LTF_BOOTSTRAP_CANDLES", "10000"))
+    htf_bootstrap = int(htf_candles or os.getenv("NDS_HTF_BOOTSTRAP_CANDLES", "10000"))
 
     try:
         updated = prepare_and_update_candles(
             symbol=symbol,
             time_frame=ltf,
-            full_limit=ltf_limit,
-            short_limit=min(300, ltf_limit),
+            full_limit=ltf_bootstrap,
+            short_limit=300,
+            trend_full_limit=htf_bootstrap,
         )
         if not updated:
             logger.warning("⚠️ Candle update failed for %s [%s]; skipping analysis.", symbol, ltf)
             return
 
-        ltf_candle_objs = _load_candles_from_db(symbol=symbol, tf=ltf, limit=ltf_limit)
-        htf_candle_objs = _load_candles_from_db(symbol=symbol, tf=htf, limit=htf_limit) if htf else []
-
-        if not ltf_candle_objs:
-            logger.info("ℹ️ No candles available for %s [%s]", symbol, ltf)
-            return
-
         bot = _get_nds_bot(model_path=model_path)
+        all_signals: list[ScalpSignal] = []
         with _get_bot_execution_lock(model_path):
-            bar_key = f"{symbol}:{ltf}:{ltf_candle_objs[-1].timestamp.isoformat()}"
-            if _LAST_PROCESSED_BAR.get(f"{symbol}:{ltf}") == bar_key:
-                logger.info("ℹ️ Already processed latest bar for %s [%s]; skipping.", symbol, ltf)
-                return
-            _LAST_PROCESSED_BAR[f"{symbol}:{ltf}"] = bar_key
-
             _sync_bot_runtime_state(bot)
-            sigs: list[ScalpSignal] = bot.analyze_timeframe(
-                symbol=symbol,
-                timeframe=ltf,
-                ltf_candles=ltf_candle_objs,
-                htf_candles=htf_candle_objs or None,
+            ltf_key = (symbol, ltf.upper())
+            htf_key = (symbol, htf.upper())
+            ltf_state = bot._stream_ltf.get(ltf_key, [])
+            htf_state = bot._stream_htf.get(htf_key, [])
+            htf_seconds = _timeframe_seconds(htf)
+
+            if not ltf_state:
+                # First boot: seed from all closed candles currently in the DB.
+                ltf_history = _load_candles_from_db(symbol=symbol, tf=ltf, limit=None)
+                htf_history = _load_candles_from_db(symbol=symbol, tf=htf, limit=None)
+                if not ltf_history:
+                    logger.info("ℹ️ No candles available for %s [%s]", symbol, ltf)
+                    return
+                last_ltf_open = ltf_history[-1].timestamp
+                htf_history = [
+                    c for c in htf_history
+                    if c.timestamp + timedelta(seconds=htf_seconds) <= last_ltf_open
+                ]
+                sigs = bot.seed_stream(
+                    symbol=symbol,
+                    timeframe=ltf,
+                    ltf_history=ltf_history,
+                    htf_history=htf_history,
+                    evaluate_last=True,
+                )
+                if sigs:
+                    all_signals.extend(sigs)
+            else:
+                # Only read bars newer than the last persisted timestamp.
+                new_ltf = _load_candles_from_db(
+                    symbol=symbol, tf=ltf, after=ltf_state[-1].timestamp)
+                htf_after = htf_state[-1].timestamp if htf_state else None
+                new_htf = _load_candles_from_db(
+                    symbol=symbol, tf=htf, after=htf_after)
+                for bar in new_ltf:
+                    # Respect the exact HTF close boundary at this LTF open timestamp.
+                    available_htf = [
+                        c for c in new_htf
+                        if c.timestamp + timedelta(seconds=htf_seconds) <= bar.timestamp
+                    ]
+                    sigs = bot.update_closed_candle(
+                        symbol=symbol,
+                        timeframe=ltf,
+                        candle=bar,
+                        htf_candles=available_htf,
+                        evaluate=True,
+                    )
+                    if sigs:
+                        all_signals.extend(sigs)
+
+            bot.save_runtime_state(runtime_path)
+            ltf_count = len(bot._stream_ltf.get(ltf_key, []))
+            htf_count = len(bot._stream_htf.get(htf_key, []))
+            logger.info(
+                "NDS stream updated: %s [%s], LTF=%d HTF=%d, newly generated signals=%d",
+                symbol, ltf, ltf_count, htf_count, len(all_signals),
             )
-            # ذخیره وضعیت مدل ترکیبی حتی وقتی سیگنالی صادر نشود (چون train_step داخل analyze_timeframe اجرا شده است)
-            bot.rf_model.save_state(model_path)
-        
-        if sigs is None:
+
+        if not all_signals:
             return
 
         _persist_and_notify_signal(
             symbol=symbol,
             ltf=ltf,
             htf=htf,
-            sigs=sigs,
-            ltf_count=len(ltf_candle_objs),
-            htf_count=len(htf_candle_objs),
-            model_path=model_path
+            sigs=all_signals,
+            ltf_count=ltf_count,
+            htf_count=htf_count,
+            model_path=model_path,
         )
     except Exception as e:
         logger.exception("❌ Error in run_market_ai_analysis_task (%s, %s): %s", symbol, time_frame, e)

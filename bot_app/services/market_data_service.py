@@ -218,8 +218,10 @@ def _fetch_and_save(symbol: str, tf: str, limit: int) -> bool:
     return True
 
 
-def _needed_limit(symbol: str, tf: str, full_limit: int, default_min: int = 50, max_limit: int = 10000) -> int:
-    """تعداد کندل لازم بر اساس فاصله‌ی زمانی از آخرین کندل دیتابیس (برای جبران خاموشی ربات)."""
+def _needed_limit(
+    symbol: str, tf: str, full_limit: int, default_min: int = 50, max_limit: int | None = None
+) -> int:
+    """Required broker fetch count; optionally capped only when caller requests it."""
     tf_key = str(tf).strip().upper()
     tf_mins = TF_MINUTES.get(tf_key, 1)
 
@@ -238,19 +240,28 @@ def _needed_limit(symbol: str, tf: str, full_limit: int, default_min: int = 50, 
 
     gap_minutes = max(0.0, (now - last_time).total_seconds() / 60.0)
     needed = int(gap_minutes // max(tf_mins, 1)) + default_min
-    return min(max(needed, default_min), max_limit)
+    required = max(needed, default_min)
+    return min(required, max_limit) if max_limit is not None else required
 
 
-def prepare_and_update_candles(symbol: str, time_frame: str, full_limit: int = 1500, short_limit: int = 50) -> bool:
+def prepare_and_update_candles(
+    symbol: str,
+    time_frame: str,
+    full_limit: int = 10000,
+    short_limit: int = 300,
+    trend_full_limit: int = 10000,
+) -> bool:
     """آپدیت کندل‌های تایم‌فریم ورود و تایم‌فریم روند مرتبط با جبران خاموشی."""
     ltf = norm_tf(time_frame)
-    ltf_limit = _needed_limit(symbol, ltf, full_limit=full_limit, default_min=short_limit, max_limit=10000)
+    ltf_limit = _needed_limit(symbol, ltf, full_limit=full_limit, default_min=short_limit, max_limit=None)
     logger.info("📊 LTF (%s): درخواست %d کندل برای جبران/آپدیت", ltf, ltf_limit)
     if not _fetch_and_save(symbol, ltf, ltf_limit):
         return False
 
     for tf in TREND_TFS_FOR.get(ltf, []):
-        trend_limit = _needed_limit(symbol, tf, full_limit=800, default_min=50, max_limit=5000)
+        trend_limit = _needed_limit(
+            symbol, tf, full_limit=trend_full_limit, default_min=50, max_limit=None
+        )
         logger.info("📊 Trend TF (%s): درخواست %d کندل", tf, trend_limit)
         if not _fetch_and_save(symbol, tf, trend_limit):
             return False

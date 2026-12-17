@@ -15,7 +15,7 @@ from bot_app.loops.worker import start_ai_analysis_job,shutdown_ai_jobs,start_no
 from bot_app.models import TelegramUser,MarketCandle
 
 logger = logging.getLogger(__name__)
-ACTIVE_NDS_SIGNAL = config("ACTIVE_NDS_SIGNALS",True)
+ACTIVE_NDS_SIGNAL = config("ACTIVE_NDS_SIGNALS",default=True, cast= bool)
 
 
 
