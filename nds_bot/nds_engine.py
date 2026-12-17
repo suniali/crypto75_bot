@@ -755,12 +755,21 @@ def evaluate_piecewise_trend_pullback_continuity(
         if y_seg.size < 2 or not np.all(np.isfinite(y_seg)):
             continue
         t_norm = np.linspace(0.0, 1.0, y_seg.size)
-        degree = min(model.poly_degree, y_seg.size - 1)
-        coeffs = np.polyfit(t_norm, y_seg, degree)
-        segment_start_vals.append(float(np.polyval(coeffs, 0.0)))
-        segment_end_vals.append(float(np.polyval(coeffs, 1.0)))
-        derivative = np.polyder(coeffs)
-        slopes.append(float(np.polyval(derivative, 0.5) / max(i_end - i_start, 1)))
+        # Fit in a Chebyshev basis on a scaled [0, 1] domain. This is
+        # substantially better conditioned than the power-basis Vandermonde
+        # fit used by np.polyfit, especially for higher polynomial degrees.
+        requested_degree = model.poly_degree
+        if requested_degree is None:
+            requested_degree = min(3, y_seg.size - 1)
+        degree = min(max(int(requested_degree), 1), y_seg.size - 1)
+        fitted = np.polynomial.Chebyshev.fit(
+            t_norm, y_seg, degree, domain=[0.0, 1.0]
+        )
+        segment_start_vals.append(float(fitted(0.0)))
+        segment_end_vals.append(float(fitted(1.0)))
+        slopes.append(
+            float(fitted.deriv()(0.5) / max(i_end - i_start, 1))
+        )
 
     if len(segment_end_vals) < 2:
         return False, 0.0, slopes
