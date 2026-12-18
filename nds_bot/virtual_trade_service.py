@@ -15,7 +15,7 @@ from bot_app.services.mt5_service import (
     calculate_position_floating_pnl,
     get_symbol_pricing_specs,
 )
-from nds_bot.nds_engine import Direction, ScalpSignal
+from nds_bot.nds_engine import Direction, NDSSignal
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +96,6 @@ def _apply_pnl_to_profile(profile: BotProfile, pnl_delta: Decimal) -> None:
 
 
 def _get_explicit_point_value(vt: Optional[VirtualTrade], profile: Optional[BotProfile]) -> Optional[Decimal]:
-    """در صورت وجود نرخ صریح ارزش هر واحد قیمت برای هر لات، آن را برمی‌گرداند."""
     if vt is not None:
         direct_val = getattr(vt, "point_value_per_lot", None)
         if direct_val is not None and _to_decimal(direct_val) > MONEY_ZERO:
@@ -171,8 +170,7 @@ def _calc_leg_pnl(
     return (price_diff * vol * pv).quantize(TWO_DECIMALS, rounding=ROUND_HALF_UP)
 
 
-def _get_or_create_bot_profile(sig: ScalpSignal) -> BotProfile:
-    """انتخاب پروفایل فعال یا ساخت پروفایل پیش‌فرض هماهنگ با موجودی اولیه."""
+def _get_or_create_bot_profile(sig: NDSSignal) -> BotProfile:
     initial_bal = MONEY_ZERO
     if isinstance(sig.math_metrics, dict):
         initial_bal = _to_decimal(sig.math_metrics.get("dva_account_balance"), Decimal("100.00"))
@@ -192,7 +190,7 @@ def _get_or_create_bot_profile(sig: ScalpSignal) -> BotProfile:
 
             if profile is None:
                 profile = BotProfile.objects.create(
-                    name="NDS_SUPER_SCALP_BOT",
+                    name="NDS_M30_BOT",
                     initial_balance=initial_bal,
                     balance=initial_bal,
                     peak_balance=initial_bal,
@@ -202,12 +200,10 @@ def _get_or_create_bot_profile(sig: ScalpSignal) -> BotProfile:
 
     return _run_with_db_retry(_op)
 
-
 def open_virtual_trade_from_signal(
-    sig: ScalpSignal,
+    sig: NDSSignal,
     decision_log: Optional[TradeDecisionLog] = None,
 ) -> VirtualTrade:
-    """ثبت ورود مجازی در دیتابیس بدون خروج پله‌ای و بدون ارسال دستور به متاتریدر."""
     side = "BUY" if sig.direction == Direction.LONG else "SELL"
     entry_d = _to_decimal(sig.entry_price, ZERO)
     sl_d = _to_decimal(sig.stop_loss, ZERO)
@@ -244,8 +240,9 @@ def open_virtual_trade_from_signal(
     return _run_with_db_retry(_create_op)
 
 
+
+
 def _fetch_latest_market_price(symbol: str, timeframe: str, side: str = "BUY"):
-    """بازگرداندن (high_price, low_price, exit_price) بر اساس جهت معامله و آخرین کندل."""
     is_buy = (side or "").upper() in ("BUY", "LONG")
     live_price = None
     try:
@@ -286,9 +283,6 @@ def process_virtual_trade_tick(
     low_p: Decimal,
     live_price: Decimal | None = None,
 ) -> str:
-    """
-    پایش یک معامله مجازی با خروج تک‌مرحله‌ای روی حد ضرر (SL) یا تارگت نهایی انجین (take_profit):
-    """
     if live_price is not None and live_price > ZERO:
         high_p = max(high_p, live_price)
         low_p = min(low_p, live_price)
@@ -316,7 +310,6 @@ def process_virtual_trade_tick(
                 vt.save(update_fields=["remaining_volume", "status", "closed_at"])
                 return "DONE"
 
-            # 1) بررسی حد ضرر
             sl_d = _to_decimal(vt.stop_loss, ZERO)
             if sl_d > ZERO:
                 hit_sl = (low_p <= sl_d) if is_buy else (high_p >= sl_d)
@@ -346,7 +339,6 @@ def process_virtual_trade_tick(
                         vt.decision_log.save(update_fields=["result_status", "net_profit"])
                     return "DONE"
 
-            # 2) بررسی تارگت نهایی تعریف‌شده در انجین
             tp_d = _to_decimal(vt.take_profit, ZERO)
             if tp_d > ZERO:
                 hit_tp = (high_p >= tp_d) if is_buy else (low_p <= tp_d)
@@ -413,14 +405,10 @@ def _monitor_virtual_trade_thread(
 
 
 def dispatch_signal_to_virtual_thread(
-    sig: ScalpSignal,
+    sig: NDSSignal,
     decision_log: Optional[TradeDecisionLog] = None,
     poll_seconds: float = 2.0,
 ) -> VirtualTrade:
-    """
-    هر سیگنال را به صورت مجازی در دیتابیس ثبت می‌کند و مدیریت آن را به یک Thread مجزا می‌سپارد.
-    هیچ دستوری به متاتریدر ارسال نمی‌شود.
-    """
     vt = open_virtual_trade_from_signal(sig=sig, decision_log=decision_log)
     with _ACTIVE_THREADS_GUARD:
         if vt.id not in _ACTIVE_TRADE_THREADS:
@@ -452,7 +440,6 @@ def _get_current_close_price(vt: VirtualTrade) -> Decimal:
 
 
 def close_all_virtual_trades(reason: str = "MANUAL_FORCE_CLOSE") -> dict:
-    """بستن قطعی و فوری تمام پوزیشن‌های مجازی باز (OPEN)."""
     def _close_all_op():
         closed_count = 0
         total_closed_pnl = MONEY_ZERO
