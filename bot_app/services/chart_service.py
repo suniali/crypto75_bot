@@ -711,7 +711,7 @@ def build_signal_chart_png(signal_data: dict[str, Any]) -> bytes | None:
     n2_p = _to_float(pred_n2.get("predicted_n2_price"))
     if n2_p is not None and plotted_pts:
         ax.plot(
-            [plotted_pts[-1][0], min(last_idx + 4, last_idx)],
+            [plotted_pts[-1][0], last_idx + 4],
             [plotted_pts[-1][1], n2_p],
             color="#a855f7",
             linestyle="--",

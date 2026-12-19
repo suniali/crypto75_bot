@@ -4,6 +4,8 @@ import json
 import logging
 import math
 import os
+import csv
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
@@ -1208,6 +1210,16 @@ class NDSM30Bot:
         self.last_sizing_reason: str = "not_evaluated"
         self.last_sizing_details: dict[str, Any] = {}
         self.diagnostic_history: list[dict[str, Any]] = []
+        # Forecast lifecycle: immutable forecasts, matured only by a future confirmed N3 node.
+        self.forecast_history: list[dict[str, Any]] = []
+        self._forecast_ids: set[str] = set()
+        self._forecast_cycle_keys: set[str] = set()
+        self._n3_residual_model: RandomForestRegressor | None = None
+        self._n3_residual_feature_count: int = 0
+        self._n3_residual_trained_samples: int = 0
+        self._n3_residual_last_fit_count: int = 0
+        self._n3_residual_min_samples: int = 12
+        self._n3_residual_train_rows: list[dict[str, Any]] = []
         self.rf_model = RandomForestNDSModel(
             poly_degree=cfg.poly_degree,
             n_estimators=cfg.rf_n_estimators,
@@ -1279,6 +1291,180 @@ class NDSM30Bot:
             "derivative": float(node.derivative),
             "curvature": float(node.curvature),
         }
+
+    @staticmethod
+    def _n3_forecast_features(candles: list[Candle], seq: NDSSequenceState, pred: dict[str, Any], atr: float) -> list[float]:
+        """Fixed-width features available strictly at forecast time."""
+        close = float(candles[-1].close) if candles else 0.0
+        scale = max(abs(close), 1e-9)
+        closes = np.asarray([c.close for c in candles[-20:]], dtype=float)
+        rets = np.diff(np.log(np.maximum(closes, 1e-12))) if closes.size > 1 else np.array([], dtype=float)
+        vol = float(np.std(rets)) if rets.size > 1 else 0.0
+        return [
+            1.0 if seq.direction == Direction.LONG else -1.0,
+            float(math.log(scale)),
+            (float(pred.get("sym_n3_avg", close)) - close) / scale,
+            (float(pred.get("sym_n3_t2", close)) - close) / scale,
+            (float(pred.get("poly_rf_n3_price", close)) - close) / scale,
+            float(atr) / scale,
+            float(seq.t1_math.length_y) / scale,
+            float(seq.t2_math.length_y if seq.t2_math else 0.0) / scale,
+            float(seq.t1_math.duration_x),
+            float(seq.t2_math.duration_x if seq.t2_math else 0.0),
+            vol,
+            float(len(candles)),
+        ]
+
+    def _fit_n3_residual_model(self) -> None:
+        rows = self._n3_residual_train_rows
+        if len(rows) < self._n3_residual_min_samples or len(rows) == self._n3_residual_last_fit_count:
+            return
+        X = np.asarray([r["features"] for r in rows], dtype=float)
+        y = np.asarray([r["residual"] for r in rows], dtype=float)
+        if X.ndim != 2 or not np.isfinite(X).all() or not np.isfinite(y).all():
+            return
+        # Chronological holdout; train only on matured historical forecast outcomes.
+        split = max(8, int(len(rows) * 0.8))
+        split = min(split, len(rows) - 2)
+        model = RandomForestRegressor(
+            n_estimators=100, max_depth=5, min_samples_leaf=2,
+            random_state=self.cfg.rf_random_state, n_jobs=1, max_features="sqrt",
+        )
+        model.fit(X[:split], y[:split])
+        self._n3_residual_model = model
+        self._n3_residual_feature_count = int(X.shape[1])
+        self._n3_residual_trained_samples = int(split)
+        self._n3_residual_last_fit_count = len(rows)
+
+    def _update_n3_forecast_monitor(
+        self, symbol: str, candles: list[Candle], nodes: list[Node],
+        seq: NDSSequenceState | None, atr: float,
+    ) -> None:
+        # First mature existing forecasts. A node is eligible only if both its pivot
+        # and confirmation timestamps are later than the immutable forecast timestamp.
+        consumed_actual_nodes: set[tuple[str, int, str]] = set()
+        for row in self.forecast_history:
+            if row.get("status") != "pending" or row.get("symbol") != symbol:
+                continue
+            future_bars = [c for c in candles if c.timestamp.isoformat() > row["forecast_timestamp"]]
+            if future_bars:
+                touched = any(c.high >= float(row["n3_zone_low"]) and c.low <= float(row["n3_zone_high"]) for c in future_bars)
+                row["price_touch_status"] = "touched" if touched else "not_touched_yet"
+            expected_kind = "HIGH" if row["direction"] == Direction.LONG.value else "LOW"
+            eligible = [n for n in nodes if n.kind == expected_kind
+                        and n.timestamp.isoformat() > row["forecast_timestamp"]
+                        and (n.pivot_timestamp or n.timestamp).isoformat() > row["forecast_timestamp"]
+                        and (n.timestamp.isoformat(), int(n.confirmed_index), n.kind) not in consumed_actual_nodes]
+            if not eligible:
+                continue
+            actual = min(eligible, key=lambda n: (n.timestamp, n.confirmed_index))
+            consumed_actual_nodes.add((actual.timestamp.isoformat(), int(actual.confirmed_index), actual.kind))
+            actual_price = float(actual.price)
+            row.update({
+                "status": "matured", "actual_n3_price": actual_price,
+                "actual_pivot_timestamp": (actual.pivot_timestamp or actual.timestamp).isoformat(),
+                "actual_confirmed_timestamp": actual.timestamp.isoformat(),
+                "actual_confirmed_index": int(actual.confirmed_index),
+                "baseline_error": actual_price - float(row["baseline_price"]),
+                "corrected_error": actual_price - float(row["rf_corrected_price"]),
+            })
+            for key, price_key in (("baseline", "baseline_price"), ("corrected", "rf_corrected_price")):
+                err = actual_price - float(row[price_key])
+                row[f"{key}_abs_error"] = abs(err)
+                row[f"{key}_pct_error"] = abs(err) / max(abs(actual_price), 1e-12) * 100.0
+            self._n3_residual_train_rows.append({
+                "forecast_id": row["forecast_id"],
+                "features": list(row["features"]),
+                "residual": float(row["baseline_error"]),
+                "direction": row["direction"],
+            })
+            if len(self._n3_residual_train_rows) > 5000:
+                self._n3_residual_train_rows = self._n3_residual_train_rows[-5000:]
+        self._fit_n3_residual_model()
+
+        if seq is None or seq.n3_prediction is None or seq.s2_node is None:
+            return
+        p = seq.n3_prediction
+        cycle_key = f"{symbol}|{seq.direction.value}|{seq.z_node.timestamp.isoformat()}|{seq.s2_node.timestamp.isoformat()}"
+        if cycle_key in self._forecast_cycle_keys:
+            return
+        features = self._n3_forecast_features(candles, seq, p, atr)
+        baseline = float(p["predicted_n3_price"])
+        # RF predicts the residual from the baseline using only matured outcomes.
+        correction = 0.0
+        model = self._n3_residual_model
+        if model is not None and self._n3_residual_trained_samples >= self._n3_residual_min_samples and len(features) == self._n3_residual_feature_count:
+            correction = float(model.predict(np.asarray(features, dtype=float).reshape(1, -1))[0])
+        corrected = baseline + correction
+        forecast_id = uuid.uuid4().hex
+        self.forecast_history.append({
+            "forecast_id": forecast_id, "cycle_key": cycle_key, "symbol": symbol,
+            "direction": seq.direction.value, "forecast_timestamp": candles[-1].timestamp.isoformat(),
+            "forecast_bar_index": len(candles) - 1,
+            "baseline_price": baseline, "rf_corrected_price": corrected,
+            "engine_n3_price": float(p["predicted_n3_price"]),
+            "rf_correction": correction, "rf_model_trained_samples": self._n3_residual_trained_samples,
+            "features": features, "status": "pending",
+            "n3_zone_low": float(p["n3_zone_low"]), "n3_zone_high": float(p["n3_zone_high"]),
+            "price_touch_status": "not_evaluated",
+        })
+        # Apply the residual correction to the live N3 projection while preserving
+        # the forecast record above as an immutable snapshot.
+        half_width = float(p.get("zone_half_width", max(0.25 * atr, 1e-9)))
+        sign = 1.0 if seq.direction == Direction.SHORT else -1.0
+        p["predicted_n3_price"] = corrected
+        p["n3_zone_low"] = float(corrected - half_width)
+        p["n3_zone_high"] = float(corrected + half_width)
+        p["distance_z_to_n3"] = float(abs(corrected - seq.z_node.price))
+        p["projected_864"] = float(corrected - sign * 0.864 * p["distance_z_to_n3"])
+        p["final_target_z_to_terminal"] = float(seq.z_node.price + sign * 0.136 * p["distance_z_to_n3"])
+        self._forecast_ids.add(forecast_id)
+        self._forecast_cycle_keys.add(cycle_key)
+        if len(self.forecast_history) > 10000:
+            self.forecast_history = self.forecast_history[-10000:]
+            self._forecast_ids = {r["forecast_id"] for r in self.forecast_history}
+            self._forecast_cycle_keys = {r["cycle_key"] for r in self.forecast_history}
+
+    @staticmethod
+    def _metric_summary(rows: list[dict[str, Any]], prefix: str) -> dict[str, float | int | None]:
+        vals = [r for r in rows if r.get(f"{prefix}_abs_error") is not None]
+        if not vals:
+            return {"n": 0, "mae": None, "rmse": None, "mape": None}
+        abs_err = np.asarray([float(r[f"{prefix}_abs_error"]) for r in vals])
+        signed = np.asarray([float(r[f"{prefix}_error"]) for r in vals])
+        pct = np.asarray([float(r[f"{prefix}_pct_error"]) for r in vals])
+        return {"n": int(len(vals)), "mae": float(np.mean(abs_err)),
+                "rmse": float(np.sqrt(np.mean(signed ** 2))), "mape": float(np.mean(pct))}
+
+    def export_forecast_report(self, output_dir: str) -> dict[str, str]:
+        os.makedirs(output_dir, exist_ok=True)
+        matured = [r for r in self.forecast_history if r.get("status") == "matured"]
+        report: dict[str, Any] = {"forecast_count": len(self.forecast_history), "matured_count": len(matured),
+            "pending_count": sum(r.get("status") == "pending" for r in self.forecast_history),
+            "overall": {"baseline": self._metric_summary(matured, "baseline"),
+                        "rf_corrected": self._metric_summary(matured, "corrected")}, "by_direction": {}}
+        for direction in (Direction.LONG.value, Direction.SHORT.value):
+            subset = [r for r in matured if r.get("direction") == direction]
+            report["by_direction"][direction] = {
+                "baseline": self._metric_summary(subset, "baseline"),
+                "rf_corrected": self._metric_summary(subset, "corrected"),
+            }
+        paired = [r for r in matured if r.get("baseline_abs_error") is not None and r.get("corrected_abs_error") is not None]
+        report["paired"] = {"n": len(paired),
+            "baseline_mae": self._metric_summary(paired, "baseline")["mae"],
+            "rf_corrected_mae": self._metric_summary(paired, "corrected")["mae"],
+            "mae_improvement": (float(np.mean([r["baseline_abs_error"] - r["corrected_abs_error"] for r in paired])) if paired else None)}
+        json_path = os.path.join(output_dir, "n3_forecast_report.json")
+        csv_path = os.path.join(output_dir, "n3_forecast_history.csv")
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False, indent=2)
+        fields = sorted({k for r in self.forecast_history for k, v in r.items() if not isinstance(v, (list, dict))})
+        with open(csv_path, "w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+            writer.writeheader()
+            for r in self.forecast_history:
+                writer.writerow({k: v for k, v in r.items() if not isinstance(v, (list, dict))})
+        return {"json": json_path, "csv": csv_path}
 
     def _build_or_advance_sequence(
         self,
@@ -1466,6 +1652,7 @@ class NDSM30Bot:
 
         atr = compute_atr(htf_candles)
         seq_state = self._build_or_advance_sequence(symbol, htf_candles, htf_nodes, atr)
+        self._update_n3_forecast_monitor(symbol, htf_candles, htf_nodes, seq_state, atr)
         if seq_state is None or seq_state.n3_prediction is None:
             stage_info = seq_state.stage if seq_state else "waiting_z_n1_s1"
             self.last_rejections[Direction.LONG.value] = f"sequence_stage:{stage_info}"
@@ -1517,6 +1704,8 @@ class NDSM30Bot:
             "stored_leg2_prediction": seq_state.leg2_prediction,
             "stored_s2_prediction": seq_state.s2_prediction,
             "n3_prediction_and_zone": p_n3,
+            "n3_forecast_monitor": next((r for r in reversed(self.forecast_history)
+                if r.get("symbol") == symbol and r.get("cycle_key", "").endswith(seq_state.s2_node.timestamp.isoformat() if seq_state.s2_node else "__none__")), None),
             "nodes": {
                 "Z": self._serialize_node(seq_state.z_node, "Z"),
                 "N1": self._serialize_node(seq_state.n1_node, "N1"),
@@ -1621,7 +1810,7 @@ class NDSM30Bot:
                 "deferred": [det._deferred_kind, det._deferred_price, det._deferred_x],
             }
         payload = {
-            "version": 11,
+            "version": 12,
             "htf": {f"{s}::{t}": [candle_dict(c) for c in bars] for (s, t), bars in self._stream_htf.items()},
             "signaled": [[*k, bool(v)] for k, v in self._signaled.items()],
             "last_eval": {f"{s}::{t}": ts.isoformat() for (s, t), ts in self._stream_last_eval.items()},
@@ -1630,6 +1819,12 @@ class NDSM30Bot:
             "detectors": detector_states,
             "last_rejections": self.last_rejections,
             "diagnostic_history": self.diagnostic_history[-5000:],
+            "forecast_monitor_version": 1,
+            "forecast_history": self.forecast_history[-10000:],
+            "n3_residual_train_rows": self._n3_residual_train_rows[-5000:],
+            "n3_residual_feature_count": self._n3_residual_feature_count,
+            "n3_residual_trained_samples": self._n3_residual_trained_samples,
+            "n3_residual_last_fit_count": self._n3_residual_last_fit_count,
         }
         os.makedirs(os.path.dirname(file_path) or ".", exist_ok=True)
         tmp = f"{file_path}.tmp"
@@ -1637,6 +1832,14 @@ class NDSM30Bot:
             json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
         os.replace(tmp, file_path)
         self.rf_model.save_state(f"{file_path}.rf")
+        import joblib
+        residual_path = f"{file_path}.n3rf.joblib"
+        residual_tmp = f"{residual_path}.tmp"
+        joblib.dump({"model": self._n3_residual_model,
+                     "feature_count": self._n3_residual_feature_count,
+                     "trained_samples": self._n3_residual_trained_samples,
+                     "last_fit_count": self._n3_residual_last_fit_count}, residual_tmp)
+        os.replace(residual_tmp, residual_path)
 
     def load_runtime_state(self, file_path: str) -> bool:
         if not os.path.exists(file_path):
@@ -1690,6 +1893,21 @@ class NDSM30Bot:
         self._last_rf_train_bar_count = int(payload.get("last_rf_train_bar_count", 0))
         self.last_rejections = dict(payload.get("last_rejections", {}))
         self.diagnostic_history = list(payload.get("diagnostic_history", []))[-5000:]
+        self.forecast_history = list(payload.get("forecast_history", []))[-10000:]
+        self._forecast_ids = {r.get("forecast_id") for r in self.forecast_history if r.get("forecast_id")}
+        self._forecast_cycle_keys = {r.get("cycle_key") for r in self.forecast_history if r.get("cycle_key")}
+        self._n3_residual_train_rows = list(payload.get("n3_residual_train_rows", []))[-5000:]
+        self._n3_residual_feature_count = int(payload.get("n3_residual_feature_count", 0))
+        self._n3_residual_trained_samples = int(payload.get("n3_residual_trained_samples", 0))
+        self._n3_residual_last_fit_count = int(payload.get("n3_residual_last_fit_count", 0))
+        residual_path = f"{file_path}.n3rf.joblib"
+        if os.path.exists(residual_path):
+            import joblib
+            residual = joblib.load(residual_path)
+            self._n3_residual_model = residual.get("model")
+            self._n3_residual_feature_count = int(residual.get("feature_count", self._n3_residual_feature_count))
+            self._n3_residual_trained_samples = int(residual.get("trained_samples", self._n3_residual_trained_samples))
+            self._n3_residual_last_fit_count = int(residual.get("last_fit_count", self._n3_residual_last_fit_count))
         return True
 
     async def dispatch_signal(self, signal: NDSSignal) -> None:

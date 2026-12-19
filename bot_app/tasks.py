@@ -337,6 +337,8 @@ def run_market_ai_analysis_task(
                         all_signals.extend(sigs)
 
             bot.save_runtime_state(runtime_path)
+            report_dir = os.path.join(os.path.dirname(runtime_path) or ".", "n3_forecast_reports")
+            bot.export_forecast_report(report_dir)
             htf_count = len(bot._stream_htf.get(htf_key, []))
             logger.info(
                 "NDS M30 stream updated: %s [%s], HTF=%d, newly generated signals=%d",
