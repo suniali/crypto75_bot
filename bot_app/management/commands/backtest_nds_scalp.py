@@ -2,7 +2,7 @@
 Django Management Command: NDS M30 3-Node Backtester with Interactive Lightweight Charts
 -------------------------------------------------------------------------------------
 Usage:
-    python manage.py backtest_nds_scalp --symbol XAUUSD --bars 5000 --train-nn
+    python manage.py backtest_nds_scalp --symbol YM_l --bars 80000 --train-nn --model-path models/nds_rf_YM_l_state.joblib --runtime-state models/nds_runtime_YM_l_state.json
 
 Save path:
     bot_app/management/commands/backtest_nds_scalp.py
