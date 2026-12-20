@@ -36,107 +36,176 @@ def _fmt_price(val, default: str = "-") -> str:
         return default
     try:
         num = float(val)
+        if num != num:  # NaN
+            return default
         formatted = f"{num:.5f}".rstrip("0").rstrip(".")
         return formatted if formatted else "0"
     except (TypeError, ValueError):
         return html.escape(str(val))
 
 
-def _resolve_confirmations(conf: dict) -> tuple[bool, bool, bool]:
-    m30_ok = bool(conf.get("m30_three_node_direction", conf.get("leg1_symmetry_calculated", False)))
-    n3_ok = bool(conf.get("m30_n3_predicted", conf.get("n3_zone_predicted", False)))
-    rf_ok = bool(conf.get("random_forest_alignment", conf.get("random_forest_trust", False)))
-    return m30_ok, n3_ok, rf_ok
+def _fmt_bool_badge(val: bool | None) -> str:
+    if val is True:
+        return "✅"
+    if val is False:
+        return "❌"
+    return "➖"
+
+
+def _resolve_confirmations(conf: dict) -> dict[str, bool | None]:
+    keys = (
+        "htf_armed",
+        "micro_123_sequence",
+        "lows_above_origin",
+        "origin_after_htf_anchor",
+        "price_in_zone",
+        "sequence_ok",
+        "low_volume_spike",
+        "poly_flag",
+        "reward_risk_ok",
+        "dva_lot_ok",
+    )
+    return {k: conf.get(k) for k in keys if k in conf}
 
 
 def build_nds_message(sig: NDSSignal | dict) -> str:
     if isinstance(sig, dict):
         features = sig.get("features") or {}
-        confirmations = features.get("confirmations") or {}
-        m30_ok, n3_ok, rf_ok = _resolve_confirmations(confirmations)
-        action = str(sig.get("action") or features.get("side") or "BUY").upper()
+        conf = features.get("confirmations") or sig.get("confirmations") or {}
+        action = str(sig.get("action") or features.get("side") or features.get("nds_direction") or "BUY").upper()
         side_fa = "لانگ (خرید)" if action in ("BUY", "LONG", "1", "+1") else "شورت (فروش)"
         symbol = sig.get("symbol") or features.get("symbol") or "-"
-        timeframe = sig.get("timeframe") or features.get("timeframe") or "M30"
-        entry = features.get("entry_price", features.get("entry", "-"))
-        stop = features.get("stop_loss", features.get("sl", "-"))
-        target = features.get("take_profit", features.get("tp", "-"))
+        timeframe = sig.get("timeframe") or features.get("timeframe") or "1Min"
+        entry = features.get("entry_price", features.get("entry", sig.get("entry_price", "-")))
+        stop = features.get("stop_loss", features.get("sl", sig.get("stop_loss", "-")))
+        target = features.get("take_profit", features.get("tp_z", sig.get("take_profit_z", "-")))
+        hook = features.get("hook_type") or sig.get("hook_type") or "-"
+        seq_ok = conf.get("sequence_ok")
+        poly_ok = conf.get("poly_flag")
+        rr_ok = conf.get("reward_risk_ok")
         return (
             f"ستاپ {side_fa} روی {html.escape(str(symbol))} [{html.escape(str(timeframe))}] | "
+            f"هوک: {html.escape(str(hook))} | "
             f"ورود: {_fmt_price(entry)}، حد ضرر: {_fmt_price(stop)}، حد سود: {_fmt_price(target)} | "
-            f"N3: {'تایید/پیش‌بینی' if n3_ok else 'نامشخص'}، "
-            f"RF: {'هم‌راستا' if rf_ok else 'اطلاعاتی/ناهم‌راستا'}، "
-            f"M30: {'هم‌جهت' if m30_ok else 'نامشخص'}."
+            f"توالی: {_fmt_bool_badge(seq_ok)} | پرچم: {_fmt_bool_badge(poly_ok)} | R:R: {_fmt_bool_badge(rr_ok)}"
         )
 
     side_fa = "لانگ (خرید)" if sig.direction == Direction.LONG else "شورت (فروش)"
-    m30_ok, n3_ok, rf_ok = _resolve_confirmations(sig.confirmations)
+    conf = sig.confirmations or {}
     return (
         f"ستاپ {side_fa} روی {sig.symbol} [{sig.timeframe}] | "
+        f"هوک: {sig.hook_type or '-'} | "
         f"ورود: {sig.entry_price:.5f}، حد ضرر: {sig.stop_loss:.5f}، حد سود: {sig.take_profit_z:.5f} | "
-        f"N3: {'تایید/پیش‌بینی' if n3_ok else 'نامشخص'}، "
-        f"RF: {'هم‌راستا' if rf_ok else 'اطلاعاتی/ناهم‌راستا'}، "
-        f"M30: {'هم‌جهت' if m30_ok else 'نامشخص'}."
+        f"توالی: {_fmt_bool_badge(conf.get('sequence_ok'))} | "
+        f"پرچم: {_fmt_bool_badge(conf.get('poly_flag'))} | "
+        f"R:R: {_fmt_bool_badge(conf.get('reward_risk_ok'))}"
     )
 
 
 def build_nds_m30_message(signal_data: dict) -> str:
     f = signal_data.get("features") or {}
-    conf = f.get("confirmations") or {}
-    mm = f.get("math_metrics") or {}
+    conf = f.get("confirmations") or signal_data.get("confirmations") or {}
+    mm = f.get("math_metrics") or signal_data.get("math_metrics") or {}
     dva = f.get("dva_risk") or {}
-    ann = f.get("chart_annotations") or {}
-    n3_zone = ann.get("n3_prediction_and_zone") or {}
+    ann = f.get("chart_annotations") or signal_data.get("chart_annotations") or {}
+
+    armed = ann.get("armed") if isinstance(ann.get("armed"), dict) else {}
+    preds = ann.get("predictions") if isinstance(ann.get("predictions"), dict) else {}
+    poly_flag = ann.get("poly_flag") if isinstance(ann.get("poly_flag"), dict) else {}
+    geo = ann.get("geometry") if isinstance(ann.get("geometry"), dict) else {}
+    vec = geo.get("vector") if isinstance(geo.get("vector"), dict) else {}
+    targets = ann.get("targets") if isinstance(ann.get("targets"), list) else (f.get("targets") or signal_data.get("targets") or [])
 
     symbol = html.escape(str(signal_data.get("symbol") or f.get("symbol") or ""))
     side_raw = str(signal_data.get("action") or f.get("side") or f.get("nds_direction") or "").upper()
     if side_raw in ("BUY", "LONG", "1", "+1"):
-        side_label = "🟢 خرید (BUY)"
+        side_label = "🟢 خرید (LONG)"
     elif side_raw in ("SELL", "SHORT", "-1"):
-        side_label = "🔴 فروش (SELL)"
+        side_label = "🔴 فروش (SHORT)"
     else:
         side_label = html.escape(side_raw or "N/A")
 
-    timeframe = html.escape(str(signal_data.get("timeframe") or f.get("timeframe") or "M30"))
-    entry = _fmt_price(f.get("entry_price") if f.get("entry_price") is not None else f.get("entry"))
-    sl = _fmt_price(f.get("stop_loss") if f.get("stop_loss") is not None else f.get("sl"))
-    tp = _fmt_price(f.get("take_profit") if f.get("take_profit") is not None else f.get("tp_z"))
+    timeframe = html.escape(str(signal_data.get("timeframe") or f.get("timeframe") or "1Min"))
+    hook_type = html.escape(str(f.get("hook_type") or armed.get("kind") or signal_data.get("hook_type") or "-"))
+
+    entry = _fmt_price(f.get("entry_price") if f.get("entry_price") is not None else f.get("entry", signal_data.get("entry_price")))
+    sl = _fmt_price(f.get("stop_loss") if f.get("stop_loss") is not None else f.get("sl", signal_data.get("stop_loss")))
+    tp = _fmt_price(f.get("take_profit") if f.get("take_profit") is not None else f.get("tp_z", signal_data.get("take_profit_z")))
     if entry == "-" or sl == "-":
         raise ValueError("سیگنال فاقد Entry یا SL معتبر است.")
 
-    rr = _fmt_price(f.get("rr"))
-    m30_864 = _fmt_price(mm.get("m30_projected_864") if mm.get("m30_projected_864") is not None else mm.get("projected_864"))
-    n3_pred = _fmt_price(mm.get("m30_predicted_n3_price") if mm.get("m30_predicted_n3_price") is not None else mm.get("predicted_n3_price"))
-    z_low = _fmt_price(mm.get("n3_zone_low") if mm.get("n3_zone_low") is not None else n3_zone.get("n3_zone_low"))
-    z_high = _fmt_price(mm.get("n3_zone_high") if mm.get("n3_zone_high") is not None else n3_zone.get("n3_zone_high"))
-    rf_steps = f.get("rf_trained_steps")
-    rf_txt = f"RF LS+RF ({rf_steps} مرحله)" if rf_steps is not None else "RF فعال"
-    vol = _fmt_price(signal_data.get("calculated_volume") or dva.get("lot_size"), "0")
-    notes_list = f.get("analysis_log") or []
-    summary_note = html.escape(str(notes_list[0])) if isinstance(notes_list, list) and notes_list else "-"
+    rr = _fmt_price(f.get("rr", signal_data.get("risk_reward")))
+    vol = _fmt_price(signal_data.get("calculated_volume") or dva.get("lot_size") or f.get("lot_size"), "0")
     log_id = html.escape(str(signal_data.get("log_id") or signal_data.get("id") or "N/A"))
 
-    m30_ok, n3_ok, rf_ok = _resolve_confirmations(conf)
-    checklist_line = (
-        f"چک‌لیست: M30 {_fmt_bool_badge(m30_ok)} · "
-        f"N3 {_fmt_bool_badge(n3_ok)} · "
-        f"RF {_fmt_bool_badge(rf_ok)}"
+    # متریک‌های ریاضی نسخه جدید nds_engine.py
+    z_lo = _fmt_price(mm.get("zone_lo", armed.get("zone_lo")))
+    z_hi = _fmt_price(mm.get("zone_hi", armed.get("zone_hi")))
+    t864_a = _fmt_price(preds.get("terminal_864_A"))
+    t864_b = _fmt_price(preds.get("terminal_864_B"))
+    c_macro = _fmt_price(mm.get("c_macro"))
+    r_macro = _fmt_price(mm.get("r_macro"))
+    eps_vol = _fmt_price(mm.get("eps_vol"))
+    s_t = _fmt_price(mm.get("S_t", vec.get("Symmetry")))
+    p_int = _fmt_price(mm.get("interval_probability"))
+    l_star = _fmt_price(mm.get("L_star_length", vec.get("Length")))
+    vel = _fmt_price(mm.get("L_star_velocity", vec.get("Velocity")))
+    dur = _fmt_price(mm.get("L_star_duration", vec.get("Duration")))
+    poly_peak = _fmt_price(poly_flag.get("peak_value", mm.get("poly_peak")))
+
+    notes_list = f.get("analysis_log") or signal_data.get("notes") or []
+    summary_note = html.escape(str(notes_list[0])) if isinstance(notes_list, list) and notes_list else "-"
+
+    # چک‌لیست واقعی nds_engine.py
+    c_map = _resolve_confirmations(conf)
+    check_line_1 = (
+        f"HTF {_fmt_bool_badge(c_map.get('htf_armed'))} · "
+        f"123F {_fmt_bool_badge(c_map.get('micro_123_sequence'))} · "
+        f"L>L0 {_fmt_bool_badge(c_map.get('lows_above_origin'))} · "
+        f"Zone {_fmt_bool_badge(c_map.get('price_in_zone'))}"
+    )
+    check_line_2 = (
+        f"Seq {_fmt_bool_badge(c_map.get('sequence_ok'))} · "
+        f"Vol {_fmt_bool_badge(c_map.get('low_volume_spike'))} · "
+        f"Poly {_fmt_bool_badge(c_map.get('poly_flag'))} · "
+        f"R:R {_fmt_bool_badge(c_map.get('reward_risk_ok'))} · "
+        f"Lot {_fmt_bool_badge(c_map.get('dva_lot_ok'))}"
     )
 
     lines = [
-        f"<b>{symbol}</b> • {side_label} • <code>{timeframe}</code>",
+        f"<b>{symbol}</b> • {side_label} • <code>{timeframe}</code> • هوک <code>{hook_type}</code>",
         "────────────────────",
         f"ورود: <code>{entry}</code>  |  SL: <code>{sl}</code>  |  TP: <code>{tp}</code>",
-        f"R:R: <code>{rr}</code>  |  N3 پیش‌بینی: <code>{n3_pred}</code>  |  86.4%: <code>{m30_864}</code>",
+        f"R:R: <code>{rr}</code>  |  حجم: <code>{vol}</code> لوت  |  <code>#{log_id}</code>",
     ]
-    if z_low != "-" and z_high != "-":
-        lines.append(f"محدوده N3: <code>[{z_low} - {z_high}]</code>")
+    if z_lo != "-" and z_hi != "-":
+        lines.append(f"ناحیه Armed: <code>[{z_lo} - {z_hi}]</code>")
+    if t864_a != "-" or t864_b != "-":
+        lines.append(f"تراز 86.4%: A=<code>{t864_a}</code> | B=<code>{t864_b}</code>")
+    lines.append(
+        f"📐 C_macro: <code>{c_macro}</code> | R_macro: <code>{r_macro}</code> | ε_vol: <code>{eps_vol}</code>"
+    )
+    lines.append(
+        f"🧭 L*: <code>{l_star}</code> | V: <code>{vel}</code> | Dur: <code>{dur}</code> | S_t: <code>{s_t}</code> | P_int: <code>{p_int}</code>"
+    )
+    if poly_peak != "-":
+        lines.append(f"🚩 PolyFlag Peak: <code>{poly_peak}</code>")
+
+    if targets:
+        t_parts = []
+        for t in targets:
+            if isinstance(t, dict):
+                t_parts.append(f"{html.escape(str(t.get('label', 'T')))}: <code>{_fmt_price(t.get('price'))}</code>")
+        if t_parts:
+            lines.append("🎯 تارگت‌ها: " + " | ".join(t_parts[:4]))
+
     lines.extend([
-        checklist_line,
-        f"🤖 <code>{html.escape(rf_txt)}</code>  |  حجم: <code>{vol}</code> لوت  |  <code>#{log_id}</code>",
+        "چک‌لیست: " + check_line_1,
+        "تاییدها: " + check_line_2,
         f"📝 <i>{summary_note}</i>",
     ])
-    return "\n".join(lines)
+    return "
+".join(lines)
 
 
 def _load_engine_chart_bytes(signal_data: dict) -> bytes | None:
@@ -201,12 +270,11 @@ def try_send_text(text: str) -> tuple:
         return False, None, f"asyncio wrapper error: {e}"
 
 
-def _fmt_bool_badge(val: bool | None) -> str:
-    if val is True:
-        return "✅"
-    if val is False:
-        return "❌"
-    return "➖"
+def try_send_photo(photo_bytes: bytes, caption: str) -> tuple:
+    try:
+        return asyncio.run(_try_send_photo_async(photo_bytes, caption=caption, reply_markup=MAIN_KEYBOARD))
+    except Exception as e:
+        return False, None, f"asyncio wrapper error: {e}"
 
 
 async def _try_send_photo_async(photo_bytes: bytes, caption: str, reply_markup=None) -> tuple:
@@ -219,7 +287,7 @@ async def _try_send_photo_async(photo_bytes: bytes, caption: str, reply_markup=N
         msg = await bot.send_photo(
             chat_id=user.chat_id,
             photo=bio,
-            caption=caption,
+            caption=caption[:1024],
             parse_mode="HTML",
             reply_markup=reply_markup,
         )

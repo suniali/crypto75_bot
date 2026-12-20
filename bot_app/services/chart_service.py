@@ -542,230 +542,138 @@ def _find_candle_index_by_iso(candles: list[dict[str, Any]], iso_ts: str | None)
     return best_idx
 
 
-def _extract_123_sequence(
-    candles: list[dict[str, Any]],
-    kind: str,
-) -> list[tuple[int, float, int]]:
-    """
-    استخراج توالی نودهای 1-2-3 بر اساس اکسترمم کندل‌ها (HIGH یا LOW) بدون توجه به بدنه کندل.
-    خروجی: لیست تاپل‌های (شماره_نود_1_تا_3, قیمت, ایندکس_کندل).
-    """
-    extrema: list[tuple[int, float]] = []
-    for i in range(1, len(candles) - 1):
-        prev_c = candles[i - 1]
-        cur_c = candles[i]
-        next_c = candles[i + 1]
-        if kind == "HIGH":
-            if cur_c["high"] > prev_c["high"] and cur_c["high"] >= next_c["high"]:
-                extrema.append((i, float(cur_c["high"])))
-        else:
-            if cur_c["low"] < prev_c["low"] and cur_c["low"] <= next_c["low"]:
-                extrema.append((i, float(cur_c["low"])))
 
-    if len(extrema) < 3:
-        return []
-
-    last_three = extrema[-3:]
-    return [
-        (1, last_three[0][1], last_three[0][0]),
-        (2, last_three[1][1], last_three[1][0]),
-        (3, last_three[2][1], last_three[2][0]),
-    ]
+def _extract_annotations(signal_data: dict[str, Any]) -> dict[str, Any]:
+    f = signal_data.get("features") or {}
+    ann = f.get("chart_annotations")
+    if isinstance(ann, dict) and ann:
+        return ann
+    return signal_data.get("chart_annotations") if isinstance(signal_data.get("chart_annotations"), dict) else {}
 
 
 def build_signal_chart_png(signal_data: dict[str, Any]) -> bytes | None:
     f = signal_data.get("features") or {}
-    conf = f.get("confirmations") or {}
-    mm = f.get("math_metrics") or {}
-    dva = f.get("dva_risk") or {}
-    ann = f.get("chart_annotations") or {}
+    mm = dict(f.get("math_metrics") or signal_data.get("math_metrics") or {})
+    conf = dict(f.get("confirmations") or signal_data.get("confirmations") or {})
+    ann = _extract_annotations(signal_data)
 
-    n3_zone_ann = ann.get("n3_prediction_and_zone") if isinstance(ann.get("n3_prediction_and_zone"), dict) else {}
-    m30_ann = ann.get("m30_trend") if isinstance(ann.get("m30_trend"), dict) else {}
-    leg1_sym = ann.get("leg1_symmetry") if isinstance(ann.get("leg1_symmetry"), dict) else {}
-    pred_n2 = ann.get("stored_leg2_prediction") if isinstance(ann.get("stored_leg2_prediction"), dict) else {}
-    pred_s2 = ann.get("stored_s2_prediction") if isinstance(ann.get("stored_s2_prediction"), dict) else {}
-
-    m30_nodes = (
-        ann.get("nodes")
-        if isinstance(ann.get("nodes"), dict)
-        else (m30_ann.get("nodes") if isinstance(m30_ann.get("nodes"), dict) else {})
-    )
+    htf_nodes = ann.get("htf_nodes") if isinstance(ann.get("htf_nodes"), dict) else {}
+    ltf_nodes = ann.get("ltf_nodes") if isinstance(ann.get("ltf_nodes"), dict) else {}
+    preds = ann.get("predictions") if isinstance(ann.get("predictions"), dict) else {}
+    armed = ann.get("armed") if isinstance(ann.get("armed"), dict) else {}
+    geo = ann.get("geometry") if isinstance(ann.get("geometry"), dict) else {}
+    vec = geo.get("vector") if isinstance(geo.get("vector"), dict) else {}
+    poly_flag = ann.get("poly_flag") if isinstance(ann.get("poly_flag"), dict) else {}
+    targets = ann.get("targets") if isinstance(ann.get("targets"), list) else (f.get("targets") or [])
 
     symbol = str(signal_data.get("symbol") or f.get("symbol") or "").strip()
-    timeframe = str(signal_data.get("timeframe") or f.get("timeframe") or "M30").strip()
+    timeframe = str(signal_data.get("timeframe") or f.get("timeframe") or "1Min").strip()
     side_raw = str(signal_data.get("action") or f.get("side") or f.get("nds_direction") or "").upper()
     is_buy = side_raw in ("BUY", "LONG", "1", "+1")
-    side_txt = "BUY (LONG)" if is_buy else ("SELL (SHORT)" if side_raw in ("SELL", "SHORT", "-1") else side_raw)
+    side_txt = "LONG" if is_buy else "SHORT"
 
-    entry = _to_float(f.get("entry_price") if f.get("entry_price") is not None else f.get("entry"))
-    sl = _to_float(f.get("stop_loss") if f.get("stop_loss") is not None else f.get("sl"))
-    tp = _to_float(f.get("take_profit") if f.get("take_profit") is not None else f.get("tp_z"))
+    entry = _to_float(f.get("entry_price", signal_data.get("entry_price")))
+    sl = _to_float(ann.get("stop", f.get("stop_loss", signal_data.get("stop_loss"))))
+    tp = _to_float(f.get("take_profit", f.get("tp_z", signal_data.get("take_profit_z"))))
     if entry is None or sl is None:
         return None
 
-    candles = _load_recent_candles(symbol=symbol, timeframe=timeframe, limit=120)
+    candles = _load_recent_candles(symbol=symbol, timeframe=timeframe, limit=140)
     if not candles:
         return None
 
-    fig, ax = plt.subplots(figsize=(12.5, 6.8), dpi=150)
-    fig.patch.set_facecolor("#0f172a")
-    ax.set_facecolor("#111827")
+    fig, ax = plt.subplots(figsize=(13.5, 7.2), dpi=150)
+    fig.patch.set_facecolor("#0b1222")
+    ax.set_facecolor("#0f172a")
 
-    # رسم کندل‌ها
+    # کندل‌های تایم ورود (LTF)
     for idx, c in enumerate(candles):
         o, h, l, cl = c["open"], c["high"], c["low"], c["close"]
         color = "#22c55e" if cl >= o else "#ef4444"
         ax.plot([idx, idx], [l, h], color=color, linewidth=1.0, zorder=2)
         ax.add_patch(
-            Rectangle(
-                (idx - 0.35, min(o, cl)),
-                0.7,
-                max(abs(cl - o), 1e-6),
-                facecolor=color,
-                edgecolor=color,
-                zorder=3,
-            )
+            Rectangle((idx - 0.35, min(o, cl)), 0.7, max(abs(cl - o), 1e-6),
+                      facecolor=color, edgecolor=color, zorder=3)
         )
 
-    # خطوط ورود، حد ضرر و حد سود
-    ax.axhline(entry, color="#38bdf8", linestyle="--", linewidth=1.5, label=f"Entry: {entry}")
-    ax.axhline(sl, color="#ef4444", linestyle="--", linewidth=1.5, label=f"SL: {sl}")
+    # Entry / SL / TP
+    ax.axhline(entry, color="#38bdf8", linestyle="--", linewidth=1.5, label=f"Entry: {entry:.5f}")
+    ax.axhline(sl, color="#ef4444", linestyle="--", linewidth=1.5, label=f"SL: {sl:.5f}")
     if tp is not None:
-        ax.axhline(tp, color="#22c55e", linestyle="--", linewidth=1.5, label=f"TP: {tp}")
+        ax.axhline(tp, color="#22c55e", linestyle="-.", linewidth=1.4, label=f"Final TP: {tp:.5f}")
 
-    # تراز 86.4% و پیش‌بینی N3
-    m30_864 = _to_float(
-        m30_ann.get("projected_864_z_to_terminal")
-        if m30_ann.get("projected_864_z_to_terminal") is not None
-        else (n3_zone_ann.get("projected_864") if n3_zone_ann.get("projected_864") is not None else mm.get("projected_864"))
-    )
-    if m30_864 is not None:
-        ax.axhline(m30_864, color="#f59e0b", linestyle=":", linewidth=1.3, alpha=0.95, label=f"86.4%: {m30_864}")
+    # زون فعال Armed از HTF
+    z_lo = _to_float(armed.get("zone_lo", mm.get("zone_lo")))
+    z_hi = _to_float(armed.get("zone_hi", mm.get("zone_hi")))
+    if z_lo is not None and z_hi is not None and z_hi > z_lo:
+        ax.axhspan(z_lo, z_hi, color="#f59e0b", alpha=0.16,
+                   label=f"Armed Zone [{z_lo:.5f} - {z_hi:.5f}]")
 
-    n3_pred = _to_float(
-        m30_ann.get("predicted_n3_price")
-        if m30_ann.get("predicted_n3_price") is not None
-        else (n3_zone_ann.get("predicted_n3_price") if n3_zone_ann.get("predicted_n3_price") is not None else mm.get("predicted_n3_price"))
-    )
-    if n3_pred is not None:
-        ax.axhline(n3_pred, color="#c084fc", linestyle="-.", linewidth=1.2, alpha=0.9, label=f"Pred N3: {n3_pred}")
+    # سطوح پیش‌بینی و 86.4%
+    for key, col, ls in (
+        ("terminal_864_A", "#eab308", ":"),
+        ("terminal_864_B", "#f97316", ":"),
+    ):
+        val = _to_float(preds.get(key))
+        if val is not None:
+            ax.axhline(val, color=col, linestyle=ls, linewidth=1.2, label=f"{key}: {val:.5f}")
 
-    # محدوده سایه‌زده N3 Zone
-    z_low = _to_float(n3_zone_ann.get("n3_zone_low") if n3_zone_ann.get("n3_zone_low") is not None else mm.get("n3_zone_low"))
-    z_high = _to_float(n3_zone_ann.get("n3_zone_high") if n3_zone_ann.get("n3_zone_high") is not None else mm.get("n3_zone_high"))
-    if z_low is not None and z_high is not None and z_high > z_low:
-        ax.axhspan(
-            z_low,
-            z_high,
-            color="#ef4444",
-            alpha=0.18,
-            label=f"N3 Zone [{z_low:.2f} - {z_high:.2f}]",
-        )
+    for pkey, col in (("n2", "#a855f7"), ("n3", "#c084fc"), ("s3", "#fb923c"), ("s3_A", "#22d3ee")):
+        pobj = preds.get(pkey)
+        if isinstance(pobj, dict) and _to_float(pobj.get("center")) is not None:
+            c_val = float(pobj["center"])
+            ax.axhline(c_val, color=col, linestyle="-.", linewidth=1.0, alpha=0.85, label=f"Pred {pkey}: {c_val:.5f}")
 
-    # رسم نودهای تاییدشده Z, N1, S1, N2, S2 و اتصال ساختار
-    palette = ["#38bdf8", "#22c55e", "#f59e0b", "#a855f7", "#fb923c"]
-    node_order = ["Z", "N1", "S1", "N2", "S2"]
-    plotted_pts: list[tuple[int, float, str]] = []
-
-    for i, label in enumerate(node_order):
-        item = m30_nodes.get(label)
-        if not isinstance(item, dict):
+    # تارگت‌های پله‌ای
+    for t in targets:
+        if not isinstance(t, dict):
             continue
-        p = _to_float(item.get("price"))
-        idx_c = _find_candle_index_by_iso(candles, item.get("pivot_timestamp") or item.get("confirmed_timestamp"))
-        if p is not None and idx_c is not None:
-            plotted_pts.append((idx_c, p, label))
-            kind = str(item.get("kind") or "")
-            ax.annotate(
-                f"{label} ({p:.2f})",
-                xy=(idx_c, p),
-                xytext=(0, 12 if kind == "HIGH" else -16),
-                textcoords="offset points",
-                ha="center",
-                va="bottom" if kind == "HIGH" else "top",
-                fontsize=8,
-                fontweight="bold",
-                color="#0f172a",
-                bbox={
-                    "boxstyle": "round,pad=0.22",
-                    "facecolor": palette[i % len(palette)],
-                    "edgecolor": "#ffffff",
-                    "linewidth": 0.7,
-                },
-                zorder=8,
-            )
+        tpx = _to_float(t.get("price"))
+        if tpx is not None:
+            ax.axhline(tpx, color="#10b981", linestyle=":", linewidth=0.9, alpha=0.7)
 
-    if len(plotted_pts) >= 2:
-        ax.plot(
-            [pt[0] for pt in plotted_pts],
-            [pt[1] for pt in plotted_pts],
-            color="#e2e8f0",
-            linewidth=1.5,
-            alpha=0.85,
-            zorder=5,
-        )
+    # نودهای LTF (1-2-3-F و L0)
+    ltf_pts: list[tuple[int, float, str]] = []
+    for k in ("L0", "h1", "l1", "h2", "l2", "h3", "l3", "F"):
+        node = ltf_nodes.get(k)
+        if not isinstance(node, dict):
+            continue
+        px = _to_float(node.get("price"))
+        c_idx = _find_candle_index_by_iso(candles, node.get("pivot_timestamp"))
+        if px is not None and c_idx is not None:
+            ltf_pts.append((c_idx, px, k))
+            ax.scatter([c_idx], [px], color="#38bdf8" if k == "F" else "#e2e8f0", s=38 if k == "F" else 22, zorder=7)
+            ax.annotate(f"{k}", (c_idx, px), xytext=(0, 8 if node.get("kind") == "HIGH" else -12),
+                        textcoords="offset points", ha="center", fontsize=8, fontweight="bold", color="#f8fafc")
+    if len(ltf_pts) >= 2:
+        ax.plot([p[0] for p in ltf_pts], [p[1] for p in ltf_pts], color="#94a3b8", linewidth=1.1, alpha=0.8, zorder=4)
 
-    # رسم پیش‌بینی‌های ذخیره شده N2 و S2 در صورت وجود
-    last_idx = len(candles) - 1
-    n2_p = _to_float(pred_n2.get("predicted_n2_price"))
-    if n2_p is not None and plotted_pts:
-        ax.plot(
-            [plotted_pts[-1][0], last_idx + 4],
-            [plotted_pts[-1][1], n2_p],
-            color="#a855f7",
-            linestyle="--",
-            linewidth=1.2,
-            alpha=0.8,
-            label=f"Pred N2: {n2_p:.2f}",
-        )
+    # نقطه بحرانی چندجمله‌ای پرچم
+    peak_val = _to_float(poly_flag.get("peak_value"))
+    peak_x = _to_float(poly_flag.get("peak_x"))
+    if peak_val is not None and peak_x is not None and ltf_nodes.get("l3"):
+        l3_idx = _find_candle_index_by_iso(candles, ltf_nodes["l3"].get("pivot_timestamp"))
+        if l3_idx is not None:
+            px_pos = min(len(candles) - 1, l3_idx + int(round(peak_x * max(1, len(candles) - 1 - l3_idx))))
+            ax.scatter([px_pos], [peak_val], marker="^", color="#f43f5e", s=65, zorder=8, label=f"PolyFlag Peak: {peak_val:.5f}")
 
-    s2_p = _to_float(pred_s2.get("predicted_s2_price"))
-    if s2_p is not None:
-        ax.scatter([last_idx], [s2_p], marker="D", color="#fb923c", s=45, zorder=7, label=f"Pred S2: {s2_p:.2f}")
-
-    # کادر خلاصه ریاضی و تاییدها
-    rr_val = _to_float(f.get("rr"))
-    atr_val = _to_float(mm.get("atr"))
-    vol_val = _to_float(
-        signal_data.get("calculated_volume")
-        if signal_data.get("calculated_volume") is not None
-        else dva.get("lot_size")
+    # خلاصه کامل خروجی‌های تحلیلی در کادر بالا-چپ
+    htf_present = [k.upper() for k, v in htf_nodes.items() if isinstance(v, dict)]
+    passed_cnt = sum(1 for v in conf.values() if v is True)
+    summary = (
+        f"Hook: {armed.get('kind', signal_data.get('hook_type', '-'))} | d={ann.get('d', '-')} e={ann.get('e', '-')}\n"
+        f"HTF Nodes: {','.join(htf_present) or '-'}\n"
+        f"L* Len={_to_float(vec.get('Length')) or 0:.4f} | Vel={_to_float(vec.get('Velocity')) or 0:.5f} | Dur={_to_float(vec.get('Duration')) or 0:.1f}\n"
+        f"S_t={_to_float(mm.get('S_t')) or 0:.3f} | P_int={_to_float(mm.get('interval_probability')) or 0:.2f} | δ={_to_float(mm.get('interval_delta')) or 0:.4f}\n"
+        f"C_macro={_to_float(mm.get('c_macro')) or 0:.4f} | R_macro={_to_float(mm.get('r_macro')) or 0:.4f} | eps_vol={_to_float(mm.get('eps_vol')) or 0:.4f}\n"
+        f"PolyFlag: {'OK' if poly_flag.get('ok') else 'NO'} | Checks: {passed_cnt}/{len(conf)}"
     )
-    rf_err = _to_float(mm.get("rf_error_norm"))
-    l1_len = _to_float(leg1_sym.get("L1"))
-    p1_ratio = _to_float(leg1_sym.get("P1_retrace_ratio"))
-
-    m30_ok = bool(conf.get("m30_three_node_direction", conf.get("leg1_symmetry_calculated", False)))
-    n3_ok = bool(conf.get("m30_n3_predicted", conf.get("n3_zone_predicted", False)))
-    rf_ok = bool(conf.get("random_forest_alignment", conf.get("random_forest_trust", False)))
-
-    summary_box = (
-        f"NDS Sequential | Stage: {ann.get('sequence_stage', 'N3_PREDICTED')}\n"
-        f"L1: {f'{l1_len:.4f}' if l1_len is not None else '-'} | P1 Retrace: {f'{p1_ratio*100:.1f}%' if p1_ratio is not None else '-'}\n"
-        f"R:R: {f'{rr_val:.2f}' if rr_val is not None else '-'} | Vol: {f'{vol_val:.2f}' if vol_val is not None else '0.00'} | ATR: {f'{atr_val:.4f}' if atr_val is not None else '-'}\n"
-        f"RF ErrNorm: {f'{rf_err:.3f}' if rf_err is not None else '-'} | M30:{'OK' if m30_ok else 'NO'} | N3:{'OK' if n3_ok else 'NO'} | RF:{'OK' if rf_ok else 'NO'}"
-    )
-    ax.text(
-        0.015,
-        0.97,
-        summary_box,
-        transform=ax.transAxes,
-        fontsize=8.3,
-        va="top",
-        ha="left",
-        color="#e2e8f0",
-        bbox={"boxstyle": "round,pad=0.45", "facecolor": "#1e293b", "edgecolor": "#475569", "alpha": 0.93},
-        zorder=9,
-    )
+    ax.text(0.012, 0.98, summary, transform=ax.transAxes, va="top", ha="left", fontsize=8,
+            color="#e2e8f0", bbox={"boxstyle": "round,pad=0.4", "facecolor": "#1e293b", "edgecolor": "#475569", "alpha": 0.94}, zorder=9)
 
     ax.set_title(f"{symbol} [{timeframe}] — NDS {side_txt}", color="#f8fafc", fontsize=11.5, pad=10)
-    ax.tick_params(colors="#cbd5e1", labelsize=8)
-    for spine in ax.spines.values():
-        spine.set_color("#334155")
     ax.grid(True, color="#1e293b", linestyle="--", linewidth=0.6, alpha=0.8)
-    ax.legend(loc="lower left", facecolor="#1e293b", edgecolor="#475569", labelcolor="#f8fafc", fontsize=7.8)
-
+    ax.legend(loc="lower left", facecolor="#1e293b", edgecolor="#475569", labelcolor="#f8fafc", fontsize=7.5, ncol=2)
     plt.tight_layout()
     buf = io.BytesIO()
     fig.savefig(buf, format="png")
