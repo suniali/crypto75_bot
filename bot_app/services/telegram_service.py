@@ -204,8 +204,7 @@ def build_nds_m30_message(signal_data: dict) -> str:
         "تاییدها: " + check_line_2,
         f"📝 <i>{summary_note}</i>",
     ])
-    return "
-".join(lines)
+    return "".join(lines)
 
 
 def _load_engine_chart_bytes(signal_data: dict) -> bytes | None:
