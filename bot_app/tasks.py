@@ -64,12 +64,6 @@ def _get_nds_bot(model_path: Optional[str]) -> NDSM30Bot:
             if os.path.exists(runtime_path):
                 bot.load_runtime_state(runtime_path)
                 logger.info("📂 Loaded persistent NDS runtime state from %s", runtime_path)
-            elif model_path and bot.rf_model.load_state(model_path):
-                logger.info(
-                    "📂 Loaded NDS auxiliary Random Forest state from %s (steps=%d)",
-                    model_path,
-                    bot.rf_model.trained_steps,
-                )
             _BOT_INSTANCES[key] = bot
             _BOT_EXECUTION_LOCKS[key] = threading.RLock()
         return bot
@@ -213,7 +207,7 @@ def _persist_and_notify_signal(
             "hook_type": None,
             "confirmations": conf,
             "math_metrics": mm,
-            "rf_trained_steps": bot.rf_model.trained_steps,
+            "rf_trained_steps": getattr(getattr(bot, "rf_model", None), "trained_steps", 0),
             "htf_candles_used": htf_count,
             "analysis_log": [n for n in (sig.notes or []) if n],
             "chart_image_path": sig.chart_image_path,
@@ -307,8 +301,8 @@ def run_market_ai_analysis_task(
         all_signals: list[NDSSignal] = []
         with _get_bot_execution_lock(model_path):
             _sync_bot_runtime_state(bot)
-            htf_key = (symbol, bot.cfg.trend_timeframe.upper())
-            htf_state = bot._stream_htf.get(htf_key, [])
+            htf_det = bot._htf.get(symbol)
+            htf_state = htf_det.candles if htf_det else []
 
             if not htf_state:
                 htf_history = _load_candles_from_db(symbol=symbol, tf=target_tf, limit=None)
@@ -337,14 +331,9 @@ def run_market_ai_analysis_task(
                         all_signals.extend(sigs)
 
             bot.save_runtime_state(runtime_path)
-            report_dir = os.path.join(os.path.dirname(runtime_path) or ".", "n3_forecast_reports")
-            bot.export_forecast_report(report_dir)
-            htf_count = len(bot._stream_htf.get(htf_key, []))
-            logger.info(
-                "NDS M30 stream updated: %s [%s], HTF=%d, newly generated signals=%d",
-                symbol, target_tf, htf_count, len(all_signals),
-            )
-
+            htf_det_after = bot._htf.get(symbol)
+            htf_count = len(htf_det_after.candles) if htf_det_after else 0
+            
         if not all_signals:
             return
 

@@ -11,6 +11,7 @@ import mplfinance as mpf
 import matplotlib.gridspec as gridspec
 from matplotlib.patches import Patch,Rectangle
 from datetime import datetime
+import textwrap
 
 from decouple import config
 
@@ -648,6 +649,35 @@ def build_signal_chart_png(signal_data: dict[str, Any]) -> bytes | None:
     if len(ltf_pts) >= 2:
         ax.plot([p[0] for p in ltf_pts], [p[1] for p in ltf_pts], color="#94a3b8", linewidth=1.1, alpha=0.8, zorder=4)
 
+    # نودهای HTF نیز روی محور زمانی کندل‌های LTF نشان داده می‌شوند؛ قیمت هر نود حفظ می‌شود.
+    htf_pts: list[tuple[int, float, str]] = []
+    for k in ("z", "n1", "s1", "n2", "s2", "bounce", "s3", "n3"):
+        node = htf_nodes.get(k)
+        if not isinstance(node, dict):
+            continue
+        px = _to_float(node.get("price"))
+        c_idx = _find_candle_index_by_iso(candles, node.get("pivot_timestamp"))
+        if px is not None and c_idx is not None:
+            htf_pts.append((c_idx, px, k.upper()))
+            ax.scatter([c_idx], [px], marker="D", color="#f59e0b", s=34, zorder=6)
+            ax.annotate(f"M30:{k.upper()}", (c_idx, px), xytext=(0, 13 if node.get("kind") == "HIGH" else -16),
+                        textcoords="offset points", ha="center", fontsize=7, color="#fbbf24")
+    if len(htf_pts) >= 2:
+        ax.plot([p[0] for p in htf_pts], [p[1] for p in htf_pts], color="#f59e0b", linewidth=1.0,
+                linestyle="--", alpha=0.65, zorder=3, label="HTF node sequence")
+
+    # باکس نواحی پیش‌بینی (low/high) و مراکز پیش‌بینی
+    for pkey, pobj in preds.items():
+        if not isinstance(pobj, dict):
+            continue
+        p_lo = _to_float(pobj.get("low", pobj.get("lo", pobj.get("zone_lo"))))
+        p_hi = _to_float(pobj.get("high", pobj.get("hi", pobj.get("zone_hi"))))
+        if p_lo is not None and p_hi is not None and p_hi > p_lo:
+            ax.axhspan(p_lo, p_hi, alpha=0.07, color="#a78bfa", label=f"{pkey} prediction zone")
+        p_center = _to_float(pobj.get("center"))
+        if p_center is not None:
+            ax.axhline(p_center, color="#a78bfa", linestyle="--", linewidth=0.8, alpha=0.6)
+
     # نقطه بحرانی چندجمله‌ای پرچم
     peak_val = _to_float(poly_flag.get("peak_value"))
     peak_x = _to_float(poly_flag.get("peak_x"))
@@ -660,13 +690,21 @@ def build_signal_chart_png(signal_data: dict[str, Any]) -> bytes | None:
     # خلاصه کامل خروجی‌های تحلیلی در کادر بالا-چپ
     htf_present = [k.upper() for k, v in htf_nodes.items() if isinstance(v, dict)]
     passed_cnt = sum(1 for v in conf.values() if v is True)
+    failed_checks = [k for k, v in conf.items() if v is False]
+    attempt = ann.get("attempt") if isinstance(ann.get("attempt"), dict) else {}
+    condition_line = textwrap.fill(
+        " | ".join(f"{k}:{'OK' if v is True else 'NO' if v is False else 'N/A'}" for k, v in conf.items()),
+        width=100,
+    )[:400]
     summary = (
         f"Hook: {armed.get('kind', signal_data.get('hook_type', '-'))} | d={ann.get('d', '-')} e={ann.get('e', '-')}\n"
-        f"HTF Nodes: {','.join(htf_present) or '-'}\n"
+        f"HTF Nodes: {','.join(htf_present) or '-'} | LTF Nodes: {','.join(k for k, v in ltf_nodes.items() if isinstance(v, dict)) or '-'}\n"
         f"L* Len={_to_float(vec.get('Length')) or 0:.4f} | Vel={_to_float(vec.get('Velocity')) or 0:.5f} | Dur={_to_float(vec.get('Duration')) or 0:.1f}\n"
         f"S_t={_to_float(mm.get('S_t')) or 0:.3f} | P_int={_to_float(mm.get('interval_probability')) or 0:.2f} | δ={_to_float(mm.get('interval_delta')) or 0:.4f}\n"
         f"C_macro={_to_float(mm.get('c_macro')) or 0:.4f} | R_macro={_to_float(mm.get('r_macro')) or 0:.4f} | eps_vol={_to_float(mm.get('eps_vol')) or 0:.4f}\n"
-        f"PolyFlag: {'OK' if poly_flag.get('ok') else 'NO'} | Checks: {passed_cnt}/{len(conf)}"
+        f"PolyFlag: {'OK' if poly_flag.get('ok') else 'NO'} | Checks: {passed_cnt}/{len(conf)} | Failed: {','.join(failed_checks) or '-'}\n"
+        f"Attempt: F={_to_float(attempt.get('F')) or 0:.5f} | Rejected: {','.join(attempt.get('failed', [])) or 'NO'}\n"
+        f"Conditions:\n{condition_line}"
     )
     ax.text(0.012, 0.98, summary, transform=ax.transAxes, va="top", ha="left", fontsize=8,
             color="#e2e8f0", bbox={"boxstyle": "round,pad=0.4", "facecolor": "#1e293b", "edgecolor": "#475569", "alpha": 0.94}, zorder=9)

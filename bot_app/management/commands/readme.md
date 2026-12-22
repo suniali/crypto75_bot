@@ -22,9 +22,9 @@ colab install -s nds numpy pandas scikit-learn
 colab upload -s nds bot_app/management/commands/nds_backtest_core.py /content/nds_backtest_core.py
 colab upload -s nds bot_app/management/commands/backtest_nds_csv.py /content/backtest_nds_csv.py   
 colab upload -s nds bot_app/management/commands/run_colab_backtest.py /content/run_colab_backtest.py
-colab upload -s nds nds_bot\nds_engine.py /content/nds_engine.py
-colab upload -s nds nds_bot\dva_ar_engine.py /content/dva_ar_engine.py
-colab upload -s nds data\DAT_MT_XAUUSD_M1_2025.zip /content/data.zip
+colab upload -s nds nds_bot/nds_engine.py /content/nds_engine.py
+colab upload -s nds nds_bot/dva_ar_engine.py /content/dva_ar_engine.py
+colab upload -s nds data/DAT_MT_XAUUSD_M1_2025.zip /content/data.zip
 colab upload -s nds bot_app/management/commands/unpack.py /content/unpack.py   
 
 # ۳. اجرا
