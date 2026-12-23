@@ -302,7 +302,7 @@ def get_sl_tp_from_db(position_id):
 def finalize_closed_trade_in_db(chat_id: int, deal: dict, chart_buf=None):
     """ثبت نهایی معامله بسته‌شده، ذخیره سود خالص و چارت در ژورنال"""
     try:
-        user_obj, _ = TelegramUser.objects.get_or_create(chat_id=chat_id)
+        user_obj = TelegramUser.objects.get(chat_id=chat_id)
 
         position_id = deal.get("position_id") or deal.get("ticket") or deal.get("deal_id")
         if not position_id:
